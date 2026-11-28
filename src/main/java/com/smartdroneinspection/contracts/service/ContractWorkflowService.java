@@ -518,7 +518,8 @@ public class ContractWorkflowService
       return customerRequests.stream()
           .map(
               request ->
-                  toResponse(request, true, null, true, null, assetById.get(request.getAssetId())))
+                  toResponse(request, true, null, true, null, assetById.get(request.getAssetId()))
+                      .forCustomer())
           .toList();
     }
     if (actor.hasRole(Roles.ADMIN)) {
@@ -571,6 +572,9 @@ public class ContractWorkflowService
             isManager ? actor : null,
             !isManager || managerOwnsRequest,
             ownerCustomer);
+    if (includeManagerContact) {
+      return response.forCustomer();
+    }
     return isManager ? withAssignmentOptions(actor, response) : response;
   }
 
@@ -1630,6 +1634,13 @@ public class ContractWorkflowService
           "Only a published report version can be accepted by the customer");
     }
 
+    if (occurrence.getReportAcceptedAt() != null) {
+      throw failure(
+          HttpStatus.CONFLICT,
+          "REPORT_ALREADY_ACCEPTED",
+          "This inspection report has already been accepted");
+    }
+
     try {
       occurrence.acceptReport(versionId, customer.id());
       occurrence.startPaymentDueWindow(paymentDueProperties.dueWindow());
@@ -1648,7 +1659,7 @@ public class ContractWorkflowService
               occurrence.getPaymentDueAt(),
               Instant.now()));
     }
-    return toResponse(request);
+    return toResponse(request).forCustomer();
   }
 
   /** Manager manually confirms exact matching bank transfer receipt from Customer. */
@@ -2096,8 +2107,18 @@ public class ContractWorkflowService
           "INSPECTOR_PAYOUT_BANK_INFO_REQUIRED",
           "Inspector must enter payout bank account details before Manager can settle payout");
     }
+    String normalizedPayoutRef =
+        input.payoutReference() == null ? "" : input.payoutReference().trim();
+    if (!normalizedPayoutRef.isEmpty()
+        && occurrences.existsOtherByPayoutReferenceIgnoreCase(
+            occurrence.getId(), normalizedPayoutRef)) {
+      throw failure(
+          HttpStatus.CONFLICT,
+          "PAYOUT_REFERENCE_DUPLICATE",
+          "External payout reference has already been used for another occurrence");
+    }
     try {
-      occurrence.recordPayout(input.payoutReference(), manager.id());
+      occurrence.recordPayout(normalizedPayoutRef, manager.id());
     } catch (IllegalStateException ex) {
       throw failure(HttpStatus.CONFLICT, "PAYOUT_RECORD_INVALID", ex.getMessage());
     }
@@ -3064,6 +3085,12 @@ public class ContractWorkflowService
         (reference != null && !reference.isBlank())
             ? reference.trim()
             : ("SEPAY-OUT-" + payoutOrderCode);
+    if (occurrences.existsOtherByPayoutReferenceIgnoreCase(occurrence.getId(), payoutRef)) {
+      throw failure(
+          HttpStatus.CONFLICT,
+          "PAYOUT_REFERENCE_DUPLICATE",
+          "External payout reference has already been used for another occurrence");
+    }
     occurrence.confirmSepayPayout(payoutRef, attributedManagerId);
     occurrences.saveAndFlush(occurrence);
     if (events != null) {
@@ -3171,9 +3198,10 @@ public class ContractWorkflowService
               null);
       checkoutUrl = link.checkoutUrl();
     }
+    boolean includeInternalFinance = true;
     UserAccess.PayoutBankDetails bankDetails = null;
-    if (actorId != null && occurrence.getInspectorId() != null) {
-      boolean includeBankDetails =
+    if (actorId != null) {
+      boolean isStaffOrInspector =
           users
               .findUser(actorId)
               .map(
@@ -3182,12 +3210,14 @@ public class ContractWorkflowService
                           || actor.hasRole(Roles.ADMIN)
                           || actor.hasRole(Roles.INSPECTOR))
               .orElse(false);
-      if (includeBankDetails) {
+      includeInternalFinance = isStaffOrInspector;
+      if (isStaffOrInspector && occurrence.getInspectorId() != null) {
         bankDetails =
             users.findInspectorPayoutBankDetails(occurrence.getInspectorId()).orElse(null);
       }
     }
-    return toPaymentStatusDetails(occurrence, checkoutUrl, null, bankDetails);
+    return toPaymentStatusDetails(
+        occurrence, checkoutUrl, null, bankDetails, includeInternalFinance);
   }
 
   @Override
@@ -3237,14 +3267,15 @@ public class ContractWorkflowService
 
   private InspectionReportAcceptancePort.PaymentStatusDetails toPaymentStatusDetails(
       ServiceRequestOccurrence occurrence, String checkoutUrl, String requestDescription) {
-    return toPaymentStatusDetails(occurrence, checkoutUrl, requestDescription, null);
+    return toPaymentStatusDetails(occurrence, checkoutUrl, requestDescription, null, true);
   }
 
   private InspectionReportAcceptancePort.PaymentStatusDetails toPaymentStatusDetails(
       ServiceRequestOccurrence occurrence,
       String checkoutUrl,
       String requestDescription,
-      UserAccess.PayoutBankDetails bankDetails) {
+      UserAccess.PayoutBankDetails bankDetails,
+      boolean includeInternalFinance) {
     boolean accepted = occurrence.getReportAcceptedAt() != null;
     boolean isPaid = occurrence.getPaymentStatus() == OccurrencePaymentStatus.PAID;
     String status = occurrence.getPaymentStatus().name();
@@ -3300,23 +3331,26 @@ public class ContractWorkflowService
         serviceBase,
         vatRate,
         vatAmount,
-        commRate,
-        commAmount,
-        grossPayout,
-        tncnRate,
-        tncnAmount,
-        netPayout,
-        occurrence.getPayoutStatus() != null ? occurrence.getPayoutStatus().name() : null,
-        occurrence.getPayoutReference(),
+        includeInternalFinance ? commRate : null,
+        includeInternalFinance ? commAmount : null,
+        includeInternalFinance ? grossPayout : null,
+        includeInternalFinance ? tncnRate : null,
+        includeInternalFinance ? tncnAmount : null,
+        includeInternalFinance ? netPayout : null,
+        includeInternalFinance && occurrence.getPayoutStatus() != null
+            ? occurrence.getPayoutStatus().name()
+            : null,
+        includeInternalFinance ? occurrence.getPayoutReference() : null,
         requestDescription,
         occurrence.getPaymentMethod(),
         occurrence.getPaymentDueAt(),
         occurrence.getPaymentConfirmedAt(),
-        bankDetails != null ? bankDetails.bankName() : null,
-        bankDetails != null ? bankDetails.accountNumber() : null,
-        bankDetails != null ? bankDetails.accountHolder() : null,
-        bankDetails != null ? bankDetails.bankBranch() : null,
-        tncnThresholdAmount);
+        includeInternalFinance && bankDetails != null ? bankDetails.bankName() : null,
+        includeInternalFinance && bankDetails != null ? bankDetails.accountNumber() : null,
+        includeInternalFinance && bankDetails != null ? bankDetails.accountHolder() : null,
+        includeInternalFinance && bankDetails != null ? bankDetails.bankBranch() : null,
+        includeInternalFinance ? tncnThresholdAmount : null,
+        includeInternalFinance && occurrence.isPayoutHeldForRefund());
   }
 
   private void materializeOccurrences(ServiceRequest request, ServiceRequestQuote quote) {

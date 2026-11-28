@@ -89,6 +89,14 @@ public interface ServiceRequestOccurrenceRepository
       @Param("occurrenceId") UUID occurrenceId);
 
   @Query(
+      "select (count(occurrence) > 0) from ServiceRequestOccurrence occurrence "
+          + "where occurrence.id <> :occurrenceId "
+          + "and occurrence.payout.payoutReference is not null "
+          + "and lower(occurrence.payout.payoutReference) = lower(:payoutReference)")
+  boolean existsOtherByPayoutReferenceIgnoreCase(
+      @Param("occurrenceId") UUID occurrenceId, @Param("payoutReference") String payoutReference);
+
+  @Query(
       value =
           "select occurrence from ServiceRequestOccurrence occurrence "
               + "where occurrence.payment.paymentStatus = com.smartdroneinspection.contracts.domain.ServiceRequestOccurrence.OccurrencePaymentStatus.PAID "

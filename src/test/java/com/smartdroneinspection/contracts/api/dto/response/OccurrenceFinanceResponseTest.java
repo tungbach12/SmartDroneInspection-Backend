@@ -139,6 +139,29 @@ class OccurrenceFinanceResponseTest {
     return new Fixture(occurrence, receivables);
   }
 
+  @Test
+  void serviceRequestOccurrenceForCustomerMasksInternalCommissionTncnAndPayout() {
+    Fixture fixture = paidFixture();
+    ServiceRequestOccurrenceResponse masked =
+        ServiceRequestOccurrenceResponse.from(fixture.occurrence()).forCustomer();
+
+    assertThat(masked.totalPrice()).isEqualByComparingTo(TOTAL);
+    assertThat(masked.vatAmount()).isNotNull();
+    assertThat(masked.commissionRate()).isNull();
+    assertThat(masked.commissionAmount()).isNull();
+    assertThat(masked.inspectorGrossPayout()).isNull();
+    assertThat(masked.tncnRate()).isNull();
+    assertThat(masked.tncnAmount()).isNull();
+    assertThat(masked.inspectorNetPayout()).isNull();
+    assertThat(masked.remainingInspectorNetPayout()).isNull();
+    assertThat(masked.payoutStatus()).isNull();
+    assertThat(masked.payoutRecordedAt()).isNull();
+    assertThat(masked.payout()).isNull();
+    assertThat(masked.invoice()).isNotNull();
+    assertThat(masked.invoice().commissionRate()).isNull();
+    assertThat(masked.invoice().tncnRate()).isNull();
+  }
+
   private record Fixture(
       ServiceRequestOccurrence occurrence, InspectorReceivableRepository receivables) {}
 }

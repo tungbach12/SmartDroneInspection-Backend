@@ -487,4 +487,58 @@ class ReportServiceReviewerScopeTest {
         .satisfies(ex -> assertThat(((BusinessException) ex).code()).isEqualTo("FORBIDDEN"));
     verifyNoInteractions(versions);
   }
+
+  @Test
+  @DisplayName("a CUSTOMER cannot download the PDF of an unpublished APPROVED report (BR-39)")
+  void customerCannotDownloadApprovedUnpublishedPdf() {
+    Inspection inspection =
+        new Inspection(customerId, UUID.randomUUID(), inspectorId, UUID.randomUUID(), null, null);
+    ReflectionTestUtils.setField(inspection, "id", inspectionId);
+
+    InspectionReport version = new InspectionReport(inspectionId, 1, "{}");
+    ReflectionTestUtils.setField(version, "id", versionId);
+    ReflectionTestUtils.setField(version, "status", ReportStatus.APPROVED);
+
+    UserAccess.ActiveUser customer =
+        new UserAccess.ActiveUser(customerId, Set.of(Roles.CUSTOMER), "Customer");
+
+    when(evidenceService.requireInspectionInScope(customerId, inspectionId)).thenReturn(inspection);
+    when(versions.findById(versionId)).thenReturn(Optional.of(version));
+    when(userAccess.findActiveUser(customerId)).thenReturn(Optional.of(customer));
+
+    assertThatThrownBy(() -> reportService.downloadArtefact(customerId, inspectionId, versionId))
+        .isInstanceOf(BusinessException.class)
+        .satisfies(
+            ex -> {
+              BusinessException be = (BusinessException) ex;
+              assertThat(be.status()).isEqualTo(org.springframework.http.HttpStatus.FORBIDDEN);
+              assertThat(be.code()).isEqualTo("REPORT_NOT_PUBLISHED");
+            });
+    verifyNoInteractions(renderPort);
+  }
+
+  @Test
+  @DisplayName("an ADMIN without MANAGER role cannot review or return a submitted report (BR-38)")
+  void adminCannotReviewOrReturnReport() {
+    UUID adminId = UUID.randomUUID();
+    Inspection inspection =
+        new Inspection(customerId, UUID.randomUUID(), inspectorId, UUID.randomUUID(), null, null);
+    ReflectionTestUtils.setField(inspection, "id", inspectionId);
+    UserAccess.ActiveUser admin =
+        new UserAccess.ActiveUser(adminId, Set.of(Roles.ADMIN), "Platform Admin");
+
+    when(userAccess.findActiveUser(adminId)).thenReturn(Optional.of(admin));
+
+    assertThatThrownBy(
+            () ->
+                reportService.reviewVersion(
+                    adminId, inspectionId, versionId, "Need more detail", java.util.Locale.ENGLISH))
+        .isInstanceOf(BusinessException.class)
+        .satisfies(
+            ex -> {
+              BusinessException be = (BusinessException) ex;
+              assertThat(be.status()).isEqualTo(org.springframework.http.HttpStatus.FORBIDDEN);
+              assertThat(be.code()).isEqualTo("REPORT_SCOPE_DENIED");
+            });
+  }
 }
