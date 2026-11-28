@@ -49,7 +49,11 @@ public class InspectionNotificationListener {
   public void onFieldSessionAborted(FieldSessionAbortedEvent event) {
     log.info("Handling FieldSessionAbortedEvent for inspection {}", event.inspectionId());
     inspectionNotificationService.recordFieldSessionAborted(
-        event.inspectionId(), event.ownerCustomerId(), event.inspectorId(), event.abortReason());
+        event.inspectionId(),
+        event.ownerCustomerId(),
+        event.inspectorId(),
+        event.abortReason(),
+        event.windowExpired());
   }
 
   @ApplicationModuleListener

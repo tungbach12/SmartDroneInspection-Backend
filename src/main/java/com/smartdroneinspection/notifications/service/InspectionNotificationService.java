@@ -87,6 +87,16 @@ public class InspectionNotificationService {
   @Transactional
   public void recordFieldSessionAborted(
       UUID inspectionId, UUID ownerCustomerId, UUID inspectorId, String abortReason) {
+    recordFieldSessionAborted(inspectionId, ownerCustomerId, inspectorId, abortReason, false);
+  }
+
+  @Transactional
+  public void recordFieldSessionAborted(
+      UUID inspectionId,
+      UUID ownerCustomerId,
+      UUID inspectorId,
+      String abortReason,
+      boolean windowExpired) {
     if (inspectionId == null) {
       log.warn("Skipping field session aborted notification: required identifiers missing");
       return;
@@ -94,12 +104,26 @@ public class InspectionNotificationService {
 
     String deduplicationKey =
         "SESSION_ABORTED:" + inspectionId + ":" + Instant.now().getEpochSecond();
-    String title = "Phiên bay bị dừng";
-    String body =
-        "Phiên bay của đợt kiểm tra bị dừng do: "
-            + (abortReason != null && !abortReason.isBlank() ? abortReason : "sự cố thực địa")
-            + ". Vui lòng điều phối hoặc dời lịch.";
-    String targetPath = "/operations/inspections/" + inspectionId;
+    String reasonText =
+        abortReason != null && !abortReason.isBlank() ? abortReason : "sự cố thực địa";
+    String title =
+        windowExpired ? "Phiên bay bị dừng — đã hết khung giờ bay" : "Phiên bay tạm dừng";
+    String customerBody =
+        windowExpired
+            ? "Phiên bay của đợt kiểm tra bị dừng do: "
+                + reasonText
+                + " khi khung giờ dự kiến đã khép lại. Quản lý sẽ cập nhật lịch bay mới."
+            : "Phiên bay của đợt kiểm tra tạm dừng do: "
+                + reasonText
+                + ". Kiểm tra viên sẽ tiếp tục thực hiện khi điều kiện hiện trường an toàn.";
+    String managerBody =
+        windowExpired
+            ? "Phiên bay của đợt kiểm tra bị dừng do: "
+                + reasonText
+                + " và khung giờ bay đã hết — cần dời lịch hoặc điều phối lại."
+            : "Phiên bay của đợt kiểm tra bị dừng do: "
+                + reasonText
+                + ". Khung giờ bay hiện vẫn còn hiệu lực; Kiểm tra viên có thể chủ động mở lại phiên mới khi đủ điều kiện an toàn.";
 
     if (ownerCustomerId != null) {
       String key = deduplicationKey + ":" + ownerCustomerId;
@@ -109,7 +133,7 @@ public class InspectionNotificationService {
               "FIELD_SESSION_ABORTED",
               NotificationChannel.IN_APP,
               title,
-              body,
+              customerBody,
               "/client/inspections/" + inspectionId,
               key);
       saveWithDeduplication(notification, key);
@@ -118,7 +142,7 @@ public class InspectionNotificationService {
     notifyActiveManagers(
         "FIELD_SESSION_ABORTED",
         title,
-        body,
+        managerBody,
         "/manager/inspections/" + inspectionId,
         deduplicationKey);
   }

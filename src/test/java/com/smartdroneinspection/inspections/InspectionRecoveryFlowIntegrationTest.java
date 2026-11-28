@@ -380,6 +380,61 @@ class InspectionRecoveryFlowIntegrationTest {
             reliabilityEvents.existsByInspectionIdAndInspectorIdAndEventType(
                 hungInspectionId, inspector2Id, EventType.FORCE_ABORT))
         .isTrue();
+
+    mockMvc
+        .perform(
+            post("/api/v1/inspections/{id}/reassign-candidates", hungInspectionId)
+                .with(principal(managerId, "MANAGER")))
+        .andExpect(status().isOk())
+        .andExpect(
+            jsonPath("$.data[?(@.inspectorId=='" + inspector2Id + "')].abortCount")
+                .value(org.hamcrest.Matchers.hasItem(1)));
+  }
+
+  @Test
+  void inspectorAbortRecordsAuditEventWithoutPenalizingCandidateAbortCount() throws Exception {
+    Instant start = Instant.now().plus(1, ChronoUnit.DAYS);
+    UUID inspectionId =
+        createInspection(inspector1Id, drone1Id, start, start.plus(2, ChronoUnit.HOURS), true);
+    String startedBody =
+        mockMvc
+            .perform(
+                post("/api/v1/inspections/{id}/field-sessions", inspectionId)
+                    .with(principal(inspector1Id, "INSPECTOR"))
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(
+                        objectMapper.writeValueAsString(
+                            Map.of("preFlightChecklistNote", "Pre-flight verified"))))
+            .andExpect(status().isOk())
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+    UUID sessionId = UUID.fromString(objectMapper.readTree(startedBody).at("/data/id").asText());
+
+    mockMvc
+        .perform(
+            post("/api/v1/inspections/{id}/field-sessions/{sid}/abort", inspectionId, sessionId)
+                .with(principal(inspector1Id, "INSPECTOR"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        Map.of("reason", "Sudden adverse weather / high wind"))))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.status").value("ABORTED"));
+
+    assertThat(
+            reliabilityEvents.existsByInspectionIdAndInspectorIdAndEventType(
+                inspectionId, inspector1Id, EventType.ABORT))
+        .isTrue();
+
+    mockMvc
+        .perform(
+            post("/api/v1/inspections/{id}/reassign-candidates", inspectionId)
+                .with(principal(managerId, "MANAGER")))
+        .andExpect(status().isOk())
+        .andExpect(
+            jsonPath("$.data[?(@.inspectorId=='" + inspector1Id + "')].abortCount")
+                .value(org.hamcrest.Matchers.hasItem(0)));
   }
 
   @Test

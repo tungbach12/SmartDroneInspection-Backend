@@ -300,6 +300,23 @@ class DashboardAnalyticsServiceTest {
     assertThat(response.upcomingSchedule()).hasSize(1);
     assertThat(response.inspectorWorkloads()).hasSize(1);
     assertThat(response.queueTable().rows()).isNotEmpty();
+
+    List<String> abortedQueries =
+        org.mockito.Mockito.mockingDetails(jdbcTemplate).getInvocations().stream()
+            .map(inv -> inv.getArguments().length > 0 ? inv.getArgument(0) : null)
+            .filter(String.class::isInstance)
+            .map(String.class::cast)
+            .filter(sql -> sql.contains("JOIN field_sessions fs"))
+            .distinct()
+            .toList();
+    assertThat(abortedQueries).hasSize(2);
+    assertThat(abortedQueries)
+        .allSatisfy(
+            sql ->
+                assertThat(sql)
+                    .contains("i.status = 'SCHEDULED'")
+                    .contains("fs.status = 'ABORTED'")
+                    .contains("NOT EXISTS"));
   }
 
   @Test

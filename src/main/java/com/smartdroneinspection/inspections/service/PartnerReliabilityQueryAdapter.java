@@ -51,8 +51,7 @@ public class PartnerReliabilityQueryAdapter implements PartnerReliabilityQuery {
         counts[0] += row.getTotal();
       } else if (row.getEventType() == EventType.NO_SHOW) {
         counts[1] += row.getTotal();
-      } else if (row.getEventType() == EventType.ABORT
-          || row.getEventType() == EventType.FORCE_ABORT) {
+      } else if (row.getEventType() == EventType.FORCE_ABORT) {
         counts[2] += row.getTotal();
       }
     }

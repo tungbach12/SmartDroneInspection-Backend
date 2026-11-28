@@ -215,6 +215,30 @@ class InspectionNotificationServiceTest {
   }
 
   @Test
+  void recordFieldSessionAbortedBranchesCopyByWindowExpired() {
+    UUID inspectionId = UUID.randomUUID();
+    UUID ownerCustomerId = UUID.randomUUID();
+    UUID managerId = UUID.randomUUID();
+    when(userAccess.listActiveManagers())
+        .thenReturn(java.util.List.of(new ActiveUser(managerId, Set.of("MANAGER"), "Manager")));
+
+    service.recordFieldSessionAborted(
+        inspectionId, ownerCustomerId, UUID.randomUUID(), "Gusty wind", false);
+    service.recordFieldSessionAborted(
+        inspectionId, ownerCustomerId, UUID.randomUUID(), "Gusty wind", true);
+
+    ArgumentCaptor<Notification> captor = ArgumentCaptor.forClass(Notification.class);
+    verify(notificationRepository, org.mockito.Mockito.times(4)).saveAndFlush(captor.capture());
+
+    var notifications = captor.getAllValues();
+    assertThat(notifications.get(1).getTitle()).isEqualTo("Phiên bay tạm dừng");
+    assertThat(notifications.get(1).getBody()).contains("vẫn còn hiệu lực");
+    assertThat(notifications.get(3).getTitle()).contains("đã hết khung giờ bay");
+    assertThat(notifications.get(3).getBody())
+        .contains("khung giờ bay đã hết — cần dời lịch hoặc điều phối lại");
+  }
+
+  @Test
   void recordFieldSessionAbortedSkipsWhenOwnerCustomerAndManagersMissing() {
     UUID inspectionId = UUID.randomUUID();
     when(userAccess.listActiveManagers()).thenReturn(java.util.List.of());

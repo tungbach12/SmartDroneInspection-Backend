@@ -405,4 +405,30 @@ class InspectionManagerDispatchApiIntegrationTest {
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.code").value("DRONE_REGISTRATION_EXPIRED"));
   }
+
+  @Test
+  void reassignRejectsExpiredWindowUntilRescheduled() throws Exception {
+    jdbcTemplate.update(
+        "UPDATE inspections SET planned_start_at = ?, planned_end_at = ? WHERE id = ?",
+        java.sql.Timestamp.from(Instant.now().minus(4, ChronoUnit.HOURS)),
+        java.sql.Timestamp.from(Instant.now().minus(1, ChronoUnit.HOURS)),
+        inspectionId);
+    entityManager.flush();
+    entityManager.clear();
+
+    mockMvc
+        .perform(
+            put("/api/v1/inspections/{id}/assignment", inspectionId)
+                .with(manager())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        Map.of(
+                            "inspectorId",
+                            newInspectorId.toString(),
+                            "droneId",
+                            droneId.toString()))))
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("SCHEDULE_WINDOW_EXPIRED"));
+  }
 }

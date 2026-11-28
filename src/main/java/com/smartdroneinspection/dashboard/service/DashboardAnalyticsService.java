@@ -249,7 +249,10 @@ public class DashboardAnalyticsService {
         queryCount(
             "SELECT count(DISTINCT i.id) FROM inspections i "
                 + "JOIN field_sessions fs ON fs.inspection_id = i.id "
-                + "WHERE fs.status = 'ABORTED' AND i.status NOT IN ('COMPLETED', 'CANCELLED')");
+                + "WHERE i.status = 'SCHEDULED' AND fs.status = 'ABORTED' "
+                + "AND NOT EXISTS ("
+                + "SELECT 1 FROM field_sessions fs_newer "
+                + "WHERE fs_newer.inspection_id = i.id AND fs_newer.created_at > fs.created_at)");
 
     long submittedReports =
         queryCount("SELECT count(*) FROM inspection_reports WHERE status = 'SUBMITTED'");
@@ -1039,7 +1042,10 @@ public class DashboardAnalyticsService {
           "SELECT DISTINCT i.id, a.name AS asset_name, a.asset_code "
               + "FROM inspections i JOIN assets a ON i.asset_id = a.id "
               + "JOIN field_sessions fs ON fs.inspection_id = i.id "
-              + "WHERE fs.status = 'ABORTED' AND i.status NOT IN ('COMPLETED', 'CANCELLED') "
+              + "WHERE i.status = 'SCHEDULED' AND fs.status = 'ABORTED' "
+              + "AND NOT EXISTS ("
+              + "SELECT 1 FROM field_sessions fs_newer "
+              + "WHERE fs_newer.inspection_id = i.id AND fs_newer.created_at > fs.created_at) "
               + "ORDER BY i.id DESC LIMIT 4";
       for (Map<String, Object> r : jdbcTemplate.queryForList(abortedSql)) {
         items.add(

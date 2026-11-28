@@ -879,6 +879,12 @@ public class InspectionCreationService {
       throw new BusinessException(
           HttpStatus.BAD_REQUEST, "INVALID_DATES", "Planned end must be after planned start.");
     }
+    if (!plannedEndAt.isAfter(Instant.now())) {
+      throw new BusinessException(
+          HttpStatus.BAD_REQUEST,
+          "SCHEDULE_WINDOW_EXPIRED",
+          "Rescheduled end time must be in the future.");
+    }
 
     UserAccess.ActiveUser assignedInspector =
         userAccess
@@ -987,6 +993,13 @@ public class InspectionCreationService {
         != com.smartdroneinspection.inspections.domain.enums.InspectionStatus.SCHEDULED) {
       throw new BusinessException(
           HttpStatus.CONFLICT, "INVALID_STATE", "Only a scheduled inspection can be reassigned.");
+    }
+    if (inspection.getPlannedEndAt() != null
+        && Instant.now().isAfter(inspection.getPlannedEndAt())) {
+      throw new BusinessException(
+          HttpStatus.CONFLICT,
+          "SCHEDULE_WINDOW_EXPIRED",
+          "The scheduled flight window has elapsed. Reschedule the inspection to a future window before reassigning an inspector.");
     }
 
     UserAccess.ActiveUser newInspector =
