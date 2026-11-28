@@ -204,6 +204,24 @@ class InspectionFieldSessionServiceTest {
   }
 
   @Test
+  void abortingOrForceAbortingASecondSessionPreservesFieldCompletedStatus() {
+    FieldSession first = service.start(inspectorId, inspectionId, "First flight");
+    service.complete(inspectorId, inspectionId, first.getId(), "First flight completed");
+    assertThat(statusOfInspection()).isEqualTo("FIELD_COMPLETED");
+
+    FieldSession second = service.start(inspectorId, inspectionId, "Second day flight");
+    service.abort(inspectorId, inspectionId, second.getId(), "Sudden rainstorm");
+    assertThat(sessionStatus(second.getId())).isEqualTo("ABORTED");
+    assertThat(statusOfInspection()).isEqualTo("FIELD_COMPLETED");
+
+    FieldSession third = service.start(inspectorId, inspectionId, "Third day flight");
+    UUID managerId = createUser(UserRole.MANAGER, "manager");
+    service.forceAbort(managerId, inspectionId, third.getId(), "Session hung");
+    assertThat(sessionStatus(third.getId())).isEqualTo("ABORTED");
+    assertThat(statusOfInspection()).isEqualTo("FIELD_COMPLETED");
+  }
+
+  @Test
   void anotherInspectorCannotStartThisSession() {
     UUID otherInspectorId = createUser(UserRole.INSPECTOR, "other-inspector");
 

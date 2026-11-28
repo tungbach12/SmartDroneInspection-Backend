@@ -93,6 +93,19 @@ public class FieldSessionTelemetry {
     }
   }
 
+  void syncFromFlight(FieldSessionFlight flight) {
+    this.telemetrySource = flight.getTelemetrySource();
+    this.flightDurationSeconds = flight.getFlightDurationSeconds();
+    this.distanceFlownMeters = flight.getDistanceFlownMeters();
+    this.maxAltitudeMeters = flight.getMaxAltitudeMeters();
+    this.startBatteryPercent = flight.getStartBatteryPercent();
+    this.endBatteryPercent = flight.getEndBatteryPercent();
+    this.flightFinalState = flight.getFlightFinalState();
+    this.flightReportNote = flight.getFlightReportNote();
+    this.flightTraceJson = flight.getFlightTraceJson();
+    this.flightVideoEvidenceId = flight.getFlightVideoEvidenceId();
+  }
+
   void recordVideoEvidenceId(UUID evidenceId) {
     this.flightVideoEvidenceId = evidenceId;
   }

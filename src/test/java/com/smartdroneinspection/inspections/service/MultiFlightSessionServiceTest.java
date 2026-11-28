@@ -164,6 +164,69 @@ class MultiFlightSessionServiceTest {
     assertThat(f1.hasPersistedReport()).isFalse();
   }
 
+  @Test
+  void deleteFlightClearsOrResyncsSessionTelemetryFromRemainingFlights() {
+    UUID flight1Id = UUID.randomUUID();
+    UUID flight2Id = UUID.randomUUID();
+    FieldSessionFlight f1 =
+        new FieldSessionFlight(sessionId, inspectionId, 1, LocalDate.of(2026, 11, 23), "Flight #1");
+    FieldSessionFlight f2 =
+        new FieldSessionFlight(sessionId, inspectionId, 2, LocalDate.of(2026, 11, 23), "Flight #2");
+    setFlightId(f1, flight1Id);
+    setFlightId(f2, flight2Id);
+
+    f1.recordReport(
+        "SIMULATION",
+        Instant.parse("2026-11-23T08:00:00Z"),
+        Instant.parse("2026-11-23T08:05:00Z"),
+        300,
+        420.0,
+        45.0,
+        98,
+        74,
+        "LANDED",
+        "First flight",
+        "[]");
+    session.recordFlightReport(
+        "SIMULATION", 300, 420.0, 45.0, 98, 74, "LANDED", "First flight", "[]");
+    assertThat(session.hasFlightReport()).isTrue();
+
+    // Delete Flight 1 while Flight 2 has no report -> session report is cleared.
+    when(flights.findByIdAndFieldSessionIdAndInspectionId(flight1Id, sessionId, inspectionId))
+        .thenReturn(Optional.of(f1));
+    when(flights.findByFieldSessionIdOrderByFlightNumberAsc(sessionId))
+        .thenReturn(java.util.List.of(f2));
+
+    service.deleteFlight(actorId, inspectionId, sessionId, flight1Id);
+
+    assertThat(session.hasFlightReport()).isFalse();
+    assertThat(session.getTelemetrySource()).isNull();
+
+    // If Flight 2 DOES have a report and Flight 1 is deleted, session stays synced with Flight 2.
+    f2.recordReport(
+        "MANUAL_DECLARATION",
+        null,
+        null,
+        180,
+        null,
+        35.0,
+        null,
+        null,
+        "UNKNOWN",
+        "Manual second flight",
+        "[]");
+    session.recordFlightReport(
+        "SIMULATION", 300, 420.0, 45.0, 98, 74, "LANDED", "First flight", "[]");
+    when(flights.findByFieldSessionIdOrderByFlightNumberAsc(sessionId))
+        .thenReturn(java.util.List.of(f2));
+
+    service.deleteFlight(actorId, inspectionId, sessionId, flight1Id);
+
+    assertThat(session.hasFlightReport()).isTrue();
+    assertThat(session.getTelemetrySource()).isEqualTo("MANUAL_DECLARATION");
+    assertThat(session.getFlightDurationSeconds()).isEqualTo(180);
+  }
+
   private static void setFlightId(FieldSessionFlight flight, UUID id) {
     try {
       var field = FieldSessionFlight.class.getDeclaredField("id");

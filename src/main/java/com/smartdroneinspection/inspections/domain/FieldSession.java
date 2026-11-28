@@ -292,6 +292,22 @@ public class FieldSession {
     this.updatedAt = Instant.now();
   }
 
+  public void clearFlightReport() {
+    if (this.telemetry != null) {
+      this.telemetry = null;
+      this.updatedAt = Instant.now();
+    }
+  }
+
+  public void syncFlightReportFrom(FieldSessionFlight flight) {
+    if (flight == null || !flight.hasPersistedReport()) {
+      clearFlightReport();
+      return;
+    }
+    ensureTelemetry().syncFromFlight(flight);
+    this.updatedAt = Instant.now();
+  }
+
   private FieldSessionTelemetry ensureTelemetry() {
     if (this.telemetry == null) {
       this.telemetry = new FieldSessionTelemetry(this);

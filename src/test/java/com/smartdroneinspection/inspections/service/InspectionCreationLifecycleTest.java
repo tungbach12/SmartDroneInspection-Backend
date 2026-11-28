@@ -213,6 +213,26 @@ class InspectionCreationLifecycleTest {
     assertBusinessCode(() -> service.acceptAssignment(INSPECTOR_ID, INSPECTION_ID), "NOT_FOUND");
   }
 
+  @Test
+  void reassignRejectsExpiredWindowUntilRescheduled() {
+    Inspection expiredInspection =
+        new Inspection(
+            UUID.randomUUID(),
+            ASSET_ID,
+            INSPECTOR_ID,
+            UUID.randomUUID(),
+            Instant.now().minusSeconds(7200),
+            Instant.now().minusSeconds(3600));
+    ReflectionTestUtils.setField(expiredInspection, "id", INSPECTION_ID);
+    when(inspections.findById(INSPECTION_ID)).thenReturn(Optional.of(expiredInspection));
+
+    UUID newInspectorId = UUID.randomUUID();
+    assertBusinessCode(
+        () -> service.reassign(MANAGER_ID, INSPECTION_ID, newInspectorId, null),
+        "SCHEDULE_WINDOW_EXPIRED");
+    verify(inspections, never()).saveAndFlush(expiredInspection);
+  }
+
   private static void assertBusinessCode(
       org.assertj.core.api.ThrowableAssert.ThrowingCallable callable, String code) {
     assertThatThrownBy(callable)

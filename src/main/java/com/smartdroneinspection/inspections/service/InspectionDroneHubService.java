@@ -164,6 +164,14 @@ public class InspectionDroneHubService {
     FieldSessionFlight flight = requireSessionFlight(inspectionId, sessionId, flightId);
     flights.delete(flight);
     flights.flush();
+    FieldSessionFlight latestReported =
+        flights.findByFieldSessionIdOrderByFlightNumberAsc(sessionId).stream()
+            .filter(remaining -> !flightId.equals(remaining.getId()))
+            .filter(FieldSessionFlight::hasPersistedReport)
+            .reduce((first, second) -> second)
+            .orElse(null);
+    scope.session().syncFlightReportFrom(latestReported);
+    sessions.saveAndFlush(scope.session());
   }
 
   @Transactional(readOnly = true)

@@ -30,6 +30,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -352,14 +353,20 @@ public class InspectionFieldSessionService {
       throw new BusinessException(
           HttpStatus.CONFLICT, SESSION_NOT_IN_PROGRESS, exception.getMessage());
     }
-    FieldSession savedSession = reopenInspection(session, inspectorId);
+    InspectionStatus targetStatus = statusAfterSessionAborted(inspectionId, sessionId);
+    FieldSession savedSession = reopenInspection(session, inspectorId, targetStatus);
     recordReliability(inspectorId, inspectionId, sessionId, EventType.ABORT, reason);
-    if (eventPublisher != null) {
+    if (eventPublisher != null && targetStatus == InspectionStatus.SCHEDULED) {
       Inspection inspection = inspections.findById(inspectionId).orElse(null);
       UUID ownerCustomerId = inspection == null ? null : inspection.getOwnerCustomerId();
+      Instant now = Instant.now();
+      boolean windowExpired =
+          inspection != null
+              && inspection.getPlannedEndAt() != null
+              && now.isAfter(inspection.getPlannedEndAt());
       eventPublisher.publishEvent(
           new FieldSessionAbortedEvent(
-              inspectionId, ownerCustomerId, sessionId, inspectorId, reason, Instant.now()));
+              inspectionId, ownerCustomerId, sessionId, inspectorId, reason, now, windowExpired));
     }
     return savedSession;
   }
@@ -398,7 +405,7 @@ public class InspectionFieldSessionService {
           HttpStatus.CONFLICT, SESSION_NOT_IN_PROGRESS, exception.getMessage());
     }
     if (inspection.getStatus() == InspectionStatus.IN_PROGRESS) {
-      inspection.moveTo(InspectionStatus.SCHEDULED);
+      inspection.moveTo(statusAfterSessionAborted(inspectionId, sessionId));
       inspections.save(inspection);
     }
     FieldSession savedSession = sessions.saveAndFlush(session);
@@ -616,17 +623,28 @@ public class InspectionFieldSessionService {
             droneSerialNumber));
   }
 
-  private FieldSession reopenInspection(FieldSession session, UUID inspectorId) {
+  private FieldSession reopenInspection(
+      FieldSession session, UUID inspectorId, InspectionStatus targetStatus) {
     inspections
         .findAssignedByInspectorWithLock(session.getInspectionId(), inspectorId)
         .ifPresent(
             inspection -> {
               if (inspection.getStatus() == InspectionStatus.IN_PROGRESS) {
-                inspection.moveTo(InspectionStatus.SCHEDULED);
+                inspection.moveTo(targetStatus);
                 inspections.save(inspection);
               }
             });
     return sessions.saveAndFlush(session);
+  }
+
+  private InspectionStatus statusAfterSessionAborted(UUID inspectionId, UUID abortedSessionId) {
+    boolean hasPriorCompletedSession =
+        sessions.findByInspectionIdOrderByCreatedAtAsc(inspectionId).stream()
+            .anyMatch(
+                existing ->
+                    !Objects.equals(existing.getId(), abortedSessionId)
+                        && FieldSession.FIELD_COMPLETED.equals(existing.getStatus()));
+    return hasPriorCompletedSession ? InspectionStatus.FIELD_COMPLETED : InspectionStatus.SCHEDULED;
   }
 
   private void requireNoOpenSession(UUID inspectionId) {

@@ -62,7 +62,16 @@ class InspectionNotificationListenerTest {
     listener.onFieldSessionAborted(event);
 
     verify(notificationService)
-        .recordFieldSessionAborted(inspectionId, ownerCustomerId, inspectorId, reason);
+        .recordFieldSessionAborted(inspectionId, ownerCustomerId, inspectorId, reason, false);
+
+    com.smartdroneinspection.inspections.events.FieldSessionAbortedEvent expiredEvent =
+        new com.smartdroneinspection.inspections.events.FieldSessionAbortedEvent(
+            inspectionId, ownerCustomerId, sessionId, inspectorId, reason, Instant.now(), true);
+
+    listener.onFieldSessionAborted(expiredEvent);
+
+    verify(notificationService)
+        .recordFieldSessionAborted(inspectionId, ownerCustomerId, inspectorId, reason, true);
   }
 
   @Test

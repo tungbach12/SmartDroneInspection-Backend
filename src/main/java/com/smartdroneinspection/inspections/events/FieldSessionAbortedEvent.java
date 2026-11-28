@@ -10,4 +10,16 @@ public record FieldSessionAbortedEvent(
     UUID sessionId,
     UUID inspectorId,
     String abortReason,
-    Instant abortedAt) {}
+    Instant abortedAt,
+    boolean windowExpired) {
+
+  public FieldSessionAbortedEvent(
+      UUID inspectionId,
+      UUID ownerCustomerId,
+      UUID sessionId,
+      UUID inspectorId,
+      String abortReason,
+      Instant abortedAt) {
+    this(inspectionId, ownerCustomerId, sessionId, inspectorId, abortReason, abortedAt, false);
+  }
+}
