@@ -1819,6 +1819,25 @@ public class ContractWorkflowService
     occurrences.saveAndFlush(occurrence);
   }
 
+  private void syncRequestCancellationWhenAllOccurrencesCancelled(ServiceRequest request) {
+    if (request == null || request.getId() == null) {
+      return;
+    }
+    List<ServiceRequestOccurrence> siblings =
+        occurrences.findByRequestIdOrderByOccurrenceIndexAsc(request.getId());
+    if (siblings != null
+        && !siblings.isEmpty()
+        && siblings.stream()
+            .allMatch(
+                item -> item.getStatus() == ServiceRequestOccurrence.OccurrenceStatus.CANCELLED)) {
+      if (request.getStatus() == ServiceRequest.ServiceRequestStatus.ASSIGNED
+          || request.getStatus() == ServiceRequest.ServiceRequestStatus.CONTRACT_SIGNED) {
+        request.cancelWhenAllOccurrencesCancelled();
+        requests.saveAndFlush(request);
+      }
+    }
+  }
+
   private void publishPaymentSettled(ServiceRequestOccurrence occurrence) {
     if (events == null || occurrence == null || occurrence.getId() == null) {
       return;

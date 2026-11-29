@@ -77,6 +77,22 @@ class InspectionContractSyncAdapterTest {
     adapter.syncCancelFromInspection(inspectionId, "Postponed");
     verify(occ).syncCancelFromInspection();
 
+    UUID requestId = UUID.randomUUID();
+    ServiceRequestOccurrence cancelledSibling = mock(ServiceRequestOccurrence.class);
+    when(cancelledSibling.getStatus())
+        .thenReturn(ServiceRequestOccurrence.OccurrenceStatus.CANCELLED);
+    when(occ.getRequestId()).thenReturn(requestId);
+    when(occ.getStatus()).thenReturn(ServiceRequestOccurrence.OccurrenceStatus.CANCELLED);
+    when(occurrences.findByRequestIdOrderByOccurrenceIndexAsc(requestId))
+        .thenReturn(List.of(occ, cancelledSibling));
+    ServiceRequest req = mock(ServiceRequest.class);
+    when(req.getStatus()).thenReturn(ServiceRequest.ServiceRequestStatus.ASSIGNED);
+    when(requests.findWithLockById(requestId)).thenReturn(Optional.of(req));
+
+    adapter.syncCancelFromInspection(inspectionId, "All cancelled");
+    verify(req).cancelWhenAllOccurrencesCancelled();
+    verify(requests).saveAndFlush(req);
+
     when(occ.getReportAcceptedAt()).thenReturn(Instant.now());
     when(occurrences.findByInspectionId(inspectionId)).thenReturn(Optional.of(occ));
     assertThat(adapter.isLinkedOccurrencePaidOrAccepted(inspectionId)).isTrue();

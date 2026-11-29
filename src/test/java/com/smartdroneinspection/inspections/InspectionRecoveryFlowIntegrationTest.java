@@ -505,6 +505,55 @@ class InspectionRecoveryFlowIntegrationTest {
         .andExpect(jsonPath("$.data.cancellationReason").value("Customer postponed"));
   }
 
+  @Test
+  void sameInspectorDroneSwapPreservesAcceptedAndMonitorFlagsAbortedOverdueWithoutNoShow()
+      throws Exception {
+    UUID backupDroneId = createPartnerDrone(inspector1Id, "DRN-BAK", new BigDecimal("1.5"));
+    Instant futureStart = Instant.now().plus(2, ChronoUnit.DAYS);
+    UUID activeInspectionId =
+        createInspection(
+            inspector1Id, drone1Id, futureStart, futureStart.plus(2, ChronoUnit.HOURS), true);
+    mockMvc
+        .perform(
+            post("/api/v1/inspections/{id}/accept", activeInspectionId)
+                .with(principal(inspector1Id, "INSPECTOR")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.assignmentStatus").value("ACCEPTED"));
+
+    mockMvc
+        .perform(
+            put("/api/v1/inspections/{id}/assignment", activeInspectionId)
+                .with(principal(managerId, "MANAGER"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        Map.of(
+                            "inspectorId",
+                            inspector1Id.toString(),
+                            "droneId",
+                            backupDroneId.toString()))))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.droneId").value(backupDroneId.toString()))
+        .andExpect(jsonPath("$.data.assignmentStatus").value("ACCEPTED"))
+        .andExpect(jsonPath("$.data.flightPermitVerificationStatus").value("PENDING_REVIEW"));
+
+    Instant pastStart = Instant.now().minus(4, ChronoUnit.HOURS);
+    Instant pastEnd = Instant.now().minus(2, ChronoUnit.HOURS);
+    UUID abortedOverdueId = createInspection(inspector1Id, drone1Id, pastStart, pastEnd, true);
+    FieldSession aborted = new FieldSession(abortedOverdueId, FieldSession.IN_PROGRESS, pastStart);
+    aborted.abort("Motor fault", inspector1Id);
+    sessions.saveAndFlush(aborted);
+
+    lifecycleMonitor.scanAndNotify();
+
+    Inspection refreshed = inspections.findById(abortedOverdueId).orElseThrow();
+    assertThat(refreshed.getOverdueNotifiedAt()).isNotNull();
+    assertThat(
+            reliabilityEvents.existsByInspectionIdAndInspectorIdAndEventType(
+                abortedOverdueId, inspector1Id, EventType.NO_SHOW))
+        .isFalse();
+  }
+
   private UUID createUser(UserRole role, String label) {
     User user =
         new User(label + "-" + UUID.randomUUID() + "@test.org", label, null, UserStatus.ACTIVE);

@@ -132,6 +132,31 @@ public class InspectionContractSyncAdapter
                 throw new BusinessException(
                     HttpStatus.CONFLICT, "OCCURRENCE_ALREADY_SETTLED", ex.getMessage());
               }
+              UUID requestId = occurrence.getRequestId();
+              if (requestId == null) {
+                return;
+              }
+              List<ServiceRequestOccurrence> siblings =
+                  occurrences.findByRequestIdOrderByOccurrenceIndexAsc(requestId);
+              if (siblings != null
+                  && !siblings.isEmpty()
+                  && siblings.stream()
+                      .allMatch(
+                          item ->
+                              item.getStatus()
+                                  == ServiceRequestOccurrence.OccurrenceStatus.CANCELLED)) {
+                requests
+                    .findWithLockById(requestId)
+                    .ifPresent(
+                        request -> {
+                          if (request.getStatus() == ServiceRequest.ServiceRequestStatus.ASSIGNED
+                              || request.getStatus()
+                                  == ServiceRequest.ServiceRequestStatus.CONTRACT_SIGNED) {
+                            request.cancelWhenAllOccurrencesCancelled();
+                            requests.saveAndFlush(request);
+                          }
+                        });
+              }
             });
   }
 
@@ -190,12 +215,17 @@ public class InspectionContractSyncAdapter
         .map(
             occurrence -> {
               UUID requestId = occurrence.getRequestId();
-              UUID assignedManagerId =
-                  requests
-                      .findById(requestId)
-                      .map(ServiceRequest::getAssignedManagerId)
-                      .orElse(null);
-              return new LinkedRequestInfo(requestId, assignedManagerId);
+              ServiceRequest request = requests.findById(requestId).orElse(null);
+              UUID assignedManagerId = request == null ? null : request.getAssignedManagerId();
+              String assetName =
+                  request != null && request.getAssetId() != null
+                      ? assets
+                          .findByIdAndOwnerCustomerId(
+                              request.getAssetId(), request.getOwnerCustomerId())
+                          .map(Asset::getName)
+                          .orElse(null)
+                      : null;
+              return new LinkedRequestInfo(requestId, assignedManagerId, assetName);
             });
   }
 

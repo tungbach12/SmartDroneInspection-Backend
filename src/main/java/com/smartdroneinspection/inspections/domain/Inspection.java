@@ -584,19 +584,24 @@ public class Inspection {
     if (status != InspectionStatus.SCHEDULED) {
       throw new IllegalStateException("Only a scheduled inspection can be reassigned");
     }
-    this.inspectorId = Objects.requireNonNull(newInspectorId, "Inspector ID is required");
+    UUID resolvedInspectorId = Objects.requireNonNull(newInspectorId, "Inspector ID is required");
+    boolean sameInspector = Objects.equals(this.inspectorId, resolvedInspectorId);
+    boolean preserveAccepted = sameInspector && this.assignmentStatus == AssignmentStatus.ACCEPTED;
+    this.inspectorId = resolvedInspectorId;
     boolean droneChanged = !Objects.equals(this.droneId, newDroneId);
     this.droneId = newDroneId;
     if (droneChanged && isFlightPermitApproved()) {
       requireFlightPermitReupload();
     }
     Instant now = Instant.now();
-    this.assignmentStatus = AssignmentStatus.PENDING_ACCEPTANCE;
-    this.assignmentAcceptedAt = null;
-    this.assignmentRequestedAt = now;
-    this.declineReason = null;
-    this.declinedAt = null;
-    this.declinedByInspectorId = null;
+    if (!preserveAccepted) {
+      this.assignmentStatus = AssignmentStatus.PENDING_ACCEPTANCE;
+      this.assignmentAcceptedAt = null;
+      this.assignmentRequestedAt = now;
+      this.declineReason = null;
+      this.declinedAt = null;
+      this.declinedByInspectorId = null;
+    }
     this.overdueNotifiedAt = null;
     this.updatedAt = now;
   }

@@ -13,7 +13,11 @@ public interface InspectionContractSyncPort {
 
   record TimeoutRevertResult(UUID requestId, UUID assignedManagerId, int occurrenceIndex) {}
 
-  record LinkedRequestInfo(UUID requestId, UUID assignedManagerId) {}
+  record LinkedRequestInfo(UUID requestId, UUID assignedManagerId, String assetName) {
+    public LinkedRequestInfo(UUID requestId, UUID assignedManagerId) {
+      this(requestId, assignedManagerId, null);
+    }
+  }
 
   default Optional<LinkedRequestInfo> findLinkedRequestInfo(UUID inspectionId) {
     return Optional.empty();
