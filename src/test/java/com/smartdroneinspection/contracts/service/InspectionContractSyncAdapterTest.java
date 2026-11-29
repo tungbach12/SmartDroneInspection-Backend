@@ -154,4 +154,24 @@ class InspectionContractSyncAdapterTest {
     assertThat(result.get(0).noShowCount()).isEqualTo(1);
     assertThat(result.get(0).abortCount()).isZero();
   }
+
+  @Test
+  void findLinkedRequestInfoReturnsRequestAndAssignedManagerId() {
+    UUID managerId = UUID.randomUUID();
+    UUID inspectionId = UUID.randomUUID();
+    UUID requestId = UUID.randomUUID();
+
+    ServiceRequestOccurrence occurrence = mock(ServiceRequestOccurrence.class);
+    when(occurrence.getRequestId()).thenReturn(requestId);
+    when(occurrences.findByInspectionId(inspectionId)).thenReturn(Optional.of(occurrence));
+
+    ServiceRequest request = mock(ServiceRequest.class);
+    when(request.getAssignedManagerId()).thenReturn(managerId);
+    when(requests.findById(requestId)).thenReturn(Optional.of(request));
+
+    var info = adapter.findLinkedRequestInfo(inspectionId);
+    assertThat(info).isPresent();
+    assertThat(info.get().requestId()).isEqualTo(requestId);
+    assertThat(info.get().assignedManagerId()).isEqualTo(managerId);
+  }
 }

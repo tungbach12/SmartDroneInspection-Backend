@@ -13,6 +13,12 @@ public interface InspectionContractSyncPort {
 
   record TimeoutRevertResult(UUID requestId, UUID assignedManagerId, int occurrenceIndex) {}
 
+  record LinkedRequestInfo(UUID requestId, UUID assignedManagerId) {}
+
+  default Optional<LinkedRequestInfo> findLinkedRequestInfo(UUID inspectionId) {
+    return Optional.empty();
+  }
+
   boolean hasScheduleConflict(
       UUID inspectorId, UUID droneId, Instant start, Instant end, UUID excludeInspectionId);
 

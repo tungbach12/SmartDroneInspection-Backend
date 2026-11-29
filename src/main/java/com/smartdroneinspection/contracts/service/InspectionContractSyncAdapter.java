@@ -181,6 +181,26 @@ public class InspectionContractSyncAdapter
 
   @Override
   @Transactional(readOnly = true)
+  public Optional<LinkedRequestInfo> findLinkedRequestInfo(UUID inspectionId) {
+    if (inspectionId == null) {
+      return Optional.empty();
+    }
+    return occurrences
+        .findByInspectionId(inspectionId)
+        .map(
+            occurrence -> {
+              UUID requestId = occurrence.getRequestId();
+              UUID assignedManagerId =
+                  requests
+                      .findById(requestId)
+                      .map(ServiceRequest::getAssignedManagerId)
+                      .orElse(null);
+              return new LinkedRequestInfo(requestId, assignedManagerId);
+            });
+  }
+
+  @Override
+  @Transactional(readOnly = true)
   public boolean hasActiveReinspectionRequest(
       UUID ownerCustomerId, UUID assetId, UUID sourceInspectionId) {
     return requests.existsActiveRequestForAsset(

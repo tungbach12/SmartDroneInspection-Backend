@@ -1414,12 +1414,25 @@ public class InspectionCreationService {
     String ownerCustomerPhone = ownerCustomerUser != null ? ownerCustomerUser.phoneNumber() : null;
     String ownerCustomerAvatarUrl =
         ownerCustomerUser != null ? ownerCustomerUser.avatarUrl() : null;
-    List<UserAccess.ActiveUser> activeManagers = userAccess.listActiveManagers();
+    InspectionContractSyncPort syncPort =
+        contractSyncProvider != null ? contractSyncProvider.getIfAvailable() : null;
+    InspectionContractSyncPort.LinkedRequestInfo linkedRequest =
+        syncPort != null && inspection.getId() != null
+            ? syncPort.findLinkedRequestInfo(inspection.getId()).orElse(null)
+            : null;
+    UserAccess.ActiveUser linkedManager =
+        linkedRequest != null && linkedRequest.assignedManagerId() != null
+            ? userAccess.findActiveUser(linkedRequest.assignedManagerId()).orElse(null)
+            : null;
+    List<UserAccess.ActiveUser> activeManagers =
+        linkedManager != null ? List.of() : userAccess.listActiveManagers();
     UserAccess.ActiveUser managerUser =
-        activeManagers.stream()
-            .filter(user -> user.avatarUrl() != null && !user.avatarUrl().isBlank())
-            .findFirst()
-            .orElse(activeManagers.stream().findFirst().orElse(null));
+        linkedManager != null
+            ? linkedManager
+            : activeManagers.stream()
+                .filter(user -> user.avatarUrl() != null && !user.avatarUrl().isBlank())
+                .findFirst()
+                .orElse(activeManagers.stream().findFirst().orElse(null));
     String managerName = managerUser != null ? managerUser.fullName() : null;
     String managerEmail = managerUser != null ? managerUser.email() : null;
     String managerPhone = managerUser != null ? managerUser.phoneNumber() : null;
@@ -1521,7 +1534,8 @@ public class InspectionCreationService {
         managerAvatarUrl,
         assetPhotoDocumentIds,
         inspectorAverageRating,
-        inspectorRatingCount);
+        inspectorRatingCount,
+        linkedRequest != null ? linkedRequest.requestId() : null);
   }
 
   private UserAccess.ActiveUser requireOrgAdmin(UUID actorId) {
