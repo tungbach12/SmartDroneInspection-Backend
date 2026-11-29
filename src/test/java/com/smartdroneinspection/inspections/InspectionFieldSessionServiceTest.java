@@ -10,6 +10,7 @@ import com.smartdroneinspection.assets.domain.Drone;
 import com.smartdroneinspection.assets.repository.AssetCategoryRepository;
 import com.smartdroneinspection.assets.repository.AssetRepository;
 import com.smartdroneinspection.assets.repository.DroneRepository;
+import com.smartdroneinspection.inspections.api.dto.FieldSessionChecklistDto.ChecklistItemSnapshot;
 import com.smartdroneinspection.inspections.domain.FieldSession;
 import com.smartdroneinspection.inspections.repository.FieldSessionRepository;
 import com.smartdroneinspection.inspections.repository.InspectionRepository;
@@ -24,6 +25,7 @@ import jakarta.persistence.EntityManager;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -451,6 +453,60 @@ class InspectionFieldSessionServiceTest {
         .satisfies(
             error -> assertThat(((BusinessException) error).code()).isEqualTo("SESSION_NOT_FOUND"));
     assertThat(sessionStatus(sessionId)).isEqualTo("IN_PROGRESS");
+  }
+
+  @Test
+  void postFlightDetailsCanBeUpdatedWhileFieldCompletedUntilReportSubmissionOrPublication() {
+    FieldSession session =
+        service.start(inspectorId, inspectionId, "Confirmed bridge is accessible");
+    FieldSession completed =
+        service.complete(inspectorId, inspectionId, session.getId(), "Initial post-flight note");
+    Instant originalEndedAt = completed.getEndedAt();
+
+    List<ChecklistItemSnapshot> updatedSnapshot =
+        List.of(
+            new ChecklistItemSnapshot(
+                "PO-01",
+                "POST_FLIGHT_HARDWARE",
+                "Aircraft landed cleanly",
+                null,
+                null,
+                true,
+                false,
+                true));
+    FieldSession updated =
+        service.updatePostFlight(
+            inspectorId,
+            inspectionId,
+            session.getId(),
+            "Updated post-flight note",
+            updatedSnapshot);
+
+    assertThat(updated.getStatus()).isEqualTo("FIELD_COMPLETED");
+    assertThat(updated.getEndedAt()).isEqualTo(originalEndedAt);
+    assertThat(updated.getOutcomeNotes()).isEqualTo("Updated post-flight note");
+    assertThat(updated.getPostFlightChecklistSnapshot()).hasSize(1);
+    assertThat(updated.getPostFlightChecklistSnapshot().get(0).checked()).isTrue();
+
+    jdbcTemplate.update(
+        "INSERT INTO inspection_reports (id, inspection_id, version_no, status) VALUES (?, ?, 1, 'SUBMITTED')",
+        UUID.randomUUID(),
+        inspectionId);
+    jdbcTemplate.update(
+        "UPDATE inspections SET status = 'UNDER_REVIEW' WHERE id = ?", inspectionId);
+
+    assertThatThrownBy(
+            () ->
+                service.updatePostFlight(
+                    inspectorId,
+                    inspectionId,
+                    session.getId(),
+                    "Should fail when submitted",
+                    updatedSnapshot))
+        .isInstanceOf(BusinessException.class)
+        .satisfies(
+            error ->
+                assertThat(((BusinessException) error).code()).isEqualTo("POST_FLIGHT_LOCKED"));
   }
 
   private FieldSession startSession(String preFlightNote) {
