@@ -121,18 +121,13 @@ public class InspectionNotificationService {
     } else {
       String title =
           droneOnlyChange
-              ? NotificationText.bilingual(
-                  "Quản lý đã đổi thiết bị bay (Drone)", "Assigned drone updated by manager")
+              ? NotificationText.bilingual("Đã đổi Drone phân công", "Assigned drone updated")
               : "Inspection Assigned";
       String body =
           droneOnlyChange
               ? NotificationText.bilingual(
-                  "Quản lý đã cập nhật Drone cho đợt kiểm tra "
-                      + inspectionId
-                      + " — vui lòng xác nhận lại và tải giấy phép bay cho thiết bị mới.",
-                  "The manager updated the assigned drone for inspection "
-                      + inspectionId
-                      + " — please confirm the assignment and upload a flight permit for the new drone.")
+                  "Vui lòng xác nhận lại phân công và tải giấy phép bay cho Drone mới.",
+                  "Please confirm the assignment and upload a flight permit for the new drone.")
               : "You have been assigned to inspection " + inspectionId;
       String targetPath =
           recipient.isInspectorPartner()
@@ -224,20 +219,11 @@ public class InspectionNotificationService {
         abortReason != null && !abortReason.isBlank() ? abortReason : "sự cố thực địa";
     String title =
         NotificationText.bilingual(
-            "Phiên bay bị dừng — đã hết khung giờ bay",
-            "Flight session stopped after scheduled window");
+            "Phiên bay dừng · Quá khung giờ", "Session stopped · Window expired");
     String managerBody =
         NotificationText.bilingual(
-            "Phiên bay của đợt kiểm tra "
-                + inspectionId
-                + " bị dừng do: "
-                + reasonText
-                + " và khung giờ bay đã hết — cần dời lịch hoặc điều phối lại.",
-            "Field session for inspection "
-                + inspectionId
-                + " stopped ("
-                + reasonText
-                + ") after the scheduled window elapsed — please reschedule or reassign.");
+            "Lý do: " + reasonText + ". Cần dời lịch hoặc điều phối lại.",
+            "Reason: " + reasonText + ". Please reschedule or reassign.");
 
     notifyInspectionManager(
         inspectionId,
@@ -328,19 +314,24 @@ public class InspectionNotificationService {
     if (inspectionId == null || sessionId == null) {
       return;
     }
-    String suffix = reason != null && !reason.isBlank() ? ": " + reason : ".";
+    String cleanReason = reason != null ? reason.trim() : "";
     if (inspectorId != null) {
       String key = "SESSION_FORCE_ABORTED:" + sessionId + ":" + inspectorId;
+      String title =
+          NotificationText.bilingual("Quản lý đã đóng phiên bay", "Session closed by manager");
+      String body =
+          !cleanReason.isEmpty()
+              ? NotificationText.bilingual("Lý do: " + cleanReason, "Reason: " + cleanReason)
+              : NotificationText.bilingual(
+                  "Phiên bay đã được đóng để điều phối lại.",
+                  "Active session closed for dispatch recovery.");
       saveWithDeduplication(
           new Notification(
               inspectorId,
               "FIELD_SESSION_FORCE_ABORTED",
               NotificationChannel.IN_APP,
-              "Field session force-aborted by manager",
-              "Your field session on inspection "
-                  + inspectionId
-                  + " was closed by a manager"
-                  + suffix,
+              title,
+              body,
               "/operations/inspections/" + inspectionId,
               key),
           key);

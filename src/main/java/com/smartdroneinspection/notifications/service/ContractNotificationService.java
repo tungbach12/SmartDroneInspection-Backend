@@ -556,39 +556,18 @@ public class ContractNotificationService {
     String title =
         switch (parsed.urgency()) {
           case "URGENT" ->
-              NotificationText.bilingual(
-                  "Kiểm định viên cần hỗ trợ (Khẩn cấp)",
-                  "Inspector requested assistance (Urgent)");
+              NotificationText.bilingual("Cần hỗ trợ · Khẩn cấp", "Need help · Urgent");
           case "HIGH" ->
-              NotificationText.bilingual(
-                  "Kiểm định viên cần hỗ trợ (Ưu tiên cao)",
-                  "Inspector requested assistance (High priority)");
-          default ->
-              NotificationText.bilingual(
-                  "Kiểm định viên cần hỗ trợ", "Inspector requested assistance");
+              NotificationText.bilingual("Cần hỗ trợ · Ưu tiên cao", "Need help · High priority");
+          default -> NotificationText.bilingual("Cần hỗ trợ từ Inspector", "Inspector needs help");
         };
 
-    String reasonPartVi = parsed.reason() != null ? " — Lý do: " + parsed.reason() : "";
-    String reasonPartEn = parsed.reason() != null ? " — Reason: " + parsed.reason() : "";
-    String preview = truncatePreview(parsed.note(), 140);
-    String notePart = preview.isEmpty() ? "" : ": \"" + preview + "\"";
+    String reasonSuffix = parsed.reason() != null ? " (" + parsed.reason() + ")" : "";
+    String preview = truncatePreview(parsed.note(), 90);
+    String noteSuffix = preview.isEmpty() ? "" : ": " + preview;
+    String compactLine = inspectorLabel + " · " + requestLabel + reasonSuffix + noteSuffix;
 
-    String body =
-        NotificationText.bilingual(
-            inspectorLabel
-                + " gửi yêu cầu hỗ trợ cho \""
-                + requestLabel
-                + "\""
-                + reasonPartVi
-                + notePart
-                + ".",
-            inspectorLabel
-                + " requested support for \""
-                + requestLabel
-                + "\""
-                + reasonPartEn
-                + notePart
-                + ".");
+    String body = NotificationText.bilingual(compactLine, compactLine);
 
     String dedupPrefix =
         "INSPECTOR_NEED_HELP:" + (event.messageId() != null ? event.messageId() : epoch);

@@ -234,10 +234,8 @@ class InspectionNotificationServiceTest {
     Notification saved = captor.getValue();
     assertThat(saved.getRecipientUserId()).isEqualTo(managerId);
     assertThat(saved.getEventType()).isEqualTo("FIELD_SESSION_ABORTED");
-    assertThat(saved.getTitle()).contains("đã hết khung giờ bay");
-    assertThat(saved.getBody())
-        .contains("Gusty wind")
-        .contains("khung giờ bay đã hết — cần dời lịch hoặc điều phối lại");
+    assertThat(saved.getTitle()).contains("Quá khung giờ");
+    assertThat(saved.getBody()).contains("Gusty wind").contains("Cần dời lịch hoặc điều phối lại");
   }
 
   @Test
@@ -552,7 +550,7 @@ class InspectionNotificationServiceTest {
     Notification saved = captor.getValue();
     assertThat(saved.getRecipientUserId()).isEqualTo(inspectorId);
     assertThat(saved.getEventType()).isEqualTo("INSPECTION_DRONE_CHANGED");
-    assertThat(saved.getTitle()).contains("Assigned drone updated by manager");
+    assertThat(saved.getTitle()).contains("Assigned drone updated");
     assertThat(saved.getBody()).contains("flight permit for the new drone");
     assertThat(saved.getTargetPath()).isEqualTo("/operations/inspections/" + inspectionId);
   }
