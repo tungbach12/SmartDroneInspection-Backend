@@ -1,5 +1,6 @@
 package com.smartdroneinspection.notifications.service;
 
+import com.smartdroneinspection.contracts.events.ContractDepositSettledEvent;
 import com.smartdroneinspection.contracts.events.CustomerReportAcceptedEvent;
 import com.smartdroneinspection.contracts.events.InspectorPayoutSettledEvent;
 import com.smartdroneinspection.contracts.events.InspectorReceivableRecoveryEvent;
@@ -173,10 +174,10 @@ public class ContractNotificationService {
         NotificationText.bilingual(
             "Hợp đồng đã ký cho yêu cầu \""
                 + desc
-                + "\" đã được lưu lên hệ thống và sẵn sàng điều phối.",
+                + "\" đã được lưu lên hệ thống. Vui lòng hoàn tất thanh toán đặt cọc để mở khóa điều phối.",
             "The signed contract for \""
                 + desc
-                + "\" has been uploaded and is ready for dispatch."),
+                + "\" has been uploaded. Please complete the contract deposit payment to unlock crew dispatch."),
         "/client/contracts?requestId=" + event.requestId(),
         "SIGNED_CONTRACT_UPLOADED:"
             + event.requestId()
@@ -184,6 +185,106 @@ public class ContractNotificationService {
             + epoch
             + ":"
             + event.ownerCustomerId());
+  }
+
+  @Transactional
+  public void recordContractDepositSettled(ContractDepositSettledEvent event) {
+    if (event == null || event.requestId() == null || event.ownerCustomerId() == null) {
+      return;
+    }
+    long epoch = epochOf(event.occurredAt());
+    String desc =
+        NotificationText.safeOrFallback(event.description(), event.requestId().toString());
+    String amountLabel = formatAmount(event.depositAmount(), "VND");
+    String rateLabel =
+        event.depositRate() != null
+            ? event.depositRate().stripTrailingZeros().toPlainString()
+            : "30";
+    String refLabel = NotificationText.safeOrFallback(event.depositReference(), "N/A");
+    String methodLabel = NotificationText.safeOrFallback(event.depositMethod(), "DEPOSIT");
+    save(
+        event.ownerCustomerId(),
+        "CONTRACT_DEPOSIT_SETTLED",
+        NotificationText.bilingual(
+            "Đã xác nhận đặt cọc " + rateLabel + "%", rateLabel + "% contract deposit confirmed"),
+        NotificationText.bilingual(
+            "Khoản đặt cọc "
+                + amountLabel
+                + " ("
+                + methodLabel
+                + " · "
+                + refLabel
+                + ") cho yêu cầu \""
+                + desc
+                + "\" đã được ghi nhận.",
+            "Your "
+                + amountLabel
+                + " deposit ("
+                + methodLabel
+                + " · "
+                + refLabel
+                + ") for \""
+                + desc
+                + "\" has been confirmed."),
+        "/client/contracts?requestId=" + event.requestId(),
+        "CONTRACT_DEPOSIT_SETTLED:"
+            + event.requestId()
+            + ":"
+            + epoch
+            + ":"
+            + event.ownerCustomerId());
+    notifyAssignedOrAllManagers(
+        event.assignedManagerId(),
+        "CONTRACT_DEPOSIT_SETTLED",
+        NotificationText.bilingual(
+            "Khách hàng đã đặt cọc " + rateLabel + "%",
+            "Customer settled " + rateLabel + "% deposit"),
+        NotificationText.bilingual(
+            "Hợp đồng \""
+                + desc
+                + "\" đã nhận đủ cọc "
+                + amountLabel
+                + " ("
+                + methodLabel
+                + " · "
+                + refLabel
+                + ") và sẵn sàng điều phối đội bay.",
+            "Contract \""
+                + desc
+                + "\" received its "
+                + amountLabel
+                + " deposit ("
+                + methodLabel
+                + " · "
+                + refLabel
+                + ") and is ready for crew dispatch."),
+        "/manager/contracts?requestId=" + event.requestId(),
+        "CONTRACT_DEPOSIT_SETTLED:" + event.requestId() + ":" + epoch);
+    notifyAllAdmins(
+        "CONTRACT_DEPOSIT_SETTLED",
+        NotificationText.bilingual(
+            "Ghi nhận đặt cọc " + rateLabel + "%", rateLabel + "% contract deposit recorded"),
+        NotificationText.bilingual(
+            "Hợp đồng \""
+                + desc
+                + "\" đã ghi nhận cọc "
+                + amountLabel
+                + " ("
+                + methodLabel
+                + " · "
+                + refLabel
+                + ").",
+            "Contract \""
+                + desc
+                + "\" recorded a "
+                + amountLabel
+                + " deposit ("
+                + methodLabel
+                + " · "
+                + refLabel
+                + ")."),
+        "/admin/contracts?requestId=" + event.requestId(),
+        "CONTRACT_DEPOSIT_SETTLED_ADMIN:" + event.requestId() + ":" + epoch);
   }
 
   @Transactional
@@ -395,6 +496,16 @@ public class ContractNotificationService {
             "A receivable recovery of " + amountLabel + " was recorded (Ref: " + refLabel + ")."),
         "/operations/finance-history",
         "RECEIVABLE_RECOVERY:" + event.receivableId() + ":" + epoch + ":" + event.inspectorId());
+  }
+
+  private void notifyAllAdmins(
+      String type, String title, String body, String targetPath, String dedupPrefix) {
+    List<ActiveUser> admins = userAccess.listActiveAdmins();
+    for (ActiveUser admin : admins) {
+      if (admin.id() != null) {
+        save(admin.id(), type, title, body, targetPath, dedupPrefix + ":" + admin.id());
+      }
+    }
   }
 
   private void notifyAssignedOrAllManagers(

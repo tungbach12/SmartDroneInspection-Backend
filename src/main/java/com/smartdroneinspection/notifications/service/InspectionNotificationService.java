@@ -8,6 +8,8 @@ import com.smartdroneinspection.users.UserAccess.ActiveUser;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -22,6 +24,9 @@ import org.springframework.transaction.annotation.Transactional;
 public class InspectionNotificationService {
 
   private static final Logger log = LoggerFactory.getLogger(InspectionNotificationService.class);
+  private static final ZoneId VN_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
+  private static final DateTimeFormatter VN_DATE_TIME =
+      DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm");
 
   private final NotificationRepository notificationRepository;
   private final UserAccess userAccess;
@@ -61,27 +66,71 @@ public class InspectionNotificationService {
     String deduplicationKey = "INSPECTION_ASSIGNED:" + inspectionId + ":" + inspectorId;
     if (notificationRepository.existsByDeduplicationKey(deduplicationKey)) {
       log.info("Duplicate inspection assignment notification ignored for key {}", deduplicationKey);
-      return;
+    } else {
+      String title = "Inspection Assigned";
+      String body = "You have been assigned to inspection " + inspectionId;
+      String targetPath =
+          recipient.isInspectorPartner()
+              ? "/operations/inspections/" + inspectionId
+              : "/inspections/" + inspectionId;
+
+      Notification notification =
+          new Notification(
+              inspectorId,
+              "INSPECTION_ASSIGNED",
+              NotificationChannel.IN_APP,
+              title,
+              body,
+              targetPath,
+              deduplicationKey);
+
+      saveWithDeduplication(notification, deduplicationKey);
     }
 
-    String title = "Inspection Assigned";
-    String body = "You have been assigned to inspection " + inspectionId;
-    String targetPath =
-        recipient.isInspectorPartner()
-            ? "/operations/inspections/" + inspectionId
-            : "/inspections/" + inspectionId;
-
-    Notification notification =
-        new Notification(
-            inspectorId,
-            "INSPECTION_ASSIGNED",
-            NotificationChannel.IN_APP,
-            title,
-            body,
-            targetPath,
-            deduplicationKey);
-
-    saveWithDeduplication(notification, deduplicationKey);
+    if (ownerCustomerId != null && !ownerCustomerId.equals(inspectorId)) {
+      String customerKey =
+          "INSPECTION_ASSIGNED:" + inspectionId + ":" + inspectorId + ":" + ownerCustomerId;
+      if (notificationRepository.existsByDeduplicationKey(customerKey)) {
+        log.info(
+            "Duplicate customer inspection assignment notification ignored for key {}",
+            customerKey);
+      } else {
+        String inspectorLabel =
+            recipient.fullName() != null && !recipient.fullName().isBlank()
+                ? recipient.fullName().trim()
+                : "Inspector";
+        String scheduleVi =
+            plannedStartAt != null
+                ? " lúc " + VN_DATE_TIME.format(plannedStartAt.atZone(VN_ZONE))
+                : "";
+        String scheduleEn =
+            plannedStartAt != null
+                ? " scheduled for " + VN_DATE_TIME.format(plannedStartAt.atZone(VN_ZONE))
+                : "";
+        Notification customerNotification =
+            new Notification(
+                ownerCustomerId,
+                "INSPECTION_ASSIGNED",
+                NotificationChannel.IN_APP,
+                NotificationText.bilingual(
+                    "Quản lý đã phân công tổ bay", "Inspection crew assigned"),
+                NotificationText.bilingual(
+                    "Quản lý đã phân công Kỹ thuật viên "
+                        + inspectorLabel
+                        + " cho đợt kiểm tra"
+                        + scheduleVi
+                        + " và đang chờ Kỹ thuật viên xác nhận nhận lịch.",
+                    "The Manager assigned Inspector "
+                        + inspectorLabel
+                        + " to inspection "
+                        + inspectionId
+                        + scheduleEn
+                        + " and is awaiting Inspector acceptance."),
+                "/client/inspections/" + inspectionId + "/tracking",
+                customerKey);
+        saveWithDeduplication(customerNotification, customerKey);
+      }
+    }
   }
 
   @Transactional
