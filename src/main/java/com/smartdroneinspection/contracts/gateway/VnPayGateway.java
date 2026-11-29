@@ -49,6 +49,29 @@ public interface VnPayGateway {
     return resolveFrontendReturnUrl(inspectionId, orderCode, success, responseCode);
   }
 
+  /** Resolves the return URL for a contract deposit VNPay checkout. */
+  default String resolveDepositReturnUrl(String requestId, long orderCode, boolean mobileClient) {
+    return resolveReturnUrl("", orderCode, mobileClient);
+  }
+
+  /** Resolves the web or mobile redirect URL for a contract deposit VNPay return callback. */
+  default String resolveDepositFrontendReturnUrl(
+      String requestId,
+      long orderCode,
+      boolean success,
+      String responseCode,
+      boolean mobileClient) {
+    String suffix =
+        "deposit="
+            + (success ? "success" : "cancelled")
+            + "&gateway=vnpay&orderCode="
+            + orderCode
+            + (!success && responseCode != null ? "&code=" + responseCode : "");
+    return mobileClient
+        ? "smartdrone://contracts/" + requestId + "?" + suffix
+        : "http://localhost:3000/client/contracts?requestId=" + requestId + "&" + suffix;
+  }
+
   /**
    * Verifies authenticity of incoming VNPay Return/IPN query parameters using HMAC-SHA512.
    *

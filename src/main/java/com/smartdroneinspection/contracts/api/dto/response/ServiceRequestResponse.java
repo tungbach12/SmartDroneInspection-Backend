@@ -1,8 +1,11 @@
 package com.smartdroneinspection.contracts.api.dto.response;
 
 import com.smartdroneinspection.contracts.domain.ServiceRequest;
+import com.smartdroneinspection.contracts.domain.ServiceRequest.DepositRemittanceStatus;
+import com.smartdroneinspection.contracts.domain.ServiceRequest.DepositStatus;
 import com.smartdroneinspection.contracts.domain.ServiceRequest.RequestType;
 import com.smartdroneinspection.contracts.domain.ServiceRequest.ServiceRequestStatus;
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
@@ -39,6 +42,22 @@ public record ServiceRequestResponse(
     String contractContentType,
     Long contractSizeBytes,
     Instant contractUploadedAt,
+    BigDecimal depositRate,
+    DepositStatus depositStatus,
+    BigDecimal depositAmount,
+    String depositMethod,
+    Long depositOrderCode,
+    String depositReference,
+    String depositNote,
+    String depositReceiptFileName,
+    Instant depositConfirmedAt,
+    DepositRemittanceStatus depositRemittanceStatus,
+    String depositRemittanceReference,
+    String depositRemittanceNote,
+    String depositRemittanceFileName,
+    Instant depositRemittanceSubmittedAt,
+    Instant depositRemittanceReviewedAt,
+    String depositRemittanceRejectionReason,
     Instant createdAt,
     ServiceRequestQuoteResponse currentQuote,
     UUID assignedManagerId,
@@ -81,6 +100,22 @@ public record ServiceRequestResponse(
         null,
         null,
         null,
+        request.getDepositRate(),
+        request.getDepositStatus(),
+        request.getDepositAmount(),
+        request.getDepositMethod(),
+        request.getDepositOrderCode(),
+        request.getDepositReference(),
+        request.getDepositNote(),
+        resolveDepositReceiptFileName(request),
+        request.getDepositConfirmedAt(),
+        request.getDepositRemittanceStatus(),
+        request.getDepositRemittanceReference(),
+        request.getDepositRemittanceNote(),
+        request.getDepositRemittanceFileName(),
+        request.getDepositRemittanceSubmittedAt(),
+        request.getDepositRemittanceReviewedAt(),
+        request.getDepositRemittanceRejectionReason(),
         request.getCreatedAt(),
         null,
         request.getAssignedManagerId(),
@@ -205,6 +240,22 @@ public record ServiceRequestResponse(
         request.getContractContentType(),
         request.getContractSizeBytes(),
         request.getContractUploadedAt(),
+        request.getDepositRate(),
+        request.getDepositStatus(),
+        request.getDepositAmount(),
+        request.getDepositMethod(),
+        request.getDepositOrderCode(),
+        request.getDepositReference(),
+        request.getDepositNote(),
+        resolveDepositReceiptFileName(request),
+        request.getDepositConfirmedAt(),
+        request.getDepositRemittanceStatus(),
+        request.getDepositRemittanceReference(),
+        request.getDepositRemittanceNote(),
+        request.getDepositRemittanceFileName(),
+        request.getDepositRemittanceSubmittedAt(),
+        request.getDepositRemittanceReviewedAt(),
+        request.getDepositRemittanceRejectionReason(),
         request.getCreatedAt(),
         currentQuote,
         request.getAssignedManagerId(),
@@ -216,5 +267,18 @@ public record ServiceRequestResponse(
         request.getSourceInspectionId(),
         List.copyOf(request.getInspectionItems()),
         canClaim);
+  }
+
+  private static String resolveDepositReceiptFileName(ServiceRequest request) {
+    if (request == null || !request.isDepositPaid()) {
+      return request != null ? request.getDepositReceiptFileName() : null;
+    }
+    String stored = request.getDepositReceiptFileName();
+    if (stored != null && !stored.isBlank()) {
+      return stored;
+    }
+    String prefix =
+        request.getId() != null ? request.getId().toString().substring(0, 8) : "deposit";
+    return "contract-deposit-receipt-" + prefix + ".pdf";
   }
 }

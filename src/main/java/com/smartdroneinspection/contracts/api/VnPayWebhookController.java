@@ -88,7 +88,8 @@ public class VnPayWebhookController {
         "00".equals(responseCode) && (transactionStatus == null || "00".equals(transactionStatus));
 
     if (!paymentSuccess) {
-      if (contractWorkflowService.findInspectionIdByOrderCode(orderCode).isEmpty()) {
+      if (contractWorkflowService.findInspectionIdByOrderCode(orderCode).isEmpty()
+          && contractWorkflowService.findDepositRequestIdByOrderCode(orderCode).isEmpty()) {
         return ResponseEntity.ok(Map.of("RspCode", "01", "Message", "Order not Found"));
       }
       releaseOnTerminalFailure(orderCode, responseCode);
@@ -141,6 +142,10 @@ public class VnPayWebhookController {
         orderCode != null
             ? contractWorkflowService.findInspectionIdByOrderCode(orderCode).orElse("")
             : "";
+    String depositRequestId =
+        orderCode != null
+            ? contractWorkflowService.findDepositRequestIdByOrderCode(orderCode).orElse("")
+            : "";
 
     boolean validSignature = params != null && vnPayGateway.verifySecureHash(params, secureHash);
     boolean paymentSuccess =
@@ -160,16 +165,26 @@ public class VnPayWebhookController {
       if (result.inspectionId() != null && !result.inspectionId().isBlank()) {
         inspectionId = result.inspectionId();
       }
+      if (result.depositRequestId() != null && !result.depositRequestId().isBlank()) {
+        depositRequestId = result.depositRequestId();
+      }
       boolean appliedOk =
           result.status() == VnPayApplyStatus.CONFIRMED
               || result.status() == VnPayApplyStatus.ALREADY_CONFIRMED;
-      String redirectUrl =
-          vnPayGateway.resolveFrontendReturnUrl(
-              inspectionId, resolvedOrderCode, appliedOk, responseCode, mobileClient);
-      if (redirectUrl == null || redirectUrl.isBlank()) {
+      String redirectUrl;
+      if (!depositRequestId.isBlank()) {
         redirectUrl =
-            fallbackRedirectUrl(
+            vnPayGateway.resolveDepositFrontendReturnUrl(
+                depositRequestId, resolvedOrderCode, appliedOk, responseCode, mobileClient);
+      } else {
+        redirectUrl =
+            vnPayGateway.resolveFrontendReturnUrl(
                 inspectionId, resolvedOrderCode, appliedOk, responseCode, mobileClient);
+        if (redirectUrl == null || redirectUrl.isBlank()) {
+          redirectUrl =
+              fallbackRedirectUrl(
+                  inspectionId, resolvedOrderCode, appliedOk, responseCode, mobileClient);
+        }
       }
       return ResponseEntity.status(HttpStatus.FOUND).location(URI.create(redirectUrl)).build();
     }
@@ -178,12 +193,19 @@ public class VnPayWebhookController {
       releaseOnTerminalFailure(orderCode, responseCode);
     }
     String failureCode = validSignature ? responseCode : "invalid_signature";
-    String redirectUrl =
-        vnPayGateway.resolveFrontendReturnUrl(
-            inspectionId, resolvedOrderCode, false, failureCode, mobileClient);
-    if (redirectUrl == null || redirectUrl.isBlank()) {
+    String redirectUrl;
+    if (!depositRequestId.isBlank()) {
       redirectUrl =
-          fallbackRedirectUrl(inspectionId, resolvedOrderCode, false, failureCode, mobileClient);
+          vnPayGateway.resolveDepositFrontendReturnUrl(
+              depositRequestId, resolvedOrderCode, false, failureCode, mobileClient);
+    } else {
+      redirectUrl =
+          vnPayGateway.resolveFrontendReturnUrl(
+              inspectionId, resolvedOrderCode, false, failureCode, mobileClient);
+      if (redirectUrl == null || redirectUrl.isBlank()) {
+        redirectUrl =
+            fallbackRedirectUrl(inspectionId, resolvedOrderCode, false, failureCode, mobileClient);
+      }
     }
     return ResponseEntity.status(HttpStatus.FOUND).location(URI.create(redirectUrl)).build();
   }

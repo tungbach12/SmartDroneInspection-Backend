@@ -8,6 +8,8 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import jakarta.persistence.Version;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
@@ -110,6 +112,89 @@ public class ServiceRequest {
 
   @Column(name = "contract_uploaded_at")
   private Instant contractUploadedAt;
+
+  @Column(name = "deposit_rate", nullable = false, precision = 5, scale = 2)
+  private BigDecimal depositRate = InspectionFinanceSettings.DEFAULT_DEPOSIT_RATE;
+
+  @Enumerated(EnumType.STRING)
+  @Column(name = "deposit_status", nullable = false, length = 24)
+  private DepositStatus depositStatus = DepositStatus.PENDING;
+
+  @Column(name = "deposit_amount", precision = 15, scale = 2)
+  private BigDecimal depositAmount;
+
+  @Column(name = "deposit_method", length = 30)
+  private String depositMethod;
+
+  @Column(name = "deposit_order_code", unique = true)
+  private Long depositOrderCode;
+
+  @Column(name = "deposit_reference", length = 255)
+  private String depositReference;
+
+  @Column(name = "deposit_note", length = 500)
+  private String depositNote;
+
+  @Column(name = "deposit_receipt_object_key", length = 1000)
+  private String depositReceiptObjectKey;
+
+  @Column(name = "deposit_receipt_file_name", length = 255)
+  private String depositReceiptFileName;
+
+  @Column(name = "deposit_receipt_content_type", length = 128)
+  private String depositReceiptContentType;
+
+  @Column(name = "deposit_receipt_size_bytes")
+  private Long depositReceiptSizeBytes;
+
+  @Column(name = "deposit_receipt_checksum", length = 128)
+  private String depositReceiptChecksum;
+
+  @Column(name = "deposit_confirmed_at")
+  private Instant depositConfirmedAt;
+
+  @Column(name = "deposit_confirmed_by_user_id")
+  private UUID depositConfirmedByUserId;
+
+  @Enumerated(EnumType.STRING)
+  @Column(name = "deposit_remittance_status", nullable = false, length = 32)
+  private DepositRemittanceStatus depositRemittanceStatus = DepositRemittanceStatus.NOT_REQUIRED;
+
+  @Column(name = "deposit_remittance_reference", length = 255)
+  private String depositRemittanceReference;
+
+  @Column(name = "deposit_remittance_note", length = 500)
+  private String depositRemittanceNote;
+
+  @Column(name = "deposit_remittance_object_key", length = 1000)
+  private String depositRemittanceObjectKey;
+
+  @Column(name = "deposit_remittance_file_name", length = 255)
+  private String depositRemittanceFileName;
+
+  @Column(name = "deposit_remittance_content_type", length = 128)
+  private String depositRemittanceContentType;
+
+  @Column(name = "deposit_remittance_size_bytes")
+  private Long depositRemittanceSizeBytes;
+
+  @Column(name = "deposit_remittance_checksum", length = 128)
+  private String depositRemittanceChecksum;
+
+  @Column(name = "deposit_remittance_submitted_at")
+  private Instant depositRemittanceSubmittedAt;
+
+  @Column(name = "deposit_remittance_submitted_by_user_id")
+  private UUID depositRemittanceSubmittedByUserId;
+
+  @Column(name = "deposit_remittance_reviewed_at")
+  private Instant depositRemittanceReviewedAt;
+
+  @Column(name = "deposit_remittance_reviewed_by_user_id")
+  private UUID depositRemittanceReviewedByUserId;
+
+  @Column(name = "deposit_remittance_rejection_reason", length = 500)
+  private String depositRemittanceRejectionReason;
 
   @Column(name = "created_at", nullable = false, updatable = false)
   private Instant createdAt = Instant.now();
@@ -418,6 +503,124 @@ public class ServiceRequest {
     return contractUploadedAt;
   }
 
+  public BigDecimal getDepositRate() {
+    return depositRate != null ? depositRate : InspectionFinanceSettings.DEFAULT_DEPOSIT_RATE;
+  }
+
+  public DepositStatus getDepositStatus() {
+    return depositStatus != null ? depositStatus : DepositStatus.PENDING;
+  }
+
+  public boolean isDepositPaid() {
+    return getDepositStatus() == DepositStatus.PAID;
+  }
+
+  public BigDecimal getDepositAmount() {
+    return depositAmount;
+  }
+
+  public String getDepositMethod() {
+    return depositMethod;
+  }
+
+  public Long getDepositOrderCode() {
+    return depositOrderCode;
+  }
+
+  public String getDepositReference() {
+    return depositReference;
+  }
+
+  public String getDepositNote() {
+    return depositNote;
+  }
+
+  public String getDepositReceiptObjectKey() {
+    return depositReceiptObjectKey;
+  }
+
+  public String getDepositReceiptFileName() {
+    return depositReceiptFileName;
+  }
+
+  public String getDepositReceiptContentType() {
+    return depositReceiptContentType;
+  }
+
+  public Long getDepositReceiptSizeBytes() {
+    return depositReceiptSizeBytes;
+  }
+
+  public String getDepositReceiptChecksum() {
+    return depositReceiptChecksum;
+  }
+
+  public Instant getDepositConfirmedAt() {
+    return depositConfirmedAt;
+  }
+
+  public UUID getDepositConfirmedByUserId() {
+    return depositConfirmedByUserId;
+  }
+
+  public boolean hasDepositReceipt() {
+    return StringUtils.hasText(depositReceiptObjectKey);
+  }
+
+  public DepositRemittanceStatus getDepositRemittanceStatus() {
+    return depositRemittanceStatus != null
+        ? depositRemittanceStatus
+        : DepositRemittanceStatus.NOT_REQUIRED;
+  }
+
+  public String getDepositRemittanceReference() {
+    return depositRemittanceReference;
+  }
+
+  public String getDepositRemittanceNote() {
+    return depositRemittanceNote;
+  }
+
+  public String getDepositRemittanceObjectKey() {
+    return depositRemittanceObjectKey;
+  }
+
+  public String getDepositRemittanceFileName() {
+    return depositRemittanceFileName;
+  }
+
+  public String getDepositRemittanceContentType() {
+    return depositRemittanceContentType;
+  }
+
+  public Long getDepositRemittanceSizeBytes() {
+    return depositRemittanceSizeBytes;
+  }
+
+  public String getDepositRemittanceChecksum() {
+    return depositRemittanceChecksum;
+  }
+
+  public Instant getDepositRemittanceSubmittedAt() {
+    return depositRemittanceSubmittedAt;
+  }
+
+  public UUID getDepositRemittanceSubmittedByUserId() {
+    return depositRemittanceSubmittedByUserId;
+  }
+
+  public Instant getDepositRemittanceReviewedAt() {
+    return depositRemittanceReviewedAt;
+  }
+
+  public UUID getDepositRemittanceReviewedByUserId() {
+    return depositRemittanceReviewedByUserId;
+  }
+
+  public String getDepositRemittanceRejectionReason() {
+    return depositRemittanceRejectionReason;
+  }
+
   public Instant getCreatedAt() {
     return createdAt;
   }
@@ -478,6 +681,113 @@ public class ServiceRequest {
     updatedAt = contractUploadedAt;
   }
 
+  public void initializeDepositTerms(BigDecimal ratePercent, BigDecimal totalContractAmount) {
+    if (depositStatus == DepositStatus.PAID && depositAmount != null) {
+      return;
+    }
+    BigDecimal resolvedRate =
+        ratePercent != null ? ratePercent : InspectionFinanceSettings.DEFAULT_DEPOSIT_RATE;
+    if (resolvedRate.compareTo(BigDecimal.ZERO) < 0
+        || resolvedRate.compareTo(new BigDecimal("100.00")) > 0) {
+      throw new IllegalArgumentException("Deposit rate must be between 0 and 100 percent");
+    }
+    this.depositRate = resolvedRate.setScale(2, RoundingMode.HALF_UP);
+    if (totalContractAmount == null || totalContractAmount.signum() <= 0) {
+      this.depositAmount = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+    } else {
+      this.depositAmount =
+          totalContractAmount
+              .multiply(this.depositRate)
+              .divide(BigDecimal.valueOf(100), 0, RoundingMode.HALF_UP)
+              .setScale(2, RoundingMode.HALF_UP);
+    }
+    if (this.depositAmount.signum() == 0) {
+      this.depositStatus = DepositStatus.PAID;
+      this.depositMethod = "NONE";
+      this.depositConfirmedAt = Instant.now();
+    } else {
+      this.depositStatus = DepositStatus.PENDING;
+    }
+    this.updatedAt = Instant.now();
+  }
+
+  public void assignDepositSepayOrder(long orderCode) {
+    assignDepositGatewayOrder(orderCode, "SEPAY");
+  }
+
+  public void assignDepositVnPayOrder(long orderCode) {
+    assignDepositGatewayOrder(orderCode, "VNPAY");
+  }
+
+  private void assignDepositGatewayOrder(long orderCode, String method) {
+    if (!hasSignedContract()) {
+      throw new IllegalStateException("Signed contract is required before deposit payment");
+    }
+    if (isDepositPaid()) {
+      throw new IllegalStateException("Deposit is already paid");
+    }
+    if (depositAmount == null || depositAmount.signum() <= 0) {
+      throw new IllegalStateException("Deposit amount must be positive");
+    }
+    if (depositOrderCode != null && depositOrderCode > 0) {
+      if (depositOrderCode == orderCode && method.equalsIgnoreCase(depositMethod)) {
+        return;
+      }
+      throw new IllegalStateException(
+          "An active deposit order already exists; resolve or cancel it before changing gateway");
+    }
+    this.depositOrderCode = orderCode;
+    this.depositMethod = method;
+    this.updatedAt = Instant.now();
+  }
+
+  public void clearUnpaidDepositOrder(long expectedOrderCode, String expectedMethod) {
+    if (isDepositPaid()) {
+      throw new IllegalStateException("Cannot clear an already paid deposit order");
+    }
+    if (depositOrderCode == null || depositOrderCode != expectedOrderCode) {
+      return;
+    }
+    if (expectedMethod != null
+        && depositMethod != null
+        && !expectedMethod.equalsIgnoreCase(depositMethod)) {
+      throw new IllegalStateException("Deposit gateway mismatch");
+    }
+    this.depositOrderCode = null;
+    this.depositMethod = null;
+    this.updatedAt = Instant.now();
+  }
+
+  public void clearAnyUnpaidDepositOrder() {
+    if (isDepositPaid()) {
+      throw new IllegalStateException("Cannot clear an already paid deposit");
+    }
+    this.depositOrderCode = null;
+    this.depositMethod = null;
+    this.updatedAt = Instant.now();
+  }
+
+  public void confirmOnlineDeposit(String reference, BigDecimal amount, String method) {
+    if (!hasSignedContract()) {
+      throw new IllegalStateException("Signed contract is required before deposit confirmation");
+    }
+    if (isDepositPaid()) {
+      return;
+    }
+    if (!StringUtils.hasText(reference)) {
+      throw new IllegalArgumentException("Deposit payment reference is required");
+    }
+    if (depositAmount == null || amount == null || depositAmount.compareTo(amount) != 0) {
+      throw new IllegalArgumentException("Deposit amount mismatch");
+    }
+    this.depositStatus = DepositStatus.PAID;
+    this.depositMethod = method;
+    this.depositReference = reference.trim();
+    this.depositRemittanceStatus = DepositRemittanceStatus.NOT_REQUIRED;
+    this.depositConfirmedAt = Instant.now();
+    this.updatedAt = this.depositConfirmedAt;
+  }
+
   public void recordSignedContract(
       String objectKey,
       String fileName,
@@ -503,6 +813,39 @@ public class ServiceRequest {
       status = ServiceRequestStatus.CONTRACT_SIGNED;
       updatedAt = Instant.now();
     }
+  }
+
+  /**
+   * Reconciles request lifecycle state after an occurrence is cancelled: transitions to {@code
+   * CANCELLED} once every occurrence is cancelled, or reopens {@code ASSIGNED -> CONTRACT_SIGNED}
+   * if non-cancelled occurrences remain unassigned.
+   */
+  public boolean syncStatusAfterOccurrenceCancellation(
+      List<ServiceRequestOccurrence> allOccurrences) {
+    if (allOccurrences == null || allOccurrences.isEmpty()) {
+      return false;
+    }
+    boolean allCancelled =
+        allOccurrences.stream()
+            .allMatch(
+                occ -> occ.getStatus() == ServiceRequestOccurrence.OccurrenceStatus.CANCELLED);
+    if (allCancelled) {
+      if (status != ServiceRequestStatus.CANCELLED) {
+        status = ServiceRequestStatus.CANCELLED;
+        updatedAt = Instant.now();
+        return true;
+      }
+      return false;
+    }
+    boolean anyAssigned =
+        allOccurrences.stream()
+            .anyMatch(occ -> occ.getStatus() == ServiceRequestOccurrence.OccurrenceStatus.ASSIGNED);
+    if (!anyAssigned && status == ServiceRequestStatus.ASSIGNED) {
+      status = ServiceRequestStatus.CONTRACT_SIGNED;
+      updatedAt = Instant.now();
+      return true;
+    }
+    return false;
   }
 
   public void cancelOpenOrQuoted() {
@@ -550,5 +893,18 @@ public class ServiceRequest {
     CONTRACT_SIGNED,
     ASSIGNED,
     CANCELLED
+  }
+
+  public enum DepositStatus {
+    PENDING,
+    PAID
+  }
+
+  public enum DepositRemittanceStatus {
+    NOT_REQUIRED,
+    PENDING_REMITTANCE,
+    SUBMITTED,
+    CONFIRMED,
+    REJECTED
   }
 }
