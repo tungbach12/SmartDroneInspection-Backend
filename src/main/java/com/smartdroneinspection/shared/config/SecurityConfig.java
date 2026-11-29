@@ -68,6 +68,7 @@ public class SecurityConfig {
                         "/api/v1/auth/register",
                         "/api/v1/auth/registration/inspector-application",
                         "/api/v1/inspector-applications/license-scan",
+                        "/api/v1/inspector-applications/citizen-id-scan",
                         "/api/v1/auth/registration/otp/send",
                         "/api/v1/auth/password-reset/otp/send",
                         "/api/v1/auth/password-reset/confirm",
@@ -122,7 +123,8 @@ public class SecurityConfig {
                     .requestMatchers(
                         HttpMethod.POST,
                         "/api/v1/inspector-applications",
-                        "/api/v1/inspector-applications/license-scan")
+                        "/api/v1/inspector-applications/license-scan",
+                        "/api/v1/inspector-applications/citizen-id-scan")
                     .permitAll()
                     .requestMatchers(
                         "/swagger-ui/**",

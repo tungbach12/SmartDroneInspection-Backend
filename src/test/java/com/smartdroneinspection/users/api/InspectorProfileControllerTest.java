@@ -88,13 +88,16 @@ class InspectorProfileControllerTest {
         new InspectorPartnerLicenseDocumentService.InputStreamContent(
             "application/pdf", new ByteArrayInputStream(new byte[] {1}));
     when(service.openLicenseScan(INSPECTOR_ID)).thenReturn(content);
+    when(service.openCitizenIdScan(INSPECTOR_ID, "front")).thenReturn(content);
     when(service.openPartnerContract(INSPECTOR_ID)).thenReturn(content);
 
     var license = controller.viewLicenseScan(adminJwt, INSPECTOR_ID);
+    var citizenIdFront = controller.viewCitizenIdScan(adminJwt, INSPECTOR_ID, "front");
     var contract = controller.viewPartnerContract(adminJwt, INSPECTOR_ID);
 
     assertThat(license.getHeaders().getCacheControl()).isEqualTo("no-store");
     assertThat(license.getBody()).isNotNull();
+    assertThat(citizenIdFront.getBody()).isNotNull();
     assertThat(contract.getBody()).isNotNull();
   }
 

@@ -71,12 +71,19 @@ class InspectorApplicationControllerTest {
         .thenReturn(application);
 
     assertThat(controller.approve(adminJwt, APPLICATION_ID, request).data()).isSameAs(user);
+    when(service.uploadApplicationCitizenIdScan(any())).thenReturn("citizen-id/front.jpg");
     assertThat(
             controller
                 .uploadLicenseScan(
                     new MockMultipartFile("file", "scan.pdf", "application/pdf", new byte[] {1}))
                 .data())
         .containsEntry("fileKey", "pending/scan.pdf");
+    assertThat(
+            controller
+                .uploadCitizenIdScan(
+                    new MockMultipartFile("file", "cccd.jpg", "image/jpeg", new byte[] {1}))
+                .data())
+        .containsEntry("fileKey", "citizen-id/front.jpg");
     assertThat(
             controller
                 .uploadSignedContract(
@@ -101,9 +108,11 @@ class InspectorApplicationControllerTest {
         new InspectorPartnerLicenseDocumentService.InputStreamContent(
             "application/pdf", new ByteArrayInputStream(new byte[] {1}));
     when(service.openLicenseScan(APPLICATION_ID)).thenReturn(content);
+    when(service.openCitizenIdScan(APPLICATION_ID, "front")).thenReturn(content);
     when(service.openSignedContract(APPLICATION_ID)).thenReturn(content);
 
     assertThat(controller.licenseScan(APPLICATION_ID).getBody()).isNotNull();
+    assertThat(controller.citizenIdScan(APPLICATION_ID, "front").getBody()).isNotNull();
     assertThat(controller.signedContract(APPLICATION_ID).getBody()).isNotNull();
   }
 }

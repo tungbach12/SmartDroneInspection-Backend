@@ -46,6 +46,12 @@ public class InspectorApplication {
   @Column(name = "license_scan_file_key", length = 1000)
   private String licenseScanFileKey;
 
+  @Column(name = "citizen_id_front_file_key", length = 1000)
+  private String citizenIdFrontFileKey;
+
+  @Column(name = "citizen_id_back_file_key", length = 1000)
+  private String citizenIdBackFileKey;
+
   @Column(name = "signed_contract_file_key", length = 1000)
   private String signedContractFileKey;
 
@@ -102,6 +108,38 @@ public class InspectorApplication {
       String licenseScanFileKey,
       String correlationId,
       String passwordHash) {
+    this(
+        email,
+        normalizedEmail,
+        fullName,
+        phoneNumber,
+        citizenId,
+        address,
+        pilotLicenseNumber,
+        pilotLicenseClass,
+        pilotLicenseExpiresAt,
+        licenseScanFileKey,
+        null,
+        null,
+        correlationId,
+        passwordHash);
+  }
+
+  public InspectorApplication(
+      String email,
+      String normalizedEmail,
+      String fullName,
+      String phoneNumber,
+      String citizenId,
+      String address,
+      String pilotLicenseNumber,
+      String pilotLicenseClass,
+      Instant pilotLicenseExpiresAt,
+      String licenseScanFileKey,
+      String citizenIdFrontFileKey,
+      String citizenIdBackFileKey,
+      String correlationId,
+      String passwordHash) {
     this.email = email;
     this.normalizedEmail = normalizedEmail;
     this.fullName = fullName;
@@ -112,6 +150,8 @@ public class InspectorApplication {
     this.pilotLicenseClass = pilotLicenseClass;
     this.pilotLicenseExpiresAt = pilotLicenseExpiresAt;
     this.licenseScanFileKey = licenseScanFileKey;
+    this.citizenIdFrontFileKey = citizenIdFrontFileKey;
+    this.citizenIdBackFileKey = citizenIdBackFileKey;
     this.correlationId = correlationId;
     this.passwordHash = passwordHash;
   }
@@ -158,6 +198,14 @@ public class InspectorApplication {
 
   public String getLicenseScanFileKey() {
     return licenseScanFileKey;
+  }
+
+  public String getCitizenIdFrontFileKey() {
+    return citizenIdFrontFileKey;
+  }
+
+  public String getCitizenIdBackFileKey() {
+    return citizenIdBackFileKey;
   }
 
   public String getPasswordHash() {
@@ -257,6 +305,8 @@ public class InspectorApplication {
     this.pilotLicenseClass = "WITHDRAWN";
     this.pilotLicenseExpiresAt = null;
     this.licenseScanFileKey = null;
+    this.citizenIdFrontFileKey = null;
+    this.citizenIdBackFileKey = null;
     this.passwordHash = "WITHDRAWN";
     this.rejectionReason = null;
   }

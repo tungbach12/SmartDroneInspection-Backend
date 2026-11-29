@@ -15,6 +15,8 @@ public record InspectorApplicationSubmissionRequest(
     @NotBlank @Size(max = 64) String pilotLicenseClass,
     Instant pilotLicenseExpiresAt,
     @NotBlank @Size(max = 1000) String licenseScanFileKey,
+    @NotBlank @Size(max = 1000) String citizenIdFrontFileKey,
+    @NotBlank @Size(max = 1000) String citizenIdBackFileKey,
     @NotBlank @Size(min = 8, max = 200) String password,
     @NotBlank String otpChallengeToken,
     @NotBlank @Size(min = 6, max = 6) String otpCode) {}

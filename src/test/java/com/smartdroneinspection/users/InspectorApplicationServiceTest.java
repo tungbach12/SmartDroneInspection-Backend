@@ -104,6 +104,14 @@ class InspectorApplicationServiceTest {
         .thenReturn(
             new InspectorPartnerLicenseDocumentService.InputStreamContent(
                 "application/pdf", new java.io.ByteArrayInputStream(new byte[] {1, 2, 3})));
+    when(documents.openCitizenIdScan("citizen-id-front.jpg"))
+        .thenReturn(
+            new InspectorPartnerLicenseDocumentService.InputStreamContent(
+                "image/jpeg", new java.io.ByteArrayInputStream(new byte[] {4, 5, 6})));
+    when(documents.openCitizenIdScan("citizen-id-back.jpg"))
+        .thenReturn(
+            new InspectorPartnerLicenseDocumentService.InputStreamContent(
+                "image/jpeg", new java.io.ByteArrayInputStream(new byte[] {7, 8, 9})));
     when(applications.saveAndFlush(any(InspectorApplication.class))).thenReturn(application);
     when(mailProperties.getEmailFrom()).thenReturn("noreply@example.test");
     when(mailSender.getIfAvailable()).thenReturn(mock(JavaMailSender.class));
@@ -121,6 +129,8 @@ class InspectorApplicationServiceTest {
                 "Class A",
                 Instant.now().plusSeconds(3600),
                 "license-scan.pdf",
+                "citizen-id-front.jpg",
+                "citizen-id-back.jpg",
                 "CorrectHorse9!",
                 "challenge",
                 "123456"),
@@ -153,6 +163,8 @@ class InspectorApplicationServiceTest {
                         "Class A",
                         null,
                         "license-scan.pdf",
+                        "citizen-id-front.jpg",
+                        "citizen-id-back.jpg",
                         "CorrectHorse9!",
                         "challenge",
                         "123456"),
