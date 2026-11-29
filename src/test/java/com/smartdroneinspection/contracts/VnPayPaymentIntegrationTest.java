@@ -55,6 +55,11 @@ import tools.jackson.databind.ObjectMapper;
 
 @SpringBootTest(
     properties = {
+      "app.payment.sepay.enabled=true",
+      "app.payment.sepay.api-key=test-sepay-api-key",
+      "app.payment.sepay.account-number=07723264801",
+      "app.payment.sepay.bank-name=MBBank",
+      "app.payment.sepay.account-holder=SMARTDRONE",
       "app.payment.vnpay.enabled=true",
       "app.payment.vnpay.tmn-code=DEMOTMN1",
       "app.payment.vnpay.hash-secret=TEST_VNPAY_SECRET_KEY_1234567890",
@@ -450,6 +455,17 @@ class VnPayPaymentIntegrationTest {
                         "occurrence-contract.docx",
                         "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                         docxBytes))
+                .with(principal(managerUserId, "MANAGER")))
+        .andExpect(status().isOk());
+
+    mockMvc
+        .perform(
+            post("/api/v1/contracts/requests/{requestId}/deposit/sepay-link", requestId)
+                .with(principal(managerUserId, "MANAGER")))
+        .andExpect(status().isOk());
+    mockMvc
+        .perform(
+            post("/api/v1/contracts/requests/{requestId}/deposit/sepay/mock-pay", requestId)
                 .with(principal(managerUserId, "MANAGER")))
         .andExpect(status().isOk());
 

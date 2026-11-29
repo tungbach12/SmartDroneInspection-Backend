@@ -52,7 +52,14 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 import tools.jackson.databind.ObjectMapper;
 
-@SpringBootTest
+@SpringBootTest(
+    properties = {
+      "app.payment.sepay.enabled=true",
+      "app.payment.sepay.api-key=test-sepay-api-key",
+      "app.payment.sepay.account-number=07723264801",
+      "app.payment.sepay.bank-name=MBBank",
+      "app.payment.sepay.account-holder=SMARTDRONE"
+    })
 @Import(TestcontainersConfiguration.class)
 class InspectionFinanceApiIntegrationTest {
 
@@ -380,6 +387,20 @@ class InspectionFinanceApiIntegrationTest {
                     occurrenceId)
                 .with(principal(customerUserId, "CUSTOMER")))
         .andExpect(status().isOk());
+
+    // 2.6b Customer settles 30% upfront contract deposit via Sepay before crew assignment
+    mockMvc
+        .perform(
+            post("/api/v1/contracts/requests/{requestId}/deposit/sepay-link", requestId)
+                .with(principal(customerUserId, "CUSTOMER")))
+        .andExpect(status().isOk());
+    mockMvc
+        .perform(
+            post("/api/v1/contracts/requests/{requestId}/deposit/sepay/mock-pay", requestId)
+                .with(principal(customerUserId, "CUSTOMER")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.depositStatus").value("PAID"))
+        .andExpect(jsonPath("$.data.depositMethod").value("SEPAY"));
 
     // 2.7 Now assignment succeeds and creates inspection
     String assignResp =

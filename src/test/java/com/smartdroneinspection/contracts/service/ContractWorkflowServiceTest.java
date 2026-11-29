@@ -137,6 +137,8 @@ class ContractWorkflowServiceTest {
             null,
             events);
     ReflectionTestUtils.setField(service, "messageAttachments", Optional.of(messageAttachments));
+    when(financeSettingsService.getCurrentDepositRate())
+        .thenReturn(InspectionFinanceSettings.DEFAULT_DEPOSIT_RATE);
 
     when(users.findActiveUser(customerId))
         .thenReturn(
@@ -1827,6 +1829,7 @@ class ContractWorkflowServiceTest {
     request.acceptQuote(acceptedQuote, customerId);
     request.recordSignedContract(
         "contracts/key", "signed.pdf", "application/pdf", 8, "a".repeat(64), managerId);
+    markDepositPaid(request);
     ServiceRequestOccurrence occurrence =
         new ServiceRequestOccurrence(
             requestId,
@@ -1883,6 +1886,7 @@ class ContractWorkflowServiceTest {
     request.acceptQuote(acceptedQuote, customerId);
     request.recordSignedContract(
         "contracts/key", "signed.pdf", "application/pdf", 8, "a".repeat(64), managerId);
+    markDepositPaid(request);
     ServiceRequestOccurrence occurrence =
         new ServiceRequestOccurrence(
             requestId,
@@ -1932,6 +1936,7 @@ class ContractWorkflowServiceTest {
     request.acceptQuote(acceptedQuote, customerId);
     request.recordSignedContract(
         "contracts/key", "signed.pdf", "application/pdf", 8, "a".repeat(64), managerId);
+    markDepositPaid(request);
     ServiceRequestOccurrence occurrence =
         new ServiceRequestOccurrence(
             requestId,
@@ -1978,6 +1983,7 @@ class ContractWorkflowServiceTest {
     request.acceptQuote(acceptedQuote, customerId);
     request.recordSignedContract(
         "contracts/key", "signed.pdf", "application/pdf", 8, "a".repeat(64), managerId);
+    markDepositPaid(request);
     ServiceRequestOccurrence occurrence =
         new ServiceRequestOccurrence(
             requestId,
@@ -2167,6 +2173,7 @@ class ContractWorkflowServiceTest {
             Instant.parse("2027-02-01T10:00:00Z"));
     request.acceptQuote(acceptedQuote, customerId);
     request.recordSignedContract("contracts/requests/" + requestId + "/signed-master.pdf");
+    markDepositPaid(request);
 
     ServiceRequestOccurrence occ1 =
         new ServiceRequestOccurrence(
@@ -3149,6 +3156,7 @@ class ContractWorkflowServiceTest {
             Instant.parse("2027-02-01T10:00:00Z"));
     request.acceptQuote(acceptedQuote, customerId);
     request.recordSignedContract("contracts/requests/" + requestId + "/signed.pdf");
+    markDepositPaid(request);
 
     ServiceRequestOccurrence occurrence =
         new ServiceRequestOccurrence(
@@ -3272,6 +3280,283 @@ class ContractWorkflowServiceTest {
     ReflectionTestUtils.setField(quote, "inspectorId", inspectorId);
     ReflectionTestUtils.setField(quote, "droneId", droneId);
     return quote;
+  }
+
+  @Test
+  @DisplayName("Deposit gate blocks occurrence assignment until deposit is settled")
+  void assignOccurrenceBlockedWhenDepositPending() {
+    UUID requestId = UUID.randomUUID();
+    UUID occurrenceId = UUID.randomUUID();
+    ServiceRequest request =
+        requestWithId(requestId, LocalDate.of(2027, 2, 1), LocalDate.of(2027, 2, 1));
+    request.markQuoted();
+    ServiceRequestQuote acceptedQuote =
+        quoteEntity(
+            requestId,
+            Instant.parse("2027-02-01T09:00:00Z"),
+            Instant.parse("2027-02-01T10:00:00Z"));
+    request.acceptQuote(acceptedQuote, customerId);
+    request.recordSignedContract("contracts/requests/" + requestId + "/signed.pdf");
+    request.initializeDepositTerms(new BigDecimal("30.00"), new BigDecimal("10000000"));
+    ServiceRequestOccurrence occurrence =
+        new ServiceRequestOccurrence(
+            requestId,
+            1,
+            Instant.parse("2027-02-01T09:00:00Z"),
+            Instant.parse("2027-02-01T10:00:00Z"));
+
+    when(requests.findWithLockById(requestId)).thenReturn(Optional.of(request));
+    when(occurrences.findWithLockById(occurrenceId)).thenReturn(Optional.of(occurrence));
+
+    assertThatThrownBy(
+            () ->
+                service.assignOccurrence(
+                    managerId,
+                    requestId,
+                    occurrenceId,
+                    new AssignOccurrenceRequest(
+                        occurrence.getPlannedStartAt(),
+                        occurrence.getPlannedEndAt(),
+                        inspectorId,
+                        droneId)))
+        .isInstanceOf(BusinessException.class)
+        .hasMessageContaining("deposit");
+  }
+
+  @Test
+  @DisplayName(
+      "Sepay deposit checkout settles 30% recurring deposit and allocates across 3 flights")
+  void sepayDepositCheckoutAndWebhookAllocatesAcrossThreeOccurrences() {
+    UUID requestId = UUID.randomUUID();
+    ServiceRequest request = recurringRequest(requestId, 3, null);
+    request.markQuoted();
+    ServiceRequestQuote acceptedQuote =
+        new ServiceRequestQuote(
+            requestId,
+            "3-flight recurring",
+            Instant.parse("2027-02-01T09:00:00Z"),
+            Instant.parse("2027-02-01T10:00:00Z"),
+            new BigDecimal("10000000"),
+            managerId);
+    ReflectionTestUtils.setField(acceptedQuote, "id", UUID.randomUUID());
+    request.acceptQuote(acceptedQuote, customerId);
+    request.recordSignedContract("contracts/requests/" + requestId + "/signed.pdf");
+
+    ServiceRequestOccurrence occ1 =
+        new ServiceRequestOccurrence(
+            requestId,
+            1,
+            Instant.parse("2027-02-01T09:00:00Z"),
+            Instant.parse("2027-02-01T10:00:00Z"));
+    occ1.snapshotFinance(
+        new BigDecimal("10000000"), BigDecimal.ZERO, new BigDecimal("15.00"), BigDecimal.ZERO);
+    ServiceRequestOccurrence occ2 =
+        new ServiceRequestOccurrence(
+            requestId,
+            2,
+            Instant.parse("2027-02-08T09:00:00Z"),
+            Instant.parse("2027-02-08T10:00:00Z"));
+    occ2.snapshotFinance(
+        new BigDecimal("10000000"), BigDecimal.ZERO, new BigDecimal("15.00"), BigDecimal.ZERO);
+    ServiceRequestOccurrence occ3 =
+        new ServiceRequestOccurrence(
+            requestId,
+            3,
+            Instant.parse("2027-02-15T09:00:00Z"),
+            Instant.parse("2027-02-15T10:00:00Z"));
+    occ3.snapshotFinance(
+        new BigDecimal("10000000"), BigDecimal.ZERO, new BigDecimal("15.00"), BigDecimal.ZERO);
+
+    when(requests.findByIdAndOwnerCustomerId(requestId, orgId)).thenReturn(Optional.of(request));
+    when(requests.findById(requestId)).thenReturn(Optional.of(request));
+    when(occurrences.findByRequestIdOrderByOccurrenceIndexAsc(requestId))
+        .thenReturn(List.of(occ1, occ2, occ3));
+    when(quotes.findByRequestId(requestId)).thenReturn(Optional.of(acceptedQuote));
+    when(sepayGateway.createPaymentLink(
+            anyLong(), eq(9_000_000L), anyString(), any(), any(), any()))
+        .thenAnswer(
+            inv -> {
+              long code = inv.getArgument(0);
+              return new SepayGateway.SepayPaymentLink(
+                  code,
+                  "https://qr.sepay.vn/img?acc=123",
+                  "SDI" + code,
+                  9_000_000L,
+                  "link",
+                  "PENDING");
+            });
+
+    var link = service.createDepositSepayLink(customerId, requestId);
+    assertThat(link.amount()).isEqualTo(9_000_000L);
+    assertThat(request.getDepositOrderCode()).isEqualTo(link.orderCode());
+    assertThat(request.getDepositMethod()).isEqualTo("SEPAY");
+
+    when(occurrences.findWithLockByGatewayOrderCode(link.orderCode())).thenReturn(Optional.empty());
+    when(requests.findWithLockByDepositOrderCode(link.orderCode()))
+        .thenReturn(Optional.of(request));
+
+    service.applySepayWebhookPayment(link.orderCode(), 9_000_000L, "FT26112901");
+
+    assertThat(request.isDepositPaid()).isTrue();
+    assertThat(request.getDepositReference()).isEqualTo("FT26112901");
+    assertThat(occ1.getDepositAllocatedAmount()).isEqualByComparingTo("3000000.00");
+    assertThat(occ2.getDepositAllocatedAmount()).isEqualByComparingTo("3000000.00");
+    assertThat(occ3.getDepositAllocatedAmount()).isEqualByComparingTo("3000000.00");
+    verify(events)
+        .publishEvent(
+            any(com.smartdroneinspection.contracts.events.ContractDepositSettledEvent.class));
+  }
+
+  @Test
+  @DisplayName(
+      "Online deposit renders official PDF transaction receipt and surfaces in Customer & Manager payment history")
+  void openDepositReceiptRendersOfficialPdfAndSurfacesInPaymentHistory() throws Exception {
+    UUID requestId = UUID.randomUUID();
+    UUID adminId = UUID.randomUUID();
+    when(users.findActiveUser(adminId))
+        .thenReturn(
+            Optional.of(new UserAccess.ActiveUser(adminId, Set.of(Roles.ADMIN), null, "Admin")));
+
+    ServiceRequest request =
+        requestWithId(requestId, LocalDate.of(2027, 2, 1), LocalDate.of(2027, 2, 1));
+    request.markQuoted();
+    ServiceRequestQuote acceptedQuote =
+        new ServiceRequestQuote(
+            requestId,
+            "Bridge",
+            Instant.parse("2027-02-01T08:00:00Z"),
+            Instant.parse("2027-02-01T17:00:00Z"),
+            new BigDecimal("10000000"),
+            managerId);
+    ReflectionTestUtils.setField(acceptedQuote, "id", UUID.randomUUID());
+    request.acceptQuote(acceptedQuote, customerId);
+    request.recordSignedContract("contracts/requests/" + requestId + "/signed.pdf");
+    request.initializeDepositTerms(new BigDecimal("30.00"), new BigDecimal("10000000"));
+    request.assignDepositSepayOrder(2026112901L);
+    request.confirmOnlineDeposit("FT-SEPAY-2026", new BigDecimal("3000000.00"), "SEPAY");
+
+    when(requests.findById(requestId)).thenReturn(Optional.of(request));
+    when(requests.findByIdAndOwnerCustomerId(requestId, orgId)).thenReturn(Optional.of(request));
+    when(quotes.findByRequestId(requestId)).thenReturn(Optional.of(acceptedQuote));
+    when(messages.findByRequestIdOrderByCreatedAtAscIdAsc(requestId)).thenReturn(List.of());
+    when(occurrences.findByRequestIdOrderByOccurrenceIndexAsc(requestId)).thenReturn(List.of());
+
+    var customerReceipt = service.openDepositReceipt(customerId, requestId);
+    byte[] customerPdf = customerReceipt.stream().readAllBytes();
+    assertThat(customerReceipt.contentType()).isEqualTo("application/pdf");
+    assertThat(customerReceipt.fileName()).startsWith("contract-deposit-receipt-");
+    assertThat(new String(customerPdf, 0, 5)).isEqualTo("%PDF-");
+
+    var managerReceipt = service.openDepositReceipt(managerId, requestId);
+    assertThat(managerReceipt.contentType()).isEqualTo("application/pdf");
+    assertThat(managerReceipt.stream().readAllBytes()).startsWith("%PDF-".getBytes());
+
+    var adminReceipt = service.openDepositReceipt(adminId, requestId);
+    assertThat(adminReceipt.contentType()).isEqualTo("application/pdf");
+
+    UUID otherCustomerId = UUID.randomUUID();
+    UUID otherOrgId = UUID.randomUUID();
+    when(users.findActiveUser(otherCustomerId))
+        .thenReturn(
+            Optional.of(
+                new UserAccess.ActiveUser(
+                    otherCustomerId, Set.of(Roles.CUSTOMER), otherOrgId.toString(), "Other")));
+    when(requests.findByIdAndOwnerCustomerId(requestId, otherOrgId)).thenReturn(Optional.empty());
+    assertThatThrownBy(() -> service.openDepositReceipt(otherCustomerId, requestId))
+        .isInstanceOf(BusinessException.class);
+
+    // Settled SEPAY deposit appears in Customer & Manager finance history with downloadable receipt
+    when(occurrences.pagePaidByCustomer(eq(orgId), any()))
+        .thenReturn(org.springframework.data.domain.Page.empty());
+    when(requests.findByOwnerCustomerIdAndDepositStatusOrderByDepositConfirmedAtDesc(
+            orgId, ServiceRequest.DepositStatus.PAID))
+        .thenReturn(List.of(request));
+    var customerHistory = service.customerFinanceHistory(customerId, 0, 20);
+    assertThat(customerHistory.contractDeposits()).hasSize(1);
+    assertThat(customerHistory.contractDeposits().getFirst().depositMethod()).isEqualTo("SEPAY");
+    assertThat(customerHistory.contractDeposits().getFirst().reference())
+        .isEqualTo("FT-SEPAY-2026");
+    assertThat(customerHistory.contractDeposits().getFirst().receiptFileName())
+        .startsWith("contract-deposit-receipt-");
+
+    when(occurrences.findAllPaidForManager()).thenReturn(List.of());
+    when(occurrences.pagePaidForManager(any()))
+        .thenReturn(org.springframework.data.domain.Page.empty());
+    when(requests.findByDepositStatusOrderByDepositConfirmedAtDesc(
+            ServiceRequest.DepositStatus.PAID))
+        .thenReturn(List.of(request));
+    var managerHistory = service.managerFinanceHistory(managerId, 0, 20);
+    assertThat(managerHistory.contractDeposits()).hasSize(1);
+    assertThat(managerHistory.contractDeposits().getFirst().reference()).isEqualTo("FT-SEPAY-2026");
+
+    // Admin list & get expose deposit settlement proof while masking commercial quote/contract
+    when(requests.findAllByOrderByCreatedAtDesc()).thenReturn(List.of(request));
+    var adminList = service.list(adminId);
+    assertThat(adminList).hasSize(1);
+    assertThat(adminList.getFirst().depositStatus()).isEqualTo(ServiceRequest.DepositStatus.PAID);
+    assertThat(adminList.getFirst().depositMethod()).isEqualTo("SEPAY");
+    assertThat(adminList.getFirst().depositReceiptFileName())
+        .startsWith("contract-deposit-receipt-");
+    assertThat(adminList.getFirst().currentQuote()).isNull();
+    assertThat(adminList.getFirst().contractFileName()).isNull();
+  }
+
+  @Test
+  void cancelOccurrenceTransitionsRequestStatusFromAssignedToContractSignedOrCancelled() {
+    UUID requestId = UUID.randomUUID();
+    UUID occ1Id = UUID.randomUUID();
+    UUID occ2Id = UUID.randomUUID();
+    ServiceRequest request =
+        requestWithId(requestId, LocalDate.of(2027, 2, 1), LocalDate.of(2027, 3, 1));
+    request.markQuoted();
+    ServiceRequestQuote acceptedQuote =
+        new ServiceRequestQuote(
+            requestId,
+            "Two-flight recurring",
+            Instant.parse("2027-02-01T09:00:00Z"),
+            Instant.parse("2027-02-01T11:00:00Z"),
+            new BigDecimal("10000000"),
+            managerId);
+    ReflectionTestUtils.setField(acceptedQuote, "id", UUID.randomUUID());
+    request.acceptQuote(acceptedQuote, customerId);
+    request.recordSignedContract("contracts/requests/" + requestId + "/signed.pdf");
+    request.markAssigned();
+
+    ServiceRequestOccurrence occ1 =
+        new ServiceRequestOccurrence(
+            requestId,
+            1,
+            Instant.parse("2027-02-01T09:00:00Z"),
+            Instant.parse("2027-02-01T11:00:00Z"));
+    ReflectionTestUtils.setField(occ1, "id", occ1Id);
+    ReflectionTestUtils.setField(
+        occ1, "status", ServiceRequestOccurrence.OccurrenceStatus.ASSIGNED);
+
+    ServiceRequestOccurrence occ2 =
+        new ServiceRequestOccurrence(
+            requestId,
+            2,
+            Instant.parse("2027-03-01T09:00:00Z"),
+            Instant.parse("2027-03-01T11:00:00Z"));
+    ReflectionTestUtils.setField(occ2, "id", occ2Id);
+
+    when(requests.findWithLockById(requestId)).thenReturn(Optional.of(request));
+    when(occurrences.findWithLockById(occ1Id)).thenReturn(Optional.of(occ1));
+    when(occurrences.findWithLockById(occ2Id)).thenReturn(Optional.of(occ2));
+    when(occurrences.findByRequestIdOrderByOccurrenceIndexAsc(requestId))
+        .thenReturn(List.of(occ1, occ2));
+
+    var afterFirstCancel = service.cancelOccurrence(managerId, requestId, occ1Id, "No permit");
+    assertThat(afterFirstCancel.status())
+        .isEqualTo(ServiceRequest.ServiceRequestStatus.CONTRACT_SIGNED);
+
+    var afterLastCancel = service.cancelOccurrence(managerId, requestId, occ2Id, "Scope ended");
+    assertThat(afterLastCancel.status()).isEqualTo(ServiceRequest.ServiceRequestStatus.CANCELLED);
+  }
+
+  private static void markDepositPaid(ServiceRequest request) {
+    request.initializeDepositTerms(new BigDecimal("30.00"), new BigDecimal("1000.00"));
+    request.confirmOnlineDeposit("TEST-DEPOSIT-REF", new BigDecimal("300.00"), "SEPAY");
   }
 
   private MockMultipartFile pdf(String fileName) {

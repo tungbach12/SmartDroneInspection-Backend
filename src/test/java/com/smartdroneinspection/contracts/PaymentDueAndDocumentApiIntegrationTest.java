@@ -57,7 +57,14 @@ import tools.jackson.databind.ObjectMapper;
  * a real database and a real security filter chain. These cases exist because the corresponding
  * Report 5 entries (WF3-026 and WF3-027) were recorded as Pending while only the unit layer ran.
  */
-@SpringBootTest
+@SpringBootTest(
+    properties = {
+      "app.payment.sepay.enabled=true",
+      "app.payment.sepay.api-key=test-sepay-api-key",
+      "app.payment.sepay.account-number=07723264801",
+      "app.payment.sepay.bank-name=MBBank",
+      "app.payment.sepay.account-holder=SMARTDRONE"
+    })
 @Import(TestcontainersConfiguration.class)
 class PaymentDueAndDocumentApiIntegrationTest {
 
@@ -378,6 +385,17 @@ class PaymentDueAndDocumentApiIntegrationTest {
                         "occurrence-contract.docx",
                         "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                         docxBytes))
+                .with(principal(managerUserId, "MANAGER")))
+        .andExpect(status().isOk());
+
+    mockMvc
+        .perform(
+            post("/api/v1/contracts/requests/{requestId}/deposit/sepay-link", requestId)
+                .with(principal(managerUserId, "MANAGER")))
+        .andExpect(status().isOk());
+    mockMvc
+        .perform(
+            post("/api/v1/contracts/requests/{requestId}/deposit/sepay/mock-pay", requestId)
                 .with(principal(managerUserId, "MANAGER")))
         .andExpect(status().isOk());
 
