@@ -260,8 +260,8 @@ class InspectionFieldSessionDroneGuardTest {
 
     ArgumentCaptor<FieldSessionAbortedEvent> eventCaptor =
         ArgumentCaptor.forClass(FieldSessionAbortedEvent.class);
-    verify(eventPublisher, org.mockito.Mockito.times(2)).publishEvent(eventCaptor.capture());
-    assertThat(eventCaptor.getAllValues().get(0).windowExpired()).isFalse();
-    assertThat(eventCaptor.getAllValues().get(1).windowExpired()).isTrue();
+    verify(eventPublisher, org.mockito.Mockito.times(1)).publishEvent(eventCaptor.capture());
+    assertThat(eventCaptor.getValue().sessionId()).isEqualTo(expiredSessionId);
+    assertThat(eventCaptor.getValue().windowExpired()).isTrue();
   }
 }

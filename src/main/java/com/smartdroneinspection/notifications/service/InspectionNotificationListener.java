@@ -46,7 +46,8 @@ public class InspectionNotificationListener {
         event.ownerCustomerId(),
         event.inspectorId(),
         event.plannedStartAt(),
-        event.reassignment());
+        event.reassignment(),
+        event.droneOnlyChange());
   }
 
   @ApplicationModuleListener
@@ -154,9 +155,9 @@ public class InspectionNotificationListener {
 
   @ApplicationModuleListener
   public void onFlightPermitSubmitted(FlightPermitSubmittedEvent event) {
-    log.info("Handling FlightPermitSubmittedEvent for inspection {}", event.inspectionId());
-    inspectionNotificationService.recordFlightPermitSubmitted(
-        event.inspectionId(), event.permitNumber(), event.issuingAuthority(), event.submittedAt());
+    log.debug(
+        "Ignoring routine FlightPermitSubmittedEvent for inspection {} (audit trail only)",
+        event.inspectionId());
   }
 
   @ApplicationModuleListener

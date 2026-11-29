@@ -46,6 +46,7 @@ class ServiceRequestPartnerChatServiceTest {
   private AssetRepository assets;
   private UserAccess users;
   private Mf2InspectionAssignment assignment;
+  private org.springframework.context.ApplicationEventPublisher eventPublisher;
   private ServiceRequestPartnerChatService service;
 
   private UUID customerId;
@@ -67,6 +68,7 @@ class ServiceRequestPartnerChatServiceTest {
     assets = mock(AssetRepository.class);
     users = mock(UserAccess.class);
     assignment = mock(Mf2InspectionAssignment.class);
+    eventPublisher = mock(org.springframework.context.ApplicationEventPublisher.class);
 
     service =
         new ServiceRequestPartnerChatService(
@@ -78,7 +80,8 @@ class ServiceRequestPartnerChatServiceTest {
             users,
             new Mf2ActorPolicy(),
             assignment,
-            Optional.empty());
+            Optional.empty(),
+            eventPublisher);
 
     customerId = UUID.randomUUID();
     managerId = UUID.randomUUID();
@@ -238,5 +241,39 @@ class ServiceRequestPartnerChatServiceTest {
         .isInstanceOf(BusinessException.class)
         .extracting(ex -> ((BusinessException) ex).status())
         .isEqualTo(HttpStatus.FORBIDDEN);
+  }
+
+  @Test
+  void inspectorNeedHelpMessagePublishesEventWhileRegularChatRepliesDoNot() {
+    when(messages.saveAndFlush(any(ServiceRequestPartnerMessage.class)))
+        .thenAnswer(
+            inv -> {
+              ServiceRequestPartnerMessage msg = inv.getArgument(0);
+              ReflectionTestUtils.setField(msg, "id", UUID.randomUUID());
+              return msg;
+            });
+
+    service.postMessage(inspectorId, requestId, inspectorId, "Checking wind speed now", List.of());
+    service.postMessage(managerId, requestId, inspectorId, "Copy that, keep me posted", List.of());
+    org.mockito.Mockito.verifyNoInteractions(eventPublisher);
+
+    service.postMessage(
+        inspectorId,
+        requestId,
+        inspectorId,
+        "[Need help · HIGH · Weather / site access]\nStrong crosswind at pylon 3",
+        List.of());
+
+    org.mockito.ArgumentCaptor<com.smartdroneinspection.contracts.events.PartnerHelpRequestedEvent>
+        captor =
+            org.mockito.ArgumentCaptor.forClass(
+                com.smartdroneinspection.contracts.events.PartnerHelpRequestedEvent.class);
+    org.mockito.Mockito.verify(eventPublisher, org.mockito.Mockito.times(1))
+        .publishEvent(captor.capture());
+    assertThat(captor.getValue().requestId()).isEqualTo(requestId);
+    assertThat(captor.getValue().inspectorId()).isEqualTo(inspectorId);
+    assertThat(captor.getValue().assignedManagerId()).isEqualTo(managerId);
+    assertThat(captor.getValue().requestLabel()).isEqualTo("Can Tho Bridge");
+    assertThat(captor.getValue().rawBody()).contains("[Need help · HIGH · Weather / site access]");
   }
 }

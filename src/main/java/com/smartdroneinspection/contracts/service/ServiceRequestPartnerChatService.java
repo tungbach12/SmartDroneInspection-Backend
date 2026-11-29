@@ -10,6 +10,7 @@ import com.smartdroneinspection.contracts.domain.ServiceRequestOccurrence;
 import com.smartdroneinspection.contracts.domain.ServiceRequestOccurrence.OccurrenceStatus;
 import com.smartdroneinspection.contracts.domain.ServiceRequestPartnerMessage;
 import com.smartdroneinspection.contracts.domain.ServiceRequestPartnerMessageAttachment;
+import com.smartdroneinspection.contracts.events.PartnerHelpRequestedEvent;
 import com.smartdroneinspection.contracts.repository.ServiceRequestOccurrenceRepository;
 import com.smartdroneinspection.contracts.repository.ServiceRequestPartnerMessageAttachmentRepository;
 import com.smartdroneinspection.contracts.repository.ServiceRequestPartnerMessageRepository;
@@ -29,10 +30,12 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -56,6 +59,30 @@ public class ServiceRequestPartnerChatService {
   private final Mf2ActorPolicy actorPolicy;
   private final Mf2InspectionAssignment assignment;
   private final Optional<EvidenceObjectStore> objectStore;
+  private final ApplicationEventPublisher eventPublisher;
+
+  public ServiceRequestPartnerChatService(
+      ServiceRequestRepository requests,
+      ServiceRequestOccurrenceRepository occurrences,
+      ServiceRequestPartnerMessageRepository messages,
+      ServiceRequestPartnerMessageAttachmentRepository attachments,
+      AssetRepository assets,
+      UserAccess users,
+      Mf2ActorPolicy actorPolicy,
+      Mf2InspectionAssignment assignment,
+      Optional<EvidenceObjectStore> objectStore) {
+    this(
+        requests,
+        occurrences,
+        messages,
+        attachments,
+        assets,
+        users,
+        actorPolicy,
+        assignment,
+        objectStore,
+        null);
+  }
 
   @Autowired
   public ServiceRequestPartnerChatService(
@@ -67,7 +94,8 @@ public class ServiceRequestPartnerChatService {
       UserAccess users,
       Mf2ActorPolicy actorPolicy,
       Mf2InspectionAssignment assignment,
-      Optional<EvidenceObjectStore> objectStore) {
+      Optional<EvidenceObjectStore> objectStore,
+      ApplicationEventPublisher eventPublisher) {
     this.requests = requests;
     this.occurrences = occurrences;
     this.messages = messages;
@@ -77,6 +105,7 @@ public class ServiceRequestPartnerChatService {
     this.actorPolicy = actorPolicy;
     this.assignment = assignment;
     this.objectStore = objectStore != null ? objectStore : Optional.empty();
+    this.eventPublisher = eventPublisher;
   }
 
   public record AttachmentFile(
@@ -158,6 +187,19 @@ public class ServiceRequestPartnerChatService {
     } catch (RuntimeException exception) {
       deleteStoredObjects(store, storedKeys);
       throw exception;
+    }
+
+    if (eventPublisher != null && actor.id().equals(inspectorId) && isNeedHelpMessage(body)) {
+      eventPublisher.publishEvent(
+          new PartnerHelpRequestedEvent(
+              thread.request().getId(),
+              message.getId(),
+              inspectorId,
+              actor.fullName(),
+              thread.request().getAssignedManagerId(),
+              resolveRequestLabel(thread.request()),
+              body.trim(),
+              Instant.now()));
     }
 
     return toThreadResponse(thread.request(), inspectorId, thread.assignedOccurrences(), actor);
@@ -417,6 +459,27 @@ public class ServiceRequestPartnerChatService {
         // Ignore cleanup failures after transaction abort
       }
     }
+  }
+
+  private static boolean isNeedHelpMessage(String body) {
+    if (!StringUtils.hasText(body)) {
+      return false;
+    }
+    String trimmed = body.trim().toLowerCase(Locale.ROOT);
+    return trimmed.startsWith("[need help") || trimmed.startsWith("[cần hỗ trợ");
+  }
+
+  private String resolveRequestLabel(ServiceRequest request) {
+    if (assets != null && request.getAssetId() != null) {
+      String assetName = assets.findById(request.getAssetId()).map(Asset::getName).orElse(null);
+      if (StringUtils.hasText(assetName)) {
+        return assetName.trim();
+      }
+    }
+    if (StringUtils.hasText(request.getDescription())) {
+      return request.getDescription().trim();
+    }
+    return request.getId().toString();
   }
 
   private record AuthorizedThread(

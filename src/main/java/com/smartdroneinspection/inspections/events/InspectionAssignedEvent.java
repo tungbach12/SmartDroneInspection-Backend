@@ -9,9 +9,19 @@ public record InspectionAssignedEvent(
     UUID ownerCustomerId,
     UUID inspectorId,
     Instant plannedStartAt,
-    boolean reassignment) {
+    boolean reassignment,
+    boolean droneOnlyChange) {
   public InspectionAssignedEvent(
       UUID inspectionId, UUID ownerCustomerId, UUID inspectorId, Instant plannedStartAt) {
-    this(inspectionId, ownerCustomerId, inspectorId, plannedStartAt, false);
+    this(inspectionId, ownerCustomerId, inspectorId, plannedStartAt, false, false);
+  }
+
+  public InspectionAssignedEvent(
+      UUID inspectionId,
+      UUID ownerCustomerId,
+      UUID inspectorId,
+      Instant plannedStartAt,
+      boolean reassignment) {
+    this(inspectionId, ownerCustomerId, inspectorId, plannedStartAt, reassignment, false);
   }
 }

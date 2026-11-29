@@ -390,15 +390,17 @@ public class InspectionFieldSessionService {
     recordReliability(inspectorId, inspectionId, sessionId, EventType.ABORT, reason);
     if (eventPublisher != null && targetStatus == InspectionStatus.SCHEDULED) {
       Inspection inspection = inspections.findById(inspectionId).orElse(null);
-      UUID ownerCustomerId = inspection == null ? null : inspection.getOwnerCustomerId();
       Instant now = Instant.now();
       boolean windowExpired =
           inspection != null
               && inspection.getPlannedEndAt() != null
               && now.isAfter(inspection.getPlannedEndAt());
-      eventPublisher.publishEvent(
-          new FieldSessionAbortedEvent(
-              inspectionId, ownerCustomerId, sessionId, inspectorId, reason, now, windowExpired));
+      if (windowExpired) {
+        UUID ownerCustomerId = inspection.getOwnerCustomerId();
+        eventPublisher.publishEvent(
+            new FieldSessionAbortedEvent(
+                inspectionId, ownerCustomerId, sessionId, inspectorId, reason, now, true));
+      }
     }
     return savedSession;
   }

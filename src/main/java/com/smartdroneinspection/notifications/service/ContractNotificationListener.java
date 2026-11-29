@@ -5,6 +5,7 @@ import com.smartdroneinspection.contracts.events.CustomerReportAcceptedEvent;
 import com.smartdroneinspection.contracts.events.InspectorPayoutSettledEvent;
 import com.smartdroneinspection.contracts.events.InspectorReceivableRecoveryEvent;
 import com.smartdroneinspection.contracts.events.OccurrenceRefundEvent;
+import com.smartdroneinspection.contracts.events.PartnerHelpRequestedEvent;
 import com.smartdroneinspection.contracts.events.ServiceQuoteAcceptedEvent;
 import com.smartdroneinspection.contracts.events.ServiceQuoteSavedEvent;
 import com.smartdroneinspection.contracts.events.ServiceRequestCancelledEvent;
@@ -73,5 +74,10 @@ public class ContractNotificationListener {
   @ApplicationModuleListener
   public void onServiceRequestCancelled(ServiceRequestCancelledEvent event) {
     contractNotificationService.recordServiceRequestCancelled(event);
+  }
+
+  @ApplicationModuleListener
+  public void onPartnerHelpRequested(PartnerHelpRequestedEvent event) {
+    contractNotificationService.recordPartnerHelpRequested(event);
   }
 }

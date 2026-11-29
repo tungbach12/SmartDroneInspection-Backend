@@ -5,6 +5,7 @@ import com.smartdroneinspection.contracts.events.CustomerReportAcceptedEvent;
 import com.smartdroneinspection.contracts.events.InspectorPayoutSettledEvent;
 import com.smartdroneinspection.contracts.events.InspectorReceivableRecoveryEvent;
 import com.smartdroneinspection.contracts.events.OccurrenceRefundEvent;
+import com.smartdroneinspection.contracts.events.PartnerHelpRequestedEvent;
 import com.smartdroneinspection.contracts.events.ServiceQuoteAcceptedEvent;
 import com.smartdroneinspection.contracts.events.ServiceQuoteSavedEvent;
 import com.smartdroneinspection.contracts.events.ServiceRequestCancelledEvent;
@@ -20,6 +21,7 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -538,6 +540,123 @@ public class ContractNotificationService {
             + epoch
             + ":"
             + event.ownerCustomerId());
+  }
+
+  @Transactional
+  public void recordPartnerHelpRequested(PartnerHelpRequestedEvent event) {
+    if (event == null || event.requestId() == null || event.inspectorId() == null) {
+      return;
+    }
+    long epoch = epochOf(event.occurredAt());
+    String inspectorLabel = NotificationText.safeOrFallback(event.inspectorName(), "Inspector");
+    String requestLabel =
+        NotificationText.safeOrFallback(event.requestLabel(), event.requestId().toString());
+    ParsedNeedHelp parsed = parseNeedHelp(event.rawBody());
+
+    String title =
+        switch (parsed.urgency()) {
+          case "URGENT" ->
+              NotificationText.bilingual(
+                  "Kiểm định viên cần hỗ trợ (Khẩn cấp)",
+                  "Inspector requested assistance (Urgent)");
+          case "HIGH" ->
+              NotificationText.bilingual(
+                  "Kiểm định viên cần hỗ trợ (Ưu tiên cao)",
+                  "Inspector requested assistance (High priority)");
+          default ->
+              NotificationText.bilingual(
+                  "Kiểm định viên cần hỗ trợ", "Inspector requested assistance");
+        };
+
+    String reasonPartVi = parsed.reason() != null ? " — Lý do: " + parsed.reason() : "";
+    String reasonPartEn = parsed.reason() != null ? " — Reason: " + parsed.reason() : "";
+    String preview = truncatePreview(parsed.note(), 140);
+    String notePart = preview.isEmpty() ? "" : ": \"" + preview + "\"";
+
+    String body =
+        NotificationText.bilingual(
+            inspectorLabel
+                + " gửi yêu cầu hỗ trợ cho \""
+                + requestLabel
+                + "\""
+                + reasonPartVi
+                + notePart
+                + ".",
+            inspectorLabel
+                + " requested support for \""
+                + requestLabel
+                + "\""
+                + reasonPartEn
+                + notePart
+                + ".");
+
+    String dedupPrefix =
+        "INSPECTOR_NEED_HELP:" + (event.messageId() != null ? event.messageId() : epoch);
+    notifyAssignedOrAllManagers(
+        event.assignedManagerId(),
+        "INSPECTOR_NEED_HELP",
+        title,
+        body,
+        "/manager/messages?partnerRequestId="
+            + event.requestId()
+            + "&inspectorId="
+            + event.inspectorId(),
+        dedupPrefix);
+  }
+
+  private record ParsedNeedHelp(String urgency, String reason, String note) {}
+
+  private static ParsedNeedHelp parseNeedHelp(String rawBody) {
+    if (rawBody == null || rawBody.isBlank()) {
+      return new ParsedNeedHelp("NORMAL", null, "");
+    }
+    String trimmed = rawBody.trim();
+    if (!trimmed.startsWith("[")) {
+      return new ParsedNeedHelp("NORMAL", null, trimmed);
+    }
+    int closeIdx = trimmed.indexOf(']');
+    if (closeIdx <= 0) {
+      return new ParsedNeedHelp("NORMAL", null, trimmed);
+    }
+    String header = trimmed.substring(1, closeIdx).trim();
+    String afterBracket = trimmed.substring(closeIdx + 1);
+    int newlineIdx = afterBracket.indexOf('\n');
+    String note =
+        newlineIdx >= 0 ? afterBracket.substring(newlineIdx + 1).trim() : afterBracket.trim();
+
+    String urgency = "NORMAL";
+    String reason = null;
+    String[] tokens = header.split("[·|]");
+    for (int i = 1; i < tokens.length; i++) {
+      String token = tokens[i].trim();
+      if (token.isEmpty()) {
+        continue;
+      }
+      String normalized = token.toUpperCase(Locale.ROOT);
+      if ("URGENT".equals(normalized) || "KHẨN CẤP".equals(normalized)) {
+        urgency = "URGENT";
+      } else if ("PRIORITY".equals(normalized)
+          || "ƯU TIÊN".equals(normalized)
+          || "HIGH".equals(normalized)
+          || "HIGH PRIORITY".equals(normalized)
+          || "ƯU TIÊN CAO".equals(normalized)) {
+        urgency = "HIGH";
+      } else if (reason == null) {
+        reason = token;
+      }
+    }
+    return new ParsedNeedHelp(urgency, reason, note);
+  }
+
+  private static String truncatePreview(String text, int maxLength) {
+    if (text == null || text.isBlank()) {
+      return "";
+    }
+    String singleLine = text.replaceAll("\\s+", " ").trim();
+    if (singleLine.length() <= maxLength) {
+      return singleLine;
+    }
+    return singleLine.substring(0, Math.max(0, maxLength - 3)).trim() + "...";
   }
 
   private void notifyAssignedOrAllManagers(

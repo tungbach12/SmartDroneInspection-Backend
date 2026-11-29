@@ -1121,6 +1121,9 @@ public class InspectionCreationService {
     }
 
     UUID previousInspectorId = inspection.getInspectorId();
+    UUID previousDroneId = inspection.getDroneId();
+    boolean sameInspector = java.util.Objects.equals(previousInspectorId, newInspector.id());
+    boolean droneChanged = !java.util.Objects.equals(previousDroneId, effectiveDroneId);
     inspection.reassign(newInspector.id(), effectiveDroneId);
     Inspection saved = inspections.saveAndFlush(inspection);
 
@@ -1136,7 +1139,8 @@ public class InspectionCreationService {
             saved.getOwnerCustomerId(),
             saved.getInspectorId(),
             saved.getPlannedStartAt(),
-            true));
+            true,
+            sameInspector && droneChanged));
     if (previousInspectorId != null && !previousInspectorId.equals(newInspector.id())) {
       eventPublisher.publishEvent(
           new InspectionAssignmentRevokedEvent(
