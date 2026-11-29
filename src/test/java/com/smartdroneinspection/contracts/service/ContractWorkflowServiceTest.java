@@ -1833,6 +1833,7 @@ class ContractWorkflowServiceTest {
             1,
             Instant.parse("2027-02-01T09:00:00Z"),
             Instant.parse("2027-02-01T10:00:00Z"));
+    occurrence.confirmDeposit("DEP-1", "SEPAY", Instant.now());
     when(requests.findWithLockById(requestId)).thenReturn(Optional.of(request));
     when(occurrences.findWithLockById(occurrenceId)).thenReturn(Optional.of(occurrence));
     when(occurrences.hasScheduleConflict(any(), any(), any(), any())).thenReturn(false);
@@ -1888,6 +1889,7 @@ class ContractWorkflowServiceTest {
             1,
             Instant.parse("2027-02-01T09:00:00Z"),
             Instant.parse("2027-02-01T10:00:00Z"));
+    occurrence.confirmDeposit("DEP-2", "SEPAY", Instant.now());
     when(requests.findWithLockById(requestId)).thenReturn(Optional.of(request));
     when(occurrences.findWithLockById(occurrenceId)).thenReturn(Optional.of(occurrence));
     when(quotes.findByRequestId(requestId)).thenReturn(Optional.of(acceptedQuote));
@@ -1936,6 +1938,7 @@ class ContractWorkflowServiceTest {
             1,
             Instant.parse("2027-02-01T09:00:00Z"),
             Instant.parse("2027-02-01T10:00:00Z"));
+    occurrence.confirmDeposit("DEP-3", "SEPAY", Instant.now());
     when(requests.findWithLockById(requestId)).thenReturn(Optional.of(request));
     when(occurrences.findWithLockById(occurrenceId)).thenReturn(Optional.of(occurrence));
     when(quotes.findByRequestId(requestId)).thenReturn(Optional.of(acceptedQuote));
@@ -1981,6 +1984,7 @@ class ContractWorkflowServiceTest {
             1,
             Instant.parse("2027-02-01T09:00:00Z"),
             Instant.parse("2027-02-01T10:00:00Z"));
+    occurrence.confirmDeposit("DEP-4", "SEPAY", Instant.now());
     when(requests.findWithLockById(requestId)).thenReturn(Optional.of(request));
     when(occurrences.findWithLockById(occurrenceId)).thenReturn(Optional.of(occurrence));
     when(quotes.findByRequestId(requestId)).thenReturn(Optional.of(acceptedQuote));
@@ -2177,6 +2181,8 @@ class ContractWorkflowServiceTest {
             2,
             Instant.parse("2027-02-08T09:00:00Z"),
             Instant.parse("2027-02-08T10:00:00Z"));
+    occ1.confirmDeposit("DEP-R1", "SEPAY", Instant.now());
+    occ2.confirmDeposit("DEP-R2", "SEPAY", Instant.now());
 
     when(requests.findWithLockById(requestId)).thenReturn(Optional.of(request));
     when(occurrences.findWithLockById(occ1Id)).thenReturn(Optional.of(occ1));
@@ -2491,7 +2497,7 @@ class ContractWorkflowServiceTest {
     assertThatThrownBy(
             () -> service.confirmOccurrencePayment(managerId, requestId, occurrenceId, wrongAmount))
         .isInstanceOf(BusinessException.class)
-        .hasMessageContaining("Payment amount must exactly match agreed total");
+        .hasMessageContaining("Payment amount must exactly match remaining balance due");
 
     // Exact matching amount confirms payment
     ConfirmOccurrencePaymentRequest matching =
@@ -2560,26 +2566,32 @@ class ContractWorkflowServiceTest {
     RecordOccurrencePayoutRequest payoutReq =
         new RecordOccurrencePayoutRequest("PAYOUT-REF-999", "Transfer completed");
 
-    // Gate: Blocked before report approval
+    // Gate: Blocked before Customer completes payment (30% deposit + 70% balance)
     assertThatThrownBy(
             () -> service.recordOccurrencePayout(managerId, requestId, occurrenceId, payoutReq))
         .isInstanceOf(BusinessException.class)
-        .hasMessageContaining("Inspector payout requires an approved inspection report");
+        .satisfies(
+            ex ->
+                assertThat(((BusinessException) ex).code()).isEqualTo("CUSTOMER_PAYMENT_REQUIRED"));
 
-    // Linked occurrence requires payout before publishing while payout != PAID
+    // Publishing is NOT blocked by Inspector payout under the new post-payment payout flow
     when(occurrences.findByInspectionId(inspectionId)).thenReturn(Optional.of(occurrence));
-    assertThat(service.requiresPayoutBeforePublish(inspectionId)).isTrue();
+    assertThat(service.requiresPayoutBeforePublish(inspectionId)).isFalse();
     assertThat(service.requiresPayoutBeforePublish(UUID.randomUUID())).isFalse();
 
-    // Manager approves report: occurrence payout immediately becomes ELIGIBLE without waiting for
-    // customer acceptance or customer payment.
-    when(occurrences.findWithLockByInspectionId(inspectionId)).thenReturn(Optional.of(occurrence));
+    // Manager publishes report first; payout remains PENDING until Customer pays remaining 70%
     service.onReportApproved(inspectionId);
     assertThat(occurrence.getPayoutStatus())
-        .isEqualTo(ServiceRequestOccurrence.OccurrencePayoutStatus.ELIGIBLE);
+        .isEqualTo(ServiceRequestOccurrence.OccurrencePayoutStatus.PENDING);
     assertThat(occurrence.getPaymentStatus())
         .isEqualTo(ServiceRequestOccurrence.OccurrencePaymentStatus.PENDING);
-    assertThat(service.requiresPayoutBeforePublish(inspectionId)).isTrue();
+
+    // Customer accepts and pays -> payout becomes ELIGIBLE
+    occurrence.acceptReport(UUID.randomUUID(), customerId);
+    occurrence.confirmPayment("WIRE-FULL", new BigDecimal("11000000.00"), managerId);
+    occurrence.markPayoutEligible();
+    assertThat(occurrence.getPayoutStatus())
+        .isEqualTo(ServiceRequestOccurrence.OccurrencePayoutStatus.ELIGIBLE);
 
     // Bank details missing -> blocked with INSPECTOR_PAYOUT_BANK_INFO_REQUIRED
     when(users.findInspectorPayoutBankDetails(inspectorId)).thenReturn(Optional.empty());
@@ -2643,6 +2655,8 @@ class ContractWorkflowServiceTest {
         new BigDecimal("10.00"),
         new BigDecimal("15.00"),
         new BigDecimal("10.00"));
+    occurrence.acceptReport(UUID.randomUUID(), customerId);
+    occurrence.confirmPayment("WIRE-PAID", occurrence.getTotalPrice(), managerId);
     occurrence.markPayoutEligible();
 
     when(requests.findById(requestId)).thenReturn(Optional.of(request));
@@ -3142,6 +3156,7 @@ class ContractWorkflowServiceTest {
             1,
             Instant.parse("2027-02-01T09:00:00Z"),
             Instant.parse("2027-02-01T10:00:00Z"));
+    occurrence.confirmDeposit("DEP-ITEMS", "SEPAY", Instant.now());
 
     when(requests.findWithLockById(requestId)).thenReturn(Optional.of(request));
     when(occurrences.findWithLockById(occurrenceId)).thenReturn(Optional.of(occurrence));
@@ -3322,6 +3337,10 @@ class ContractWorkflowServiceTest {
             Instant.parse("2027-02-01T10:00:00Z"));
     ReflectionTestUtils.setField(occurrence, "id", occurrenceId);
     occurrence.assign(inspectorId, droneId, inspectionId, managerId);
+    occurrence.snapshotFinance(
+        new BigDecimal("1000000"), BigDecimal.ZERO, new BigDecimal("15.00"), BigDecimal.ZERO);
+    occurrence.acceptReport(UUID.randomUUID(), customerId);
+    occurrence.confirmPayment("WIRE-DUP-TEST", new BigDecimal("1000000"), managerId);
     occurrence.markPayoutEligible();
 
     when(requests.findWithLockById(requestId)).thenReturn(Optional.of(request));

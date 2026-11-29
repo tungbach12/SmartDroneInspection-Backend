@@ -1442,6 +1442,12 @@ public class ContractWorkflowService
           "OCCURRENCE_CONTRACT_REQUIRED",
           "Service request must have a signed contract attached before assignment");
     }
+    if (!occurrence.isDepositPaid()) {
+      throw failure(
+          HttpStatus.CONFLICT,
+          "DEPOSIT_REQUIRED",
+          "Customer must pay the 30% deposit before this occurrence can be dispatched");
+    }
 
     Map<String, Object> acceptedSnapshot = request.getAcceptedTermsSnapshot();
     if (acceptedSnapshot == null) {
@@ -1686,15 +1692,16 @@ public class ContractWorkflowService
       throw failure(
           HttpStatus.CONFLICT, "PAYMENT_NOT_DUE", "Payment must be due before confirmation");
     }
-    if (occurrence.getTotalPrice() != null
-        && input.amount().compareTo(occurrence.getTotalPrice()) != 0) {
+    java.math.BigDecimal expectedDue = occurrence.getRemainingBalanceDue();
+    if (expectedDue != null && input.amount().compareTo(expectedDue) != 0) {
       throw failure(
           HttpStatus.BAD_REQUEST,
           "PAYMENT_AMOUNT_MISMATCH",
-          "Payment amount must exactly match agreed total: " + occurrence.getTotalPrice());
+          "Payment amount must exactly match remaining balance due: " + expectedDue);
     }
     try {
       occurrence.confirmPayment(input.paymentReference(), input.amount(), manager.id());
+      markPayoutEligibleAfterCustomerPayment(occurrence);
     } catch (IllegalStateException ex) {
       throw failure(HttpStatus.CONFLICT, "PAYMENT_CONFIRMATION_INVALID", ex.getMessage());
     }
@@ -2083,17 +2090,14 @@ public class ContractWorkflowService
           "PAYOUT_HELD_FOR_REFUND",
           "Inspector payout is held while a customer refund is recorded and reconciled");
     }
+    if (occurrence.getPaymentStatus() != OccurrencePaymentStatus.PAID) {
+      throw failure(
+          HttpStatus.CONFLICT,
+          "CUSTOMER_PAYMENT_REQUIRED",
+          "Customer must complete remaining 70% payment before Inspector payout can be disbursed");
+    }
     if (occurrence.getPayoutStatus() == ServiceRequestOccurrence.OccurrencePayoutStatus.PENDING) {
-      if (occurrence.getInspectionId() != null
-          && reportAccess.isPresent()
-          && reportAccess.get().hasApprovedOrPublishedReport(occurrence.getInspectionId())) {
-        occurrence.markPayoutEligible();
-      } else {
-        throw failure(
-            HttpStatus.CONFLICT,
-            "PAYOUT_NOT_ELIGIBLE",
-            "Inspector payout requires an approved inspection report");
-      }
+      occurrence.markPayoutEligible();
     }
     if (occurrence.getInspectorId() == null) {
       throw failure(
@@ -2379,6 +2383,118 @@ public class ContractWorkflowService
     return OccurrenceFinanceResponse.forManager(occurrence, requireReceivables(), bankDetails);
   }
 
+  /** Customer creates a Sepay VietQR code for the 30% upfront deposit before dispatch. */
+  @Transactional
+  public SepayPaymentLinkResponse createDepositSepayLink(
+      UUID actorId, UUID requestId, UUID occurrenceId) {
+    UserAccess.ActiveUser actor = requireActor(actorId, null);
+    ServiceRequest request = requireRequestForActor(actor, requestId);
+    if (actor.hasRole(Roles.ADMIN)) {
+      throw forbidden();
+    }
+    if (actor.hasRole(Roles.MANAGER)) {
+      requireAssignedManager(request, actor);
+    } else if (!actor.hasRole(Roles.CUSTOMER)
+        || actor.ownerCustomerId() == null
+        || !actor.ownerCustomerId().equals(request.getOwnerCustomerId())) {
+      throw forbidden();
+    }
+    ServiceRequestOccurrence occurrence =
+        occurrences
+            .findWithLockById(occurrenceId)
+            .filter(value -> requestId.equals(value.getRequestId()))
+            .orElseThrow(
+                () ->
+                    failure(HttpStatus.NOT_FOUND, "OCCURRENCE_NOT_FOUND", "Occurrence not found"));
+    if (occurrence.isDepositPaid()) {
+      long existingCode =
+          occurrence.getDepositOrderCode() != null ? occurrence.getDepositOrderCode() : 0L;
+      long paidDeposit =
+          occurrence.getDepositAmount() != null ? occurrence.getDepositAmount().longValue() : 0L;
+      return new SepayPaymentLinkResponse(
+          existingCode, null, "SDIDEP" + existingCode, paidDeposit, String.valueOf(existingCode));
+    }
+    long depositVnd = toGatewayAmountVnd(occurrence.getDepositAmount());
+    long orderCode =
+        occurrence.getDepositOrderCode() != null && occurrence.getDepositOrderCode() > 0
+            ? occurrence.getDepositOrderCode()
+            : generateUniqueGatewayOrderCode();
+    String description = "SDI DEP OCC " + occurrence.getOccurrenceIndex();
+    SepayGateway.SepayPaymentLink link =
+        sepayGateway.createPaymentLink(orderCode, depositVnd, description, null, null, null);
+    occurrence.assignDepositSepayOrder(orderCode);
+    occurrences.saveAndFlush(occurrence);
+    return new SepayPaymentLinkResponse(
+        orderCode, link.checkoutUrl(), link.qrCode(), depositVnd, link.paymentLinkId());
+  }
+
+  /** Mock-confirms the 30% upfront deposit for Customer/Manager demo walkthroughs. */
+  @Transactional
+  public ServiceRequestResponse mockConfirmDepositSepay(
+      UUID actorId, UUID requestId, UUID occurrenceId) {
+    UserAccess.ActiveUser actor = requireActor(actorId, null);
+    ServiceRequest request = requireRequestForActor(actor, requestId);
+    if (actor.hasRole(Roles.ADMIN)) {
+      throw forbidden();
+    }
+    if (actor.hasRole(Roles.MANAGER)) {
+      requireAssignedManager(request, actor);
+    } else if (!actor.hasRole(Roles.CUSTOMER)
+        || actor.ownerCustomerId() == null
+        || !actor.ownerCustomerId().equals(request.getOwnerCustomerId())) {
+      throw forbidden();
+    }
+    ServiceRequestOccurrence occurrence =
+        occurrences
+            .findWithLockById(occurrenceId)
+            .filter(value -> requestId.equals(value.getRequestId()))
+            .orElseThrow(
+                () ->
+                    failure(HttpStatus.NOT_FOUND, "OCCURRENCE_NOT_FOUND", "Occurrence not found"));
+    if (!occurrence.isDepositPaid()) {
+      long orderCode =
+          occurrence.getDepositOrderCode() != null && occurrence.getDepositOrderCode() > 0
+              ? occurrence.getDepositOrderCode()
+              : generateUniqueGatewayOrderCode();
+      occurrence.assignDepositSepayOrder(orderCode);
+      occurrence.confirmDeposit("SEPAY-DEP-MOCK-" + orderCode, "SEPAY", Instant.now());
+      occurrences.saveAndFlush(occurrence);
+    }
+    return actor.hasRole(Roles.CUSTOMER) && !actor.hasRole(Roles.MANAGER)
+        ? toResponse(request).forCustomer()
+        : toResponse(request);
+  }
+
+  /** Manager manually confirms an external 30% deposit transfer. */
+  @Transactional
+  public ServiceRequestResponse confirmOccurrenceDeposit(
+      UUID actorId, UUID requestId, UUID occurrenceId, String reference) {
+    UserAccess.ActiveUser manager = requireActor(actorId, Mf2ActorPolicy.ActorKind.MANAGER);
+    ServiceRequest request = requireRequestForManagerLocked(manager, requestId);
+    ServiceRequestOccurrence occurrence =
+        occurrences
+            .findWithLockById(occurrenceId)
+            .filter(value -> requestId.equals(value.getRequestId()))
+            .orElseThrow(
+                () ->
+                    failure(HttpStatus.NOT_FOUND, "OCCURRENCE_NOT_FOUND", "Occurrence not found"));
+    String ref =
+        reference != null && !reference.isBlank()
+            ? reference.trim()
+            : ("DEP-WIRE-" + occurrence.getOccurrenceIndex());
+    occurrence.confirmDeposit(ref, "MANUAL_WIRE", Instant.now());
+    occurrences.saveAndFlush(occurrence);
+    return toResponse(request);
+  }
+
+  private void markPayoutEligibleAfterCustomerPayment(ServiceRequestOccurrence occurrence) {
+    if (occurrence.getPaymentStatus() == OccurrencePaymentStatus.PAID
+        && occurrence.getPayoutStatus() == ServiceRequestOccurrence.OccurrencePayoutStatus.PENDING
+        && !occurrence.isPayoutHeldForRefund()) {
+      occurrence.markPayoutEligible();
+    }
+  }
+
   /** Customer creates a Sepay VietQR payment code for an occurrence awaiting payment. */
   @Transactional
   public SepayPaymentLinkResponse createSepayPaymentLink(
@@ -2429,7 +2545,7 @@ public class ContractWorkflowService
           "Sepay online checkout is only supported for VND contracts. Currency is "
               + occurrence.getCurrency());
     }
-    long amount = toGatewayAmountVnd(occurrence.getTotalPrice());
+    long amount = toGatewayAmountVnd(occurrence.getRemainingBalanceDue());
     long orderCode;
     if (occurrence.getGatewayOrderCode() != null && occurrence.getGatewayOrderCode() > 0) {
       if ("VNPAY".equalsIgnoreCase(occurrence.getPaymentMethod())) {
@@ -2464,9 +2580,35 @@ public class ContractWorkflowService
         orderCode, link.checkoutUrl(), link.qrCode(), amount, link.paymentLinkId());
   }
 
-  /** Webhook applies verified Sepay online payment to an occurrence. */
+  /**
+   * Webhook applies verified Sepay online payment to an occurrence (30% deposit or 70% balance).
+   */
   @Transactional
   public void applySepayWebhookPayment(long orderCode, long amount, String reference) {
+    Optional<ServiceRequestOccurrence> depositMatch =
+        occurrences.findWithLockByDepositOrderCode(orderCode);
+    if (depositMatch.isPresent()) {
+      ServiceRequestOccurrence occ = depositMatch.get();
+      if (occ.isDepositPaid()) {
+        return;
+      }
+      java.math.BigDecimal expectedDeposit = occ.getDepositAmount();
+      if (expectedDeposit == null
+          || expectedDeposit.compareTo(java.math.BigDecimal.valueOf(amount)) != 0) {
+        throw failure(
+            HttpStatus.BAD_REQUEST,
+            "PAYMENT_AMOUNT_MISMATCH",
+            "Deposit amount " + amount + " does not match expected 30% deposit " + expectedDeposit);
+      }
+      String depRef =
+          (reference != null && !reference.isBlank())
+              ? reference.trim()
+              : ("SEPAY-DEP-" + orderCode);
+      occ.confirmDeposit(depRef, "SEPAY", Instant.now());
+      occurrences.saveAndFlush(occ);
+      return;
+    }
+
     ServiceRequestOccurrence occurrence =
         occurrences
             .findWithLockByGatewayOrderCode(orderCode)
@@ -2488,20 +2630,21 @@ public class ContractWorkflowService
           HttpStatus.CONFLICT, "PAYMENT_NOT_PAYABLE", "Occurrence is not awaiting a Sepay payment");
     }
 
-    if (occurrence.getTotalPrice() == null
-        || occurrence.getTotalPrice().compareTo(java.math.BigDecimal.valueOf(amount)) != 0) {
+    java.math.BigDecimal expectedDue = occurrence.getRemainingBalanceDue();
+    if (expectedDue == null || expectedDue.compareTo(java.math.BigDecimal.valueOf(amount)) != 0) {
       throw failure(
           HttpStatus.BAD_REQUEST,
           "PAYMENT_AMOUNT_MISMATCH",
           "Payment amount "
               + amount
-              + " does not match agreed occurrence price "
-              + occurrence.getTotalPrice());
+              + " does not match remaining occurrence balance "
+              + expectedDue);
     }
 
     String paymentRef =
         (reference != null && !reference.isBlank()) ? reference.trim() : ("SEPAY-" + orderCode);
-    occurrence.confirmOnlinePayment(paymentRef, occurrence.getTotalPrice(), "SEPAY");
+    occurrence.confirmOnlinePayment(paymentRef, expectedDue, "SEPAY");
+    markPayoutEligibleAfterCustomerPayment(occurrence);
     occurrences.saveAndFlush(occurrence);
     publishPaymentSettled(occurrence);
   }
@@ -2563,7 +2706,7 @@ public class ContractWorkflowService
           "VNPay online checkout is only supported for VND contracts. Currency is "
               + occurrence.getCurrency());
     }
-    long amount = toGatewayAmountVnd(occurrence.getTotalPrice());
+    long amount = toGatewayAmountVnd(occurrence.getRemainingBalanceDue());
     if (occurrence.getGatewayOrderCode() != null && occurrence.getGatewayOrderCode() > 0) {
       String existingMethod = occurrence.getPaymentMethod();
       if ("SEPAY".equalsIgnoreCase(existingMethod) || "VNPAY".equalsIgnoreCase(existingMethod)) {
@@ -2707,8 +2850,9 @@ public class ContractWorkflowService
     String inspectionId =
         occurrence.getInspectionId() != null ? occurrence.getInspectionId().toString() : null;
 
-    if (occurrence.getTotalPrice() == null
-        || occurrence.getTotalPrice().compareTo(java.math.BigDecimal.valueOf(amountVnd)) != 0) {
+    java.math.BigDecimal expectedDue = occurrence.getRemainingBalanceDue();
+    if (expectedDue == null
+        || expectedDue.compareTo(java.math.BigDecimal.valueOf(amountVnd)) != 0) {
       return new VnPayApplyResult(VnPayApplyStatus.AMOUNT_MISMATCH, inspectionId);
     }
 
@@ -2726,7 +2870,8 @@ public class ContractWorkflowService
         (transactionNo != null && !transactionNo.isBlank())
             ? ("VNPAY-" + transactionNo.trim())
             : ("VNPAY-" + orderCode);
-    occurrence.confirmOnlinePayment(paymentRef, occurrence.getTotalPrice(), "VNPAY");
+    occurrence.confirmOnlinePayment(paymentRef, expectedDue, "VNPAY");
+    markPayoutEligibleAfterCustomerPayment(occurrence);
     occurrences.saveAndFlush(occurrence);
     publishPaymentSettled(occurrence);
     return new VnPayApplyResult(VnPayApplyStatus.CONFIRMED, inspectionId);
@@ -2771,38 +2916,21 @@ public class ContractWorkflowService
   @Override
   @Transactional(readOnly = true)
   public boolean requiresPayoutBeforePublish(UUID inspectionId) {
-    if (inspectionId == null) {
-      return false;
-    }
-    return occurrences
-        .findByInspectionId(inspectionId)
-        .map(occ -> occ.getPayoutStatus() != ServiceRequestOccurrence.OccurrencePayoutStatus.PAID)
-        .orElse(false);
+    // New settlement order: Manager publishes report to Customer first, Customer pays remaining
+    // 70% balance, and only then Manager disburses Inspector payout (85%).
+    return false;
   }
 
   @Override
   @Transactional
   public void onReportApproved(UUID inspectionId) {
-    onReportPublished(inspectionId);
+    // Payout becomes ELIGIBLE only after Customer settles the remaining 70% balance.
   }
 
   @Override
   @Transactional
   public void onReportPublished(UUID inspectionId) {
-    if (inspectionId == null) {
-      return;
-    }
-    occurrences
-        .findWithLockByInspectionId(inspectionId)
-        .ifPresent(
-            occurrence -> {
-              if (occurrence.getPayoutStatus()
-                      == ServiceRequestOccurrence.OccurrencePayoutStatus.PENDING
-                  && !occurrence.isPayoutHeldForRefund()) {
-                occurrence.markPayoutEligible();
-                occurrences.saveAndFlush(occurrence);
-              }
-            });
+    // Payout becomes ELIGIBLE only after Customer settles the remaining 70% balance.
   }
 
   @Override
@@ -2905,16 +3033,17 @@ public class ContractWorkflowService
       throw failure(
           HttpStatus.CONFLICT, "PAYMENT_NOT_PAYABLE", "Occurrence is not awaiting a Sepay payment");
     }
-    if (occurrence.getTotalPrice() == null
-        || occurrence.getTotalPrice().compareTo(java.math.BigDecimal.ZERO) <= 0) {
+    java.math.BigDecimal expectedDue = occurrence.getRemainingBalanceDue();
+    if (expectedDue == null || expectedDue.compareTo(java.math.BigDecimal.ZERO) <= 0) {
       throw failure(
           HttpStatus.BAD_REQUEST,
           "PAYMENT_AMOUNT_INVALID",
-          "Occurrence total price must be positive");
+          "Occurrence remaining balance must be positive");
     }
 
     String paymentRef = "SEPAY-MOCK-" + occurrence.getGatewayOrderCode();
-    occurrence.confirmOnlinePayment(paymentRef, occurrence.getTotalPrice(), "SEPAY");
+    occurrence.confirmOnlinePayment(paymentRef, expectedDue, "SEPAY");
+    markPayoutEligibleAfterCustomerPayment(occurrence);
     occurrences.saveAndFlush(occurrence);
     publishPaymentSettled(occurrence);
   }
@@ -2952,17 +3081,14 @@ public class ContractWorkflowService
       return new SepayPaymentLinkResponse(
           existingCode, null, "SDIPAY" + existingCode, paidAmount, String.valueOf(existingCode));
     }
+    if (occurrence.getPaymentStatus() != OccurrencePaymentStatus.PAID) {
+      throw failure(
+          HttpStatus.CONFLICT,
+          "CUSTOMER_PAYMENT_REQUIRED",
+          "Customer must complete remaining 70% payment before Inspector payout can be disbursed");
+    }
     if (occurrence.getPayoutStatus() == ServiceRequestOccurrence.OccurrencePayoutStatus.PENDING) {
-      if (occurrence.getInspectionId() != null
-          && reportAccess.isPresent()
-          && reportAccess.get().hasApprovedOrPublishedReport(occurrence.getInspectionId())) {
-        occurrence.markPayoutEligible();
-      } else {
-        throw failure(
-            HttpStatus.CONFLICT,
-            "PAYOUT_NOT_ELIGIBLE",
-            "Inspector payout requires an approved inspection report");
-      }
+      occurrence.markPayoutEligible();
     }
     if (occurrence.getInspectorId() == null) {
       throw failure(
@@ -3048,17 +3174,14 @@ public class ContractWorkflowService
           "PAYOUT_HELD_FOR_REFUND",
           "Inspector payout is held while a customer refund is recorded and reconciled");
     }
+    if (occurrence.getPaymentStatus() != OccurrencePaymentStatus.PAID) {
+      throw failure(
+          HttpStatus.CONFLICT,
+          "CUSTOMER_PAYMENT_REQUIRED",
+          "Customer must complete remaining 70% payment before Inspector payout can be disbursed");
+    }
     if (occurrence.getPayoutStatus() == ServiceRequestOccurrence.OccurrencePayoutStatus.PENDING) {
-      if (occurrence.getInspectionId() != null
-          && reportAccess.isPresent()
-          && reportAccess.get().hasApprovedOrPublishedReport(occurrence.getInspectionId())) {
-        occurrence.markPayoutEligible();
-      } else {
-        throw failure(
-            HttpStatus.CONFLICT,
-            "PAYOUT_NOT_ELIGIBLE",
-            "Inspector payout requires an approved inspection report");
-      }
+      occurrence.markPayoutEligible();
     }
     if (occurrence.getInspectorId() == null) {
       throw failure(
@@ -3350,7 +3473,12 @@ public class ContractWorkflowService
         includeInternalFinance && bankDetails != null ? bankDetails.accountHolder() : null,
         includeInternalFinance && bankDetails != null ? bankDetails.bankBranch() : null,
         includeInternalFinance ? tncnThresholdAmount : null,
-        includeInternalFinance && occurrence.isPayoutHeldForRefund());
+        includeInternalFinance && occurrence.isPayoutHeldForRefund(),
+        occurrence.getDepositRate(),
+        occurrence.getDepositAmount(),
+        occurrence.getBalanceAmount(),
+        occurrence.getDepositStatus(),
+        occurrence.getDepositPaidAt());
   }
 
   private void materializeOccurrences(ServiceRequest request, ServiceRequestQuote quote) {

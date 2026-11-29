@@ -281,7 +281,12 @@ public record ServiceRequestOccurrenceResponse(
             occurrence.getGatewayOrderCode(),
             occurrence.getPaymentMethod(),
             occurrence.getPaymentReference(),
-            occurrence.getPaymentConfirmedAt()),
+            occurrence.getPaymentConfirmedAt(),
+            occurrence.getDepositRate(),
+            occurrence.getDepositAmount(),
+            occurrence.getBalanceAmount(),
+            occurrence.getDepositStatus(),
+            occurrence.getDepositPaidAt()),
         new OccurrenceFinanceResponse.InspectorPayoutSummary(
             occurrence.getPayout().getInspectorId(),
             occurrence.getPayoutStatus(),

@@ -55,7 +55,21 @@ public record OccurrenceFinanceResponse(
       Long gatewayOrderCode,
       String method,
       String reference,
-      Instant confirmedAt) {}
+      Instant confirmedAt,
+      BigDecimal depositRate,
+      BigDecimal depositAmount,
+      BigDecimal balanceAmount,
+      String depositStatus,
+      Instant depositPaidAt) {
+    public ServicePaymentSummary(
+        OccurrencePaymentStatus status,
+        Long gatewayOrderCode,
+        String method,
+        String reference,
+        Instant confirmedAt) {
+      this(status, gatewayOrderCode, method, reference, confirmedAt, null, null, null, null, null);
+    }
+  }
 
   public record InspectorReceivableSummary(
       UUID id,

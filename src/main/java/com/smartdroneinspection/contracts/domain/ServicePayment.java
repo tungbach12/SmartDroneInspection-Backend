@@ -63,6 +63,32 @@ public class ServicePayment {
   @Column(name = "gateway_order_created_at")
   private Instant gatewayOrderCreatedAt;
 
+  public static final BigDecimal DEFAULT_DEPOSIT_RATE = new BigDecimal("30.00");
+
+  @Column(name = "deposit_rate", nullable = false, precision = 5, scale = 2)
+  private BigDecimal depositRate = DEFAULT_DEPOSIT_RATE;
+
+  @Column(name = "deposit_amount", precision = 15, scale = 2)
+  private BigDecimal depositAmount;
+
+  @Column(name = "balance_amount", precision = 15, scale = 2)
+  private BigDecimal balanceAmount;
+
+  @Column(name = "deposit_status", nullable = false, length = 24)
+  private String depositStatus = "UNPAID";
+
+  @Column(name = "deposit_order_code", unique = true)
+  private Long depositOrderCode;
+
+  @Column(name = "deposit_payment_method", length = 30)
+  private String depositPaymentMethod;
+
+  @Column(name = "deposit_payment_reference", length = 255)
+  private String depositPaymentReference;
+
+  @Column(name = "deposit_paid_at")
+  private Instant depositPaidAt;
+
   @Column(name = "payment_due_at")
   private Instant paymentDueAt;
 
@@ -83,6 +109,81 @@ public class ServicePayment {
 
   ServicePayment(ServiceRequestOccurrence occurrence) {
     this.occurrence = occurrence;
+  }
+
+  void initializeDepositSchedule(BigDecimal totalPrice) {
+    if (totalPrice == null || totalPrice.signum() <= 0) {
+      return;
+    }
+    BigDecimal rate = depositRate != null ? depositRate : DEFAULT_DEPOSIT_RATE;
+    BigDecimal deposit =
+        totalPrice
+            .multiply(rate)
+            .divide(BigDecimal.valueOf(100), 2, java.math.RoundingMode.HALF_UP);
+    this.depositRate = rate;
+    this.depositAmount = deposit;
+    this.balanceAmount = totalPrice.subtract(deposit);
+    if (this.depositStatus == null || this.depositStatus.isBlank()) {
+      this.depositStatus = "UNPAID";
+    }
+    this.updatedAt = Instant.now();
+  }
+
+  boolean isDepositPaid() {
+    return "PAID".equalsIgnoreCase(depositStatus);
+  }
+
+  void assignDepositSepayOrder(long orderCode) {
+    if (isDepositPaid()) {
+      throw new IllegalStateException("Deposit has already been paid");
+    }
+    this.depositOrderCode = orderCode;
+    this.depositPaymentMethod = "SEPAY";
+    this.updatedAt = Instant.now();
+  }
+
+  void confirmDeposit(String reference, String method, Instant paidAt) {
+    if (isDepositPaid()) {
+      return;
+    }
+    this.depositStatus = "PAID";
+    this.depositPaymentMethod = method != null && !method.isBlank() ? method : "SEPAY";
+    this.depositPaymentReference =
+        reference != null && !reference.isBlank() ? reference.trim() : null;
+    this.depositPaidAt = paidAt != null ? paidAt : Instant.now();
+    this.updatedAt = Instant.now();
+  }
+
+  BigDecimal getDepositRate() {
+    return depositRate;
+  }
+
+  BigDecimal getDepositAmount() {
+    return depositAmount;
+  }
+
+  BigDecimal getBalanceAmount() {
+    return balanceAmount;
+  }
+
+  String getDepositStatus() {
+    return depositStatus;
+  }
+
+  Long getDepositOrderCode() {
+    return depositOrderCode;
+  }
+
+  String getDepositPaymentMethod() {
+    return depositPaymentMethod;
+  }
+
+  String getDepositPaymentReference() {
+    return depositPaymentReference;
+  }
+
+  Instant getDepositPaidAt() {
+    return depositPaidAt;
   }
 
   void paymentDue() {
