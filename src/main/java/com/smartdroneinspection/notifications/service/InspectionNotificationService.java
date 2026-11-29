@@ -40,6 +40,16 @@ public class InspectionNotificationService {
   @Transactional
   public void recordInspectionAssignment(
       UUID inspectionId, UUID ownerCustomerId, UUID inspectorId, Instant plannedStartAt) {
+    recordInspectionAssignment(inspectionId, ownerCustomerId, inspectorId, plannedStartAt, false);
+  }
+
+  @Transactional
+  public void recordInspectionAssignment(
+      UUID inspectionId,
+      UUID ownerCustomerId,
+      UUID inspectorId,
+      Instant plannedStartAt,
+      boolean reassignment) {
     if (inspectionId == null || inspectorId == null) {
       log.warn(
           "Skipping inspection assignment notification: required identifiers missing (inspectionId={}, inspectorId={})",
@@ -63,7 +73,15 @@ public class InspectionNotificationService {
       return;
     }
 
-    String deduplicationKey = "INSPECTION_ASSIGNED:" + inspectionId + ":" + inspectorId;
+    String deduplicationKey =
+        reassignment
+            ? "INSPECTION_ASSIGNED:"
+                + inspectionId
+                + ":"
+                + inspectorId
+                + ":"
+                + Instant.now().getEpochSecond()
+            : "INSPECTION_ASSIGNED:" + inspectionId + ":" + inspectorId;
     if (notificationRepository.existsByDeduplicationKey(deduplicationKey)) {
       log.info("Duplicate inspection assignment notification ignored for key {}", deduplicationKey);
     } else {
@@ -87,7 +105,7 @@ public class InspectionNotificationService {
       saveWithDeduplication(notification, deduplicationKey);
     }
 
-    if (ownerCustomerId != null && !ownerCustomerId.equals(inspectorId)) {
+    if (!reassignment && ownerCustomerId != null && !ownerCustomerId.equals(inspectorId)) {
       String customerKey =
           "INSPECTION_ASSIGNED:" + inspectionId + ":" + inspectorId + ":" + ownerCustomerId;
       if (notificationRepository.existsByDeduplicationKey(customerKey)) {
@@ -348,26 +366,77 @@ public class InspectionNotificationService {
 
   @Transactional
   public void recordInspectionAssignmentRevoked(UUID inspectionId, UUID previousInspectorId) {
-    if (inspectionId == null || previousInspectorId == null) {
+    recordInspectionAssignmentRevoked(inspectionId, null, previousInspectorId, null, Instant.now());
+  }
+
+  @Transactional
+  public void recordInspectionAssignmentRevoked(
+      UUID inspectionId,
+      UUID ownerCustomerId,
+      UUID previousInspectorId,
+      UUID newInspectorId,
+      Instant revokedAt) {
+    if (inspectionId == null) {
       return;
     }
-    String key =
-        "INSPECTION_REVOKED:"
-            + inspectionId
-            + ":"
-            + previousInspectorId
-            + ":"
-            + Instant.now().getEpochSecond();
-    saveWithDeduplication(
-        new Notification(
-            previousInspectorId,
-            "INSPECTION_ASSIGNMENT_REVOKED",
-            NotificationChannel.IN_APP,
-            "Inspection Reassigned",
-            "Inspection " + inspectionId + " has been reassigned to another inspector.",
-            "/operations/inspections",
-            key),
-        key);
+    long epoch = revokedAt != null ? revokedAt.getEpochSecond() : Instant.now().getEpochSecond();
+    if (previousInspectorId != null) {
+      String key = "INSPECTION_REVOKED:" + inspectionId + ":" + previousInspectorId + ":" + epoch;
+      saveWithDeduplication(
+          new Notification(
+              previousInspectorId,
+              "INSPECTION_ASSIGNMENT_REVOKED",
+              NotificationChannel.IN_APP,
+              "Inspection Reassigned",
+              "Inspection " + inspectionId + " has been reassigned to another inspector.",
+              "/operations/inspections",
+              key),
+          key);
+    }
+    if (ownerCustomerId != null) {
+      String newInspectorLabel =
+          newInspectorId != null
+              ? userAccess
+                  .findActiveUser(newInspectorId)
+                  .map(ActiveUser::fullName)
+                  .map(name -> NotificationText.safeOrFallback(name, null))
+                  .filter(name -> !name.isBlank())
+                  .orElse(null)
+              : null;
+      String customerKey =
+          "INSPECTION_REASSIGNED:" + inspectionId + ":" + ownerCustomerId + ":" + epoch;
+      String title =
+          NotificationText.bilingual(
+              "Quản lý đã đổi Kiểm định viên", "Inspector reassigned by manager");
+      String body =
+          newInspectorLabel != null
+              ? NotificationText.bilingual(
+                  "Quản lý đã chuyển phân công đợt kiểm tra "
+                      + inspectionId
+                      + " sang Kiểm định viên "
+                      + newInspectorLabel
+                      + " (đang chờ xác nhận).",
+                  "The manager reassigned inspection "
+                      + inspectionId
+                      + " to inspector "
+                      + newInspectorLabel
+                      + " (awaiting acceptance).")
+              : NotificationText.bilingual(
+                  "Quản lý đã thay đổi Kiểm định viên phụ trách đợt kiểm tra " + inspectionId + ".",
+                  "The manager changed the assigned inspector for inspection "
+                      + inspectionId
+                      + ".");
+      saveWithDeduplication(
+          new Notification(
+              ownerCustomerId,
+              "INSPECTION_REASSIGNED",
+              NotificationChannel.IN_APP,
+              title,
+              body,
+              "/client/inspections/" + inspectionId,
+              customerKey),
+          customerKey);
+    }
   }
 
   @Transactional

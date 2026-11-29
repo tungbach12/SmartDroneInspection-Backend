@@ -7,6 +7,7 @@ import com.smartdroneinspection.contracts.events.InspectorReceivableRecoveryEven
 import com.smartdroneinspection.contracts.events.OccurrenceRefundEvent;
 import com.smartdroneinspection.contracts.events.ServiceQuoteAcceptedEvent;
 import com.smartdroneinspection.contracts.events.ServiceQuoteSavedEvent;
+import com.smartdroneinspection.contracts.events.ServiceRequestCancelledEvent;
 import com.smartdroneinspection.contracts.events.ServiceRequestManagerChangedEvent;
 import com.smartdroneinspection.contracts.events.SignedContractUploadedEvent;
 import com.smartdroneinspection.notifications.domain.Notification;
@@ -506,6 +507,37 @@ public class ContractNotificationService {
         save(admin.id(), type, title, body, targetPath, dedupPrefix + ":" + admin.id());
       }
     }
+  }
+
+  @Transactional
+  public void recordServiceRequestCancelled(ServiceRequestCancelledEvent event) {
+    if (event == null || event.requestId() == null || event.ownerCustomerId() == null) {
+      return;
+    }
+    long epoch = epochOf(event.occurredAt());
+    String desc =
+        NotificationText.safeOrFallback(event.description(), event.requestId().toString());
+    String reasonLabel = NotificationText.safeOrFallback(event.reason(), "");
+    save(
+        event.ownerCustomerId(),
+        "SERVICE_REQUEST_CANCELLED",
+        NotificationText.bilingual("Yêu cầu dịch vụ đã bị hủy", "Service request cancelled"),
+        NotificationText.bilingual(
+            "Quản lý đã hủy yêu cầu dịch vụ \""
+                + desc
+                + "\""
+                + (reasonLabel.isEmpty() ? "." : " (Lý do: " + reasonLabel + ")."),
+            "The manager cancelled service request \""
+                + desc
+                + "\""
+                + (reasonLabel.isEmpty() ? "." : " (Reason: " + reasonLabel + ").")),
+        "/client/contracts?requestId=" + event.requestId(),
+        "SERVICE_REQUEST_CANCELLED:"
+            + event.requestId()
+            + ":"
+            + epoch
+            + ":"
+            + event.ownerCustomerId());
   }
 
   private void notifyAssignedOrAllManagers(

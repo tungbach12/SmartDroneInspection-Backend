@@ -42,7 +42,11 @@ public class InspectionNotificationListener {
   public void onInspectionAssigned(InspectionAssignedEvent event) {
     log.info("Handling InspectionAssignedEvent for inspection {}", event.inspectionId());
     inspectionNotificationService.recordInspectionAssignment(
-        event.inspectionId(), event.ownerCustomerId(), event.inspectorId(), event.plannedStartAt());
+        event.inspectionId(),
+        event.ownerCustomerId(),
+        event.inspectorId(),
+        event.plannedStartAt(),
+        event.reassignment());
   }
 
   @ApplicationModuleListener
@@ -99,7 +103,11 @@ public class InspectionNotificationListener {
   public void onInspectionAssignmentRevoked(InspectionAssignmentRevokedEvent event) {
     log.info("Handling InspectionAssignmentRevokedEvent for inspection {}", event.inspectionId());
     inspectionNotificationService.recordInspectionAssignmentRevoked(
-        event.inspectionId(), event.previousInspectorId());
+        event.inspectionId(),
+        event.ownerCustomerId(),
+        event.previousInspectorId(),
+        event.newInspectorId(),
+        event.revokedAt());
   }
 
   @ApplicationModuleListener

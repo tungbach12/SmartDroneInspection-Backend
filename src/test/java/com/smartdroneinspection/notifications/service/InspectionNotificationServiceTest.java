@@ -498,4 +498,52 @@ class InspectionNotificationServiceTest {
             "REPORT_CLARIFICATION_REQUESTED",
             "VIDEO_PROCESSING_READY");
   }
+
+  @Test
+  void initialDispatchAndReassignmentNotifyCustomerAndBothInspectors() {
+    UUID inspectionId = UUID.randomUUID();
+    UUID customerId = UUID.randomUUID();
+    UUID firstInspectorId = UUID.randomUUID();
+    UUID secondInspectorId = UUID.randomUUID();
+    Instant now = Instant.now();
+
+    when(userAccess.findActiveUser(customerId))
+        .thenReturn(Optional.of(new ActiveUser(customerId, Set.of("CUSTOMER"), "Customer Co")));
+    when(userAccess.findActiveUser(firstInspectorId))
+        .thenReturn(
+            Optional.of(new ActiveUser(firstInspectorId, Set.of("INSPECTOR"), "Pilot One")));
+    when(userAccess.findActiveUser(secondInspectorId))
+        .thenReturn(
+            Optional.of(new ActiveUser(secondInspectorId, Set.of("INSPECTOR"), "Pilot Two")));
+
+    service.recordInspectionAssignment(inspectionId, customerId, firstInspectorId, now, false);
+    service.recordInspectionAssignmentRevoked(
+        inspectionId, customerId, firstInspectorId, secondInspectorId, now);
+    service.recordInspectionAssignment(inspectionId, customerId, secondInspectorId, now, true);
+
+    ArgumentCaptor<Notification> captor = ArgumentCaptor.forClass(Notification.class);
+    verify(notificationRepository, org.mockito.Mockito.times(5)).saveAndFlush(captor.capture());
+
+    var all = captor.getAllValues();
+    assertThat(all)
+        .filteredOn(n -> n.getRecipientUserId().equals(customerId))
+        .extracting(Notification::getEventType)
+        .containsExactly("INSPECTION_ASSIGNED", "INSPECTION_REASSIGNED");
+    assertThat(all)
+        .filteredOn(n -> "INSPECTION_REASSIGNED".equals(n.getEventType()))
+        .singleElement()
+        .satisfies(
+            n -> {
+              assertThat(n.getBody()).contains("Pilot Two");
+              assertThat(n.getTargetPath()).isEqualTo("/client/inspections/" + inspectionId);
+            });
+    assertThat(all)
+        .filteredOn(n -> n.getRecipientUserId().equals(firstInspectorId))
+        .extracting(Notification::getEventType)
+        .containsExactly("INSPECTION_ASSIGNED", "INSPECTION_ASSIGNMENT_REVOKED");
+    assertThat(all)
+        .filteredOn(n -> n.getRecipientUserId().equals(secondInspectorId))
+        .extracting(Notification::getEventType)
+        .containsExactly("INSPECTION_ASSIGNED");
+  }
 }

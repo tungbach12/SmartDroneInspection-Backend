@@ -196,4 +196,23 @@ class ContractNotificationServiceTest {
             org.assertj.core.groups.Tuple.tuple(managerId, "CONTRACT_DEPOSIT_SETTLED"),
             org.assertj.core.groups.Tuple.tuple(adminId, "CONTRACT_DEPOSIT_SETTLED"));
   }
+
+  @Test
+  void serviceRequestCancelledNotifiesOwningCustomer() {
+    UUID requestId = UUID.randomUUID();
+    UUID customerId = UUID.randomUUID();
+    Instant now = Instant.now();
+
+    service.recordServiceRequestCancelled(
+        new com.smartdroneinspection.contracts.events.ServiceRequestCancelledEvent(
+            requestId, customerId, "Roof thermal survey", "Weather window closed", now));
+
+    ArgumentCaptor<Notification> captor = ArgumentCaptor.forClass(Notification.class);
+    verify(notificationRepository).saveAndFlush(captor.capture());
+    Notification saved = captor.getValue();
+    assertThat(saved.getRecipientUserId()).isEqualTo(customerId);
+    assertThat(saved.getEventType()).isEqualTo("SERVICE_REQUEST_CANCELLED");
+    assertThat(saved.getTargetPath()).isEqualTo("/client/contracts?requestId=" + requestId);
+    assertThat(saved.getBody()).contains("Roof thermal survey").contains("Weather window closed");
+  }
 }

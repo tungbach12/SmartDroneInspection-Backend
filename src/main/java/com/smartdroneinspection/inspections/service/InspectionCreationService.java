@@ -1135,11 +1135,16 @@ public class InspectionCreationService {
             saved.getId(),
             saved.getOwnerCustomerId(),
             saved.getInspectorId(),
-            saved.getPlannedStartAt()));
+            saved.getPlannedStartAt(),
+            true));
     if (previousInspectorId != null && !previousInspectorId.equals(newInspector.id())) {
       eventPublisher.publishEvent(
           new InspectionAssignmentRevokedEvent(
-              saved.getId(), previousInspectorId, newInspector.id(), Instant.now()));
+              saved.getId(),
+              saved.getOwnerCustomerId(),
+              previousInspectorId,
+              newInspector.id(),
+              Instant.now()));
     }
 
     Asset asset = assets.findById(saved.getAssetId()).orElse(null);

@@ -49,6 +49,7 @@ import com.smartdroneinspection.contracts.events.OccurrenceRefundEvent;
 import com.smartdroneinspection.contracts.events.PaymentSettledEvent;
 import com.smartdroneinspection.contracts.events.ServiceQuoteAcceptedEvent;
 import com.smartdroneinspection.contracts.events.ServiceQuoteSavedEvent;
+import com.smartdroneinspection.contracts.events.ServiceRequestCancelledEvent;
 import com.smartdroneinspection.contracts.events.ServiceRequestCreatedEvent;
 import com.smartdroneinspection.contracts.events.ServiceRequestManagerChangedEvent;
 import com.smartdroneinspection.contracts.events.SignedContractUploadedEvent;
@@ -1754,6 +1755,15 @@ public class ContractWorkflowService
             ? "Request cancelled by Manager: " + cleanReason
             : "Request cancelled by Manager.";
     messages.saveAndFlush(new ServiceRequestMessage(requestId, manager.id(), notice, false));
+    if (events != null) {
+      events.publishEvent(
+          new ServiceRequestCancelledEvent(
+              request.getId(),
+              request.getOwnerCustomerId(),
+              request.getDescription(),
+              cleanReason,
+              Instant.now()));
+    }
     return toResponse(request);
   }
 

@@ -44,7 +44,8 @@ class InspectionNotificationListenerTest {
     listener.onInspectionAssigned(event);
 
     verify(notificationService)
-        .recordInspectionAssignment(inspectionId, ownerCustomerId, inspectorId, plannedStart);
+        .recordInspectionAssignment(
+            inspectionId, ownerCustomerId, inspectorId, plannedStart, false);
   }
 
   @Test
