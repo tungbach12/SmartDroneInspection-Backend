@@ -4,6 +4,7 @@ import com.smartdroneinspection.inspections.domain.FieldSession;
 import com.smartdroneinspection.inspections.domain.Inspection;
 import com.smartdroneinspection.inspections.domain.InspectorReliabilityEvent;
 import com.smartdroneinspection.inspections.domain.InspectorReliabilityEvent.EventType;
+import com.smartdroneinspection.inspections.events.FieldSessionAbortedEvent;
 import com.smartdroneinspection.inspections.events.FieldSessionHungEvent;
 import com.smartdroneinspection.inspections.events.InspectionOverdueEvent;
 import com.smartdroneinspection.inspections.repository.FieldSessionRepository;
@@ -80,6 +81,23 @@ public class InspectionLifecycleMonitor {
               inspection.getInspectorId(),
               inspection.getPlannedEndAt(),
               now));
+    }
+
+    // Inspections resumed to SCHEDULED after an ABORTED session also need Manager follow-up once
+    // their scheduled window elapses, without applying a false NO_SHOW penalty to the Inspector.
+    List<Inspection> overdueAfterAbort = inspections.findScheduledOverdueAfterAbort(overdueCutoff);
+    for (Inspection inspection : overdueAfterAbort) {
+      inspection.markOverdueNotified(now);
+      inspections.save(inspection);
+      eventPublisher.publishEvent(
+          new FieldSessionAbortedEvent(
+              inspection.getId(),
+              inspection.getOwnerCustomerId(),
+              null,
+              inspection.getInspectorId(),
+              "Window expired after aborted flight session",
+              now,
+              true));
     }
   }
 

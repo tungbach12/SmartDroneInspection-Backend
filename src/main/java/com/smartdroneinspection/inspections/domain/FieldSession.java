@@ -179,6 +179,16 @@ public class FieldSession {
     this.updatedAt = endedAt;
   }
 
+  public void updatePostFlight(String outcomeNotes, List<ChecklistItemSnapshot> snapshot) {
+    if (!FIELD_COMPLETED.equals(status)) {
+      throw new IllegalStateException("Only a completed session can update post-flight details");
+    }
+    this.outcomeNotes = requireReason(outcomeNotes);
+    this.postFlightChecklistSnapshot =
+        snapshot == null ? new ArrayList<>() : new ArrayList<>(snapshot);
+    this.updatedAt = Instant.now();
+  }
+
   private void requireOpenSession() {
     if (!IN_PROGRESS.equals(status)) {
       throw new IllegalStateException("Only a session in progress can be closed");

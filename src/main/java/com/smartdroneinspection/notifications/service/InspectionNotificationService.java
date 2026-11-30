@@ -3,6 +3,7 @@ package com.smartdroneinspection.notifications.service;
 import com.smartdroneinspection.notifications.domain.Notification;
 import com.smartdroneinspection.notifications.domain.enums.NotificationChannel;
 import com.smartdroneinspection.notifications.repository.NotificationRepository;
+import com.smartdroneinspection.shared.api.InspectionContractSyncPort;
 import com.smartdroneinspection.users.UserAccess;
 import com.smartdroneinspection.users.UserAccess.ActiveUser;
 import java.math.BigDecimal;
@@ -12,10 +13,13 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -24,22 +28,55 @@ import org.springframework.transaction.annotation.Transactional;
 public class InspectionNotificationService {
 
   private static final Logger log = LoggerFactory.getLogger(InspectionNotificationService.class);
-  private static final ZoneId VN_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
-  private static final DateTimeFormatter VN_DATE_TIME =
+  private static final ZoneId DISPLAY_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
+  private static final DateTimeFormatter LOCAL_SCHEDULE_FORMAT =
       DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm");
 
   private final NotificationRepository notificationRepository;
   private final UserAccess userAccess;
+  private final Optional<InspectionContractSyncPort> contractSyncPort;
 
   public InspectionNotificationService(
       NotificationRepository notificationRepository, UserAccess userAccess) {
+    this(notificationRepository, userAccess, Optional.empty());
+  }
+
+  @Autowired
+  public InspectionNotificationService(
+      NotificationRepository notificationRepository,
+      UserAccess userAccess,
+      Optional<InspectionContractSyncPort> contractSyncPort) {
     this.notificationRepository = notificationRepository;
     this.userAccess = userAccess;
+    this.contractSyncPort = contractSyncPort != null ? contractSyncPort : Optional.empty();
   }
 
   @Transactional
   public void recordInspectionAssignment(
       UUID inspectionId, UUID ownerCustomerId, UUID inspectorId, Instant plannedStartAt) {
+    recordInspectionAssignment(
+        inspectionId, ownerCustomerId, inspectorId, plannedStartAt, false, false);
+  }
+
+  @Transactional
+  public void recordInspectionAssignment(
+      UUID inspectionId,
+      UUID ownerCustomerId,
+      UUID inspectorId,
+      Instant plannedStartAt,
+      boolean reassignment) {
+    recordInspectionAssignment(
+        inspectionId, ownerCustomerId, inspectorId, plannedStartAt, reassignment, false);
+  }
+
+  @Transactional
+  public void recordInspectionAssignment(
+      UUID inspectionId,
+      UUID ownerCustomerId,
+      UUID inspectorId,
+      Instant plannedStartAt,
+      boolean reassignment,
+      boolean droneOnlyChange) {
     if (inspectionId == null || inspectorId == null) {
       log.warn(
           "Skipping inspection assignment notification: required identifiers missing (inspectionId={}, inspectorId={})",
@@ -63,12 +100,37 @@ public class InspectionNotificationService {
       return;
     }
 
-    String deduplicationKey = "INSPECTION_ASSIGNED:" + inspectionId + ":" + inspectorId;
+    String eventType = droneOnlyChange ? "INSPECTION_DRONE_CHANGED" : "INSPECTION_ASSIGNED";
+    String deduplicationKey =
+        droneOnlyChange
+            ? "INSPECTION_DRONE_CHANGED:"
+                + inspectionId
+                + ":"
+                + inspectorId
+                + ":"
+                + Instant.now().getEpochSecond()
+            : reassignment
+                ? "INSPECTION_ASSIGNED:"
+                    + inspectionId
+                    + ":"
+                    + inspectorId
+                    + ":"
+                    + Instant.now().getEpochSecond()
+                : "INSPECTION_ASSIGNED:" + inspectionId + ":" + inspectorId;
+    String inspectionRef = formatInspectionRef(inspectionId);
     if (notificationRepository.existsByDeduplicationKey(deduplicationKey)) {
       log.info("Duplicate inspection assignment notification ignored for key {}", deduplicationKey);
     } else {
-      String title = "Inspection Assigned";
-      String body = "You have been assigned to inspection " + inspectionId;
+      String title =
+          droneOnlyChange
+              ? NotificationText.bilingual("Đã đổi Drone phân công", "Assigned drone updated")
+              : "Inspection Assigned";
+      String body =
+          droneOnlyChange
+              ? NotificationText.bilingual(
+                  inspectionRef + " · Vui lòng tải giấy phép bay cập nhật cho Drone mới.",
+                  inspectionRef + " · Please upload an updated flight permit for the new drone.")
+              : "You have been assigned to inspection " + inspectionRef + ".";
       String targetPath =
           recipient.isInspectorPartner()
               ? "/operations/inspections/" + inspectionId
@@ -77,7 +139,7 @@ public class InspectionNotificationService {
       Notification notification =
           new Notification(
               inspectorId,
-              "INSPECTION_ASSIGNED",
+              eventType,
               NotificationChannel.IN_APP,
               title,
               body,
@@ -87,7 +149,10 @@ public class InspectionNotificationService {
       saveWithDeduplication(notification, deduplicationKey);
     }
 
-    if (ownerCustomerId != null && !ownerCustomerId.equals(inspectorId)) {
+    if (!reassignment
+        && !droneOnlyChange
+        && ownerCustomerId != null
+        && !ownerCustomerId.equals(inspectorId)) {
       String customerKey =
           "INSPECTION_ASSIGNED:" + inspectionId + ":" + inspectorId + ":" + ownerCustomerId;
       if (notificationRepository.existsByDeduplicationKey(customerKey)) {
@@ -101,11 +166,12 @@ public class InspectionNotificationService {
                 : "Inspector";
         String scheduleVi =
             plannedStartAt != null
-                ? " lúc " + VN_DATE_TIME.format(plannedStartAt.atZone(VN_ZONE))
+                ? " lúc " + LOCAL_SCHEDULE_FORMAT.format(plannedStartAt.atZone(DISPLAY_ZONE))
                 : "";
         String scheduleEn =
             plannedStartAt != null
-                ? " scheduled for " + VN_DATE_TIME.format(plannedStartAt.atZone(VN_ZONE))
+                ? " scheduled for "
+                    + LOCAL_SCHEDULE_FORMAT.format(plannedStartAt.atZone(DISPLAY_ZONE))
                 : "";
         Notification customerNotification =
             new Notification(
@@ -117,13 +183,14 @@ public class InspectionNotificationService {
                 NotificationText.bilingual(
                     "Quản lý đã phân công Kỹ thuật viên "
                         + inspectorLabel
-                        + " cho đợt kiểm tra"
+                        + " cho đợt kiểm tra "
+                        + inspectionRef
                         + scheduleVi
                         + " và đang chờ Kỹ thuật viên xác nhận nhận lịch.",
                     "The Manager assigned Inspector "
                         + inspectorLabel
                         + " to inspection "
-                        + inspectionId
+                        + inspectionRef
                         + scheduleEn
                         + " and is awaiting Inspector acceptance."),
                 "/client/inspections/" + inspectionId + "/tracking",
@@ -146,8 +213,7 @@ public class InspectionNotificationService {
       UUID inspectorId,
       String abortReason,
       boolean windowExpired) {
-    if (inspectionId == null) {
-      log.warn("Skipping field session aborted notification: required identifiers missing");
+    if (inspectionId == null || !windowExpired) {
       return;
     }
 
@@ -155,40 +221,17 @@ public class InspectionNotificationService {
         "SESSION_ABORTED:" + inspectionId + ":" + Instant.now().getEpochSecond();
     String reasonText =
         abortReason != null && !abortReason.isBlank() ? abortReason : "sự cố thực địa";
+    String inspectionRef = formatInspectionRef(inspectionId);
     String title =
-        windowExpired ? "Phiên bay bị dừng — đã hết khung giờ bay" : "Phiên bay tạm dừng";
-    String customerBody =
-        windowExpired
-            ? "Phiên bay của đợt kiểm tra bị dừng do: "
-                + reasonText
-                + " khi khung giờ dự kiến đã khép lại. Quản lý sẽ cập nhật lịch bay mới."
-            : "Phiên bay của đợt kiểm tra tạm dừng do: "
-                + reasonText
-                + ". Kiểm tra viên sẽ tiếp tục thực hiện khi điều kiện hiện trường an toàn.";
+        NotificationText.bilingual(
+            "Phiên bay dừng · Quá khung giờ", "Session stopped · Window expired");
     String managerBody =
-        windowExpired
-            ? "Phiên bay của đợt kiểm tra bị dừng do: "
-                + reasonText
-                + " và khung giờ bay đã hết — cần dời lịch hoặc điều phối lại."
-            : "Phiên bay của đợt kiểm tra bị dừng do: "
-                + reasonText
-                + ". Khung giờ bay hiện vẫn còn hiệu lực; Kiểm tra viên có thể chủ động mở lại phiên mới khi đủ điều kiện an toàn.";
+        NotificationText.bilingual(
+            inspectionRef + " · Lý do: " + reasonText + ". Cần dời lịch hoặc điều phối lại.",
+            inspectionRef + " · Reason: " + reasonText + ". Please reschedule or reassign.");
 
-    if (ownerCustomerId != null) {
-      String key = deduplicationKey + ":" + ownerCustomerId;
-      Notification notification =
-          new Notification(
-              ownerCustomerId,
-              "FIELD_SESSION_ABORTED",
-              NotificationChannel.IN_APP,
-              title,
-              customerBody,
-              "/client/inspections/" + inspectionId,
-              key);
-      saveWithDeduplication(notification, key);
-    }
-
-    notifyActiveManagers(
+    notifyInspectionManager(
+        inspectionId,
         "FIELD_SESSION_ABORTED",
         title,
         managerBody,
@@ -212,15 +255,20 @@ public class InspectionNotificationService {
     String title = "Inspector declined scheduled flight";
     String body =
         inspectorLabel
-            + " declined inspection "
-            + inspectionId
+            + " declined "
+            + formatInspectionRef(inspectionId)
             + " due to: "
             + (declineReason != null && !declineReason.isBlank() ? declineReason : "unspecified")
             + ". Please reassign another inspector or reschedule.";
     String dedupPrefix =
         "INSPECTION_DECLINED:" + inspectionId + ":" + Instant.now().getEpochSecond();
-    notifyActiveManagers(
-        "INSPECTION_DECLINED", title, body, "/manager/inspections/" + inspectionId, dedupPrefix);
+    notifyInspectionManager(
+        inspectionId,
+        "INSPECTION_DECLINED",
+        title,
+        body,
+        "/manager/inspections/" + inspectionId,
+        dedupPrefix);
   }
 
   @Transactional
@@ -230,12 +278,12 @@ public class InspectionNotificationService {
     }
     String title = "Inspection overdue (no flight session started)";
     String body =
-        "Inspection "
-            + inspectionId
+        formatInspectionRef(inspectionId)
             + " passed its scheduled window"
-            + (plannedEndAt != null ? " (" + plannedEndAt + ")" : "")
+            + (plannedEndAt != null ? " (" + formatScheduleTime(plannedEndAt) + ")" : "")
             + " without a started field session. Please follow up or reassign.";
-    notifyActiveManagers(
+    notifyInspectionManager(
+        inspectionId,
         "INSPECTION_OVERDUE",
         title,
         body,
@@ -250,12 +298,11 @@ public class InspectionNotificationService {
     }
     String title = "Field session appears hung";
     String body =
-        "Field session "
-            + sessionId
-            + " on inspection "
-            + inspectionId
+        "Field session on "
+            + formatInspectionRef(inspectionId)
             + " remains IN_PROGRESS well past the planned window. You may force-abort to recover dispatch.";
-    notifyActiveManagers(
+    notifyInspectionManager(
+        inspectionId,
         "FIELD_SESSION_HUNG",
         title,
         body,
@@ -269,36 +316,25 @@ public class InspectionNotificationService {
     if (inspectionId == null || sessionId == null) {
       return;
     }
-    String suffix = reason != null && !reason.isBlank() ? ": " + reason : ".";
+    String cleanReason = reason != null ? reason.trim() : "";
     if (inspectorId != null) {
       String key = "SESSION_FORCE_ABORTED:" + sessionId + ":" + inspectorId;
+      String title =
+          NotificationText.bilingual("Quản lý đã đóng phiên bay", "Session closed by manager");
+      String body =
+          !cleanReason.isEmpty()
+              ? NotificationText.bilingual("Lý do: " + cleanReason, "Reason: " + cleanReason)
+              : NotificationText.bilingual(
+                  "Phiên bay đã được đóng để điều phối lại.",
+                  "Active session closed for dispatch recovery.");
       saveWithDeduplication(
           new Notification(
               inspectorId,
               "FIELD_SESSION_FORCE_ABORTED",
               NotificationChannel.IN_APP,
-              "Field session force-aborted by manager",
-              "Your field session on inspection "
-                  + inspectionId
-                  + " was closed by a manager"
-                  + suffix,
+              title,
+              body,
               "/operations/inspections/" + inspectionId,
-              key),
-          key);
-    }
-    if (ownerCustomerId != null) {
-      String key = "SESSION_FORCE_ABORTED:" + sessionId + ":" + ownerCustomerId;
-      saveWithDeduplication(
-          new Notification(
-              ownerCustomerId,
-              "FIELD_SESSION_FORCE_ABORTED",
-              NotificationChannel.IN_APP,
-              "Field session stopped by manager",
-              "The active field session for inspection "
-                  + inspectionId
-                  + " was closed for recovery"
-                  + suffix,
-              "/client/inspections/" + inspectionId,
               key),
           key);
     }
@@ -312,12 +348,19 @@ public class InspectionNotificationService {
     }
     String dedupPrefix =
         "INSPECTION_RESCHEDULED:" + inspectionId + ":" + Instant.now().getEpochSecond();
+    String inspectionRef = formatInspectionRef(inspectionId);
+    String title = NotificationText.bilingual("Đã đổi lịch kiểm tra", "Inspection Rescheduled");
+    String formattedTime = plannedStartAt != null ? formatScheduleTime(plannedStartAt) : null;
     String body =
-        "Inspection "
-            + inspectionId
-            + " has been rescheduled"
-            + (plannedStartAt != null ? " to start at " + plannedStartAt : "")
-            + ".";
+        NotificationText.bilingual(
+            inspectionRef
+                + " đã được dời lịch"
+                + (formattedTime != null ? " sang " + formattedTime : "")
+                + ".",
+            inspectionRef
+                + " has been rescheduled"
+                + (formattedTime != null ? " to start at " + formattedTime : "")
+                + ".");
     if (inspectorId != null) {
       String key = dedupPrefix + ":" + inspectorId;
       saveWithDeduplication(
@@ -325,7 +368,7 @@ public class InspectionNotificationService {
               inspectorId,
               "INSPECTION_RESCHEDULED",
               NotificationChannel.IN_APP,
-              "Inspection Rescheduled",
+              title,
               body,
               "/operations/inspections/" + inspectionId,
               key),
@@ -338,7 +381,7 @@ public class InspectionNotificationService {
               ownerCustomerId,
               "INSPECTION_RESCHEDULED",
               NotificationChannel.IN_APP,
-              "Inspection Rescheduled",
+              title,
               body,
               "/client/inspections/" + inspectionId,
               key),
@@ -348,26 +391,76 @@ public class InspectionNotificationService {
 
   @Transactional
   public void recordInspectionAssignmentRevoked(UUID inspectionId, UUID previousInspectorId) {
-    if (inspectionId == null || previousInspectorId == null) {
+    recordInspectionAssignmentRevoked(inspectionId, null, previousInspectorId, null, Instant.now());
+  }
+
+  @Transactional
+  public void recordInspectionAssignmentRevoked(
+      UUID inspectionId,
+      UUID ownerCustomerId,
+      UUID previousInspectorId,
+      UUID newInspectorId,
+      Instant revokedAt) {
+    if (inspectionId == null) {
       return;
     }
-    String key =
-        "INSPECTION_REVOKED:"
-            + inspectionId
-            + ":"
-            + previousInspectorId
-            + ":"
-            + Instant.now().getEpochSecond();
-    saveWithDeduplication(
-        new Notification(
-            previousInspectorId,
-            "INSPECTION_ASSIGNMENT_REVOKED",
-            NotificationChannel.IN_APP,
-            "Inspection Reassigned",
-            "Inspection " + inspectionId + " has been reassigned to another inspector.",
-            "/operations/inspections",
-            key),
-        key);
+    String inspectionRef = formatInspectionRef(inspectionId);
+    long epoch = revokedAt != null ? revokedAt.getEpochSecond() : Instant.now().getEpochSecond();
+    if (previousInspectorId != null) {
+      String key = "INSPECTION_REVOKED:" + inspectionId + ":" + previousInspectorId + ":" + epoch;
+      saveWithDeduplication(
+          new Notification(
+              previousInspectorId,
+              "INSPECTION_ASSIGNMENT_REVOKED",
+              NotificationChannel.IN_APP,
+              "Inspection Reassigned",
+              inspectionRef + " has been reassigned to another inspector.",
+              "/operations/inspections",
+              key),
+          key);
+    }
+    if (ownerCustomerId != null) {
+      String newInspectorLabel =
+          newInspectorId != null
+              ? userAccess
+                  .findActiveUser(newInspectorId)
+                  .map(ActiveUser::fullName)
+                  .map(name -> NotificationText.safeOrFallback(name, null))
+                  .filter(name -> !name.isBlank())
+                  .orElse(null)
+              : null;
+      String customerKey =
+          "INSPECTION_REASSIGNED:" + inspectionId + ":" + ownerCustomerId + ":" + epoch;
+      String title =
+          NotificationText.bilingual(
+              "Quản lý đã đổi Kiểm định viên", "Inspector reassigned by manager");
+      String body =
+          newInspectorLabel != null
+              ? NotificationText.bilingual(
+                  "Quản lý đã chuyển phân công "
+                      + inspectionRef
+                      + " sang Kiểm định viên "
+                      + newInspectorLabel
+                      + ".",
+                  "The manager reassigned "
+                      + inspectionRef
+                      + " to inspector "
+                      + newInspectorLabel
+                      + ".")
+              : NotificationText.bilingual(
+                  "Quản lý đã thay đổi Kiểm định viên phụ trách " + inspectionRef + ".",
+                  "The manager changed the assigned inspector for " + inspectionRef + ".");
+      saveWithDeduplication(
+          new Notification(
+              ownerCustomerId,
+              "INSPECTION_REASSIGNED",
+              NotificationChannel.IN_APP,
+              title,
+              body,
+              "/client/inspections/" + inspectionId,
+              customerKey),
+          customerKey);
+    }
   }
 
   @Transactional
@@ -440,32 +533,11 @@ public class InspectionNotificationService {
   @Transactional
   public void recordFlightPermitSubmitted(
       UUID inspectionId, String permitNumber, String issuingAuthority, Instant submittedAt) {
-    if (inspectionId == null) {
-      return;
-    }
-    long epoch =
-        submittedAt != null ? submittedAt.getEpochSecond() : Instant.now().getEpochSecond();
-    String permitLabel = permitNumber != null && !permitNumber.isBlank() ? permitNumber : "N/A";
-    String authorityLabel =
-        issuingAuthority != null && !issuingAuthority.isBlank() ? issuingAuthority : "";
-    String validityNotice =
-        " was uploaded by the assigned inspector, who is responsible for its validity.";
-    String body =
-        authorityLabel.isEmpty()
-            ? "Flight permit " + permitLabel + " for inspection " + inspectionId + validityNotice
-            : "Flight permit "
-                + permitLabel
-                + " ("
-                + authorityLabel
-                + ") for inspection "
-                + inspectionId
-                + validityNotice;
-    notifyActiveManagers(
-        "FLIGHT_PERMIT_SUBMITTED",
-        "Flight permit uploaded by assigned inspector",
-        body,
-        "/manager/inspections/" + inspectionId + "/audit",
-        "PERMIT_SUBMITTED:" + inspectionId + ":" + epoch);
+    // Routine Step 1 self-attested Flight Permit uploads stay in the audit trail without notifying
+    // Managers.
+    log.debug(
+        "Skipping manager bell notification for routine flight permit upload on inspection {}",
+        inspectionId);
   }
 
   @Transactional
@@ -748,16 +820,11 @@ public class InspectionNotificationService {
     String title =
         NotificationText.bilingual(
             "Inspector đã xác nhận nhiệm vụ bay", "Inspector accepted mission assignment");
+    String inspectionRef = formatInspectionRef(inspectionId);
     String body =
         NotificationText.bilingual(
-            inspectorLabel
-                + " đã xác nhận nhận nhiệm vụ kiểm tra "
-                + inspectionId
-                + " và sẵn sàng chuẩn bị phép bay.",
-            inspectorLabel
-                + " accepted inspection "
-                + inspectionId
-                + " and can now proceed with flight preparation.");
+            inspectorLabel + " đã xác nhận nhận nhiệm vụ " + inspectionRef + ".",
+            inspectorLabel + " accepted mission assignment for " + inspectionRef + ".");
     String prefix = "INSPECTION_ACCEPTED:" + inspectionId + ":" + epoch;
     if (ownerCustomerId != null) {
       String key = prefix + ":" + ownerCustomerId;
@@ -772,8 +839,13 @@ public class InspectionNotificationService {
               key),
           key);
     }
-    notifyActiveManagers(
-        "INSPECTION_ACCEPTED", title, body, "/manager/inspections/" + inspectionId, prefix);
+    notifyInspectionManager(
+        inspectionId,
+        "INSPECTION_ACCEPTED",
+        title,
+        body,
+        "/manager/inspections/" + inspectionId,
+        prefix);
   }
 
   @Transactional
@@ -788,16 +860,15 @@ public class InspectionNotificationService {
     }
     long epoch =
         cancelledAt != null ? cancelledAt.getEpochSecond() : Instant.now().getEpochSecond();
-    String reasonText = NotificationText.safeOrFallback(reason, "");
+    String inspectionRef = formatInspectionRef(inspectionId);
+    String reasonText = stripTrailingPeriod(NotificationText.safeOrFallback(reason, ""));
     String title = NotificationText.bilingual("Đợt kiểm tra đã bị hủy", "Inspection cancelled");
     String body =
         NotificationText.bilingual(
-            "Đợt kiểm tra "
-                + inspectionId
+            inspectionRef
                 + " đã bị hủy"
                 + (reasonText.isEmpty() ? "." : " với lý do: " + reasonText + "."),
-            "Inspection "
-                + inspectionId
+            inspectionRef
                 + " was cancelled"
                 + (reasonText.isEmpty() ? "." : ": " + reasonText + "."));
     String prefix = "INSPECTION_CANCELLED:" + inspectionId + ":" + epoch;
@@ -865,8 +936,13 @@ public class InspectionNotificationService {
               key),
           key);
     }
-    notifyActiveManagers(
-        "FIELD_SESSION_COMPLETED", title, body, "/manager/inspections/" + inspectionId, prefix);
+    notifyInspectionManager(
+        inspectionId,
+        "FIELD_SESSION_COMPLETED",
+        title,
+        body,
+        "/manager/inspections/" + inspectionId,
+        prefix);
   }
 
   @Transactional
@@ -1078,6 +1154,32 @@ public class InspectionNotificationService {
     return List.copyOf(reviewers.values());
   }
 
+  private void notifyInspectionManager(
+      UUID inspectionId,
+      String type,
+      String title,
+      String body,
+      String targetPath,
+      String deduplicationPrefix) {
+    UUID assignedManagerId =
+        contractSyncPort
+            .flatMap(port -> port.findLinkedRequestInfo(inspectionId))
+            .map(InspectionContractSyncPort.LinkedRequestInfo::assignedManagerId)
+            .orElse(null);
+    if (assignedManagerId != null) {
+      ActiveUser manager = userAccess.findActiveUser(assignedManagerId).orElse(null);
+      if (manager != null && manager.hasRole("MANAGER")) {
+        String key = deduplicationPrefix + ":" + assignedManagerId;
+        saveWithDeduplication(
+            new Notification(
+                assignedManagerId, type, NotificationChannel.IN_APP, title, body, targetPath, key),
+            key);
+        return;
+      }
+    }
+    notifyActiveManagers(type, title, body, targetPath, deduplicationPrefix);
+  }
+
   private void notifyActiveManagers(
       String type, String title, String body, String targetPath, String deduplicationPrefix) {
     List<ActiveUser> managers = userAccess.listActiveManagers();
@@ -1091,6 +1193,29 @@ public class InspectionNotificationService {
               manager.id(), type, NotificationChannel.IN_APP, title, body, targetPath, key),
           key);
     }
+  }
+
+  private String formatInspectionRef(UUID inspectionId) {
+    String shortCode = "#" + inspectionId.toString().substring(0, 8).toUpperCase(Locale.ROOT);
+    String assetName =
+        contractSyncPort
+            .flatMap(port -> port.findLinkedRequestInfo(inspectionId))
+            .map(InspectionContractSyncPort.LinkedRequestInfo::assetName)
+            .map(name -> NotificationText.safeOrFallback(name, null))
+            .filter(name -> name != null && !name.isBlank())
+            .orElse(null);
+    return assetName != null ? assetName + " (" + shortCode + ")" : shortCode;
+  }
+
+  private static String formatScheduleTime(Instant instant) {
+    return instant.atZone(DISPLAY_ZONE).format(LOCAL_SCHEDULE_FORMAT) + " (UTC+7)";
+  }
+
+  private static String stripTrailingPeriod(String text) {
+    if (text == null) {
+      return "";
+    }
+    return text.replaceAll("\\.+$", "").trim();
   }
 
   private void saveWithDeduplication(Notification notification, String deduplicationKey) {

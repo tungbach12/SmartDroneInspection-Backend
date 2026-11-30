@@ -77,6 +77,22 @@ class InspectionContractSyncAdapterTest {
     adapter.syncCancelFromInspection(inspectionId, "Postponed");
     verify(occ).syncCancelFromInspection();
 
+    UUID requestId = UUID.randomUUID();
+    ServiceRequestOccurrence cancelledSibling = mock(ServiceRequestOccurrence.class);
+    when(cancelledSibling.getStatus())
+        .thenReturn(ServiceRequestOccurrence.OccurrenceStatus.CANCELLED);
+    when(occ.getRequestId()).thenReturn(requestId);
+    when(occ.getStatus()).thenReturn(ServiceRequestOccurrence.OccurrenceStatus.CANCELLED);
+    when(occurrences.findByRequestIdOrderByOccurrenceIndexAsc(requestId))
+        .thenReturn(List.of(occ, cancelledSibling));
+    ServiceRequest req = mock(ServiceRequest.class);
+    when(req.getStatus()).thenReturn(ServiceRequest.ServiceRequestStatus.ASSIGNED);
+    when(requests.findWithLockById(requestId)).thenReturn(Optional.of(req));
+
+    adapter.syncCancelFromInspection(inspectionId, "All cancelled");
+    verify(req).cancelWhenAllOccurrencesCancelled();
+    verify(requests).saveAndFlush(req);
+
     when(occ.getReportAcceptedAt()).thenReturn(Instant.now());
     when(occurrences.findByInspectionId(inspectionId)).thenReturn(Optional.of(occ));
     assertThat(adapter.isLinkedOccurrencePaidOrAccepted(inspectionId)).isTrue();
@@ -153,5 +169,25 @@ class InspectionContractSyncAdapterTest {
     assertThat(result.get(0).declineCount()).isEqualTo(2);
     assertThat(result.get(0).noShowCount()).isEqualTo(1);
     assertThat(result.get(0).abortCount()).isZero();
+  }
+
+  @Test
+  void findLinkedRequestInfoReturnsRequestAndAssignedManagerId() {
+    UUID managerId = UUID.randomUUID();
+    UUID inspectionId = UUID.randomUUID();
+    UUID requestId = UUID.randomUUID();
+
+    ServiceRequestOccurrence occurrence = mock(ServiceRequestOccurrence.class);
+    when(occurrence.getRequestId()).thenReturn(requestId);
+    when(occurrences.findByInspectionId(inspectionId)).thenReturn(Optional.of(occurrence));
+
+    ServiceRequest request = mock(ServiceRequest.class);
+    when(request.getAssignedManagerId()).thenReturn(managerId);
+    when(requests.findById(requestId)).thenReturn(Optional.of(request));
+
+    var info = adapter.findLinkedRequestInfo(inspectionId);
+    assertThat(info).isPresent();
+    assertThat(info.get().requestId()).isEqualTo(requestId);
+    assertThat(info.get().assignedManagerId()).isEqualTo(managerId);
   }
 }

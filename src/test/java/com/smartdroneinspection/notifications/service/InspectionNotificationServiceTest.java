@@ -173,7 +173,8 @@ class InspectionNotificationServiceTest {
     assertThat(inspectorSaved.getEventType()).isEqualTo("INSPECTION_ASSIGNED");
     assertThat(inspectorSaved.getChannel()).isEqualTo(NotificationChannel.IN_APP);
     assertThat(inspectorSaved.getTitle()).isEqualTo("Inspection Assigned");
-    assertThat(inspectorSaved.getBody()).contains(inspectionId.toString());
+    assertThat(inspectorSaved.getBody())
+        .contains("#" + inspectionId.toString().substring(0, 8).toUpperCase(java.util.Locale.ROOT));
     assertThat(inspectorSaved.getTargetPath()).isEqualTo("/operations/inspections/" + inspectionId);
     assertThat(inspectorSaved.getStatus()).isEqualTo(NotificationStatus.SENT);
     assertThat(inspectorSaved.getDeduplicationKey()).isEqualTo(key);
@@ -214,32 +215,7 @@ class InspectionNotificationServiceTest {
   }
 
   @Test
-  void recordFieldSessionAbortedCreatesNotificationForOwnerCustomerAndManagers() {
-    UUID inspectionId = UUID.randomUUID();
-    UUID ownerCustomerId = UUID.randomUUID();
-    UUID managerId = UUID.randomUUID();
-    when(userAccess.listActiveManagers())
-        .thenReturn(java.util.List.of(new ActiveUser(managerId, Set.of("MANAGER"), "Manager")));
-
-    service.recordFieldSessionAborted(
-        inspectionId, ownerCustomerId, UUID.randomUUID(), "Heavy rain");
-
-    ArgumentCaptor<Notification> captor = ArgumentCaptor.forClass(Notification.class);
-    verify(notificationRepository, org.mockito.Mockito.times(2)).saveAndFlush(captor.capture());
-
-    assertThat(captor.getAllValues())
-        .extracting(Notification::getRecipientUserId)
-        .containsExactlyInAnyOrder(ownerCustomerId, managerId);
-    assertThat(captor.getAllValues())
-        .allSatisfy(
-            n -> {
-              assertThat(n.getEventType()).isEqualTo("FIELD_SESSION_ABORTED");
-              assertThat(n.getBody()).contains("Heavy rain");
-            });
-  }
-
-  @Test
-  void recordFieldSessionAbortedBranchesCopyByWindowExpired() {
+  void recordFieldSessionAbortedOnlyNotifiesManagerWhenWindowExpiredAndSkipsCustomer() {
     UUID inspectionId = UUID.randomUUID();
     UUID ownerCustomerId = UUID.randomUUID();
     UUID managerId = UUID.randomUUID();
@@ -248,31 +224,38 @@ class InspectionNotificationServiceTest {
 
     service.recordFieldSessionAborted(
         inspectionId, ownerCustomerId, UUID.randomUUID(), "Gusty wind", false);
+    verify(notificationRepository, never()).saveAndFlush(any());
+
     service.recordFieldSessionAborted(
         inspectionId, ownerCustomerId, UUID.randomUUID(), "Gusty wind", true);
 
     ArgumentCaptor<Notification> captor = ArgumentCaptor.forClass(Notification.class);
-    verify(notificationRepository, org.mockito.Mockito.times(4)).saveAndFlush(captor.capture());
+    verify(notificationRepository, org.mockito.Mockito.times(1)).saveAndFlush(captor.capture());
 
-    var notifications = captor.getAllValues();
-    assertThat(notifications.get(1).getTitle()).isEqualTo("Phiên bay tạm dừng");
-    assertThat(notifications.get(1).getBody()).contains("vẫn còn hiệu lực");
-    assertThat(notifications.get(3).getTitle()).contains("đã hết khung giờ bay");
-    assertThat(notifications.get(3).getBody())
-        .contains("khung giờ bay đã hết — cần dời lịch hoặc điều phối lại");
+    Notification saved = captor.getValue();
+    assertThat(saved.getRecipientUserId()).isEqualTo(managerId);
+    assertThat(saved.getEventType()).isEqualTo("FIELD_SESSION_ABORTED");
+    assertThat(saved.getTitle()).contains("Quá khung giờ");
+    assertThat(saved.getBody()).contains("Gusty wind").contains("Cần dời lịch hoặc điều phối lại");
   }
 
   @Test
   void recordFieldSessionAbortedSkipsWhenOwnerCustomerAndManagersMissing() {
     UUID inspectionId = UUID.randomUUID();
     when(userAccess.listActiveManagers()).thenReturn(java.util.List.of());
-    service.recordFieldSessionAborted(inspectionId, null, UUID.randomUUID(), "Reason");
+    service.recordFieldSessionAborted(inspectionId, null, UUID.randomUUID(), "Reason", true);
     verify(notificationRepository, never()).saveAndFlush(any());
   }
 
   @Test
   void recordFieldSessionAbortedSkipsWhenIdsMissing() {
-    service.recordFieldSessionAborted(null, UUID.randomUUID(), UUID.randomUUID(), "Reason");
+    service.recordFieldSessionAborted(null, UUID.randomUUID(), UUID.randomUUID(), "Reason", true);
+    verify(notificationRepository, never()).saveAndFlush(any());
+  }
+
+  @Test
+  void recordFlightPermitSubmittedDoesNotSaveBellNotification() {
+    service.recordFlightPermitSubmitted(UUID.randomUUID(), "FP-2026-01", "CAAV", Instant.now());
     verify(notificationRepository, never()).saveAndFlush(any());
   }
 
@@ -296,7 +279,7 @@ class InspectionNotificationServiceTest {
     service.recordInspectionAssignmentRevoked(inspectionId, inspectorId);
 
     ArgumentCaptor<Notification> captor = ArgumentCaptor.forClass(Notification.class);
-    verify(notificationRepository, org.mockito.Mockito.times(8)).saveAndFlush(captor.capture());
+    verify(notificationRepository, org.mockito.Mockito.times(7)).saveAndFlush(captor.capture());
 
     assertThat(captor.getAllValues())
         .extracting(Notification::getEventType)
@@ -305,10 +288,13 @@ class InspectionNotificationServiceTest {
             "INSPECTION_OVERDUE",
             "FIELD_SESSION_HUNG",
             "FIELD_SESSION_FORCE_ABORTED",
-            "FIELD_SESSION_FORCE_ABORTED",
             "INSPECTION_RESCHEDULED",
             "INSPECTION_RESCHEDULED",
             "INSPECTION_ASSIGNMENT_REVOKED");
+    assertThat(captor.getAllValues())
+        .filteredOn(n -> "FIELD_SESSION_FORCE_ABORTED".equals(n.getEventType()))
+        .singleElement()
+        .satisfies(n -> assertThat(n.getRecipientUserId()).isEqualTo(inspectorId));
   }
 
   @Test
@@ -497,5 +483,189 @@ class InspectionNotificationServiceTest {
             "REPORT_WITHDRAWN",
             "REPORT_CLARIFICATION_REQUESTED",
             "VIDEO_PROCESSING_READY");
+  }
+
+  @Test
+  void initialDispatchAndReassignmentNotifyCustomerAndBothInspectors() {
+    UUID inspectionId = UUID.randomUUID();
+    UUID customerId = UUID.randomUUID();
+    UUID firstInspectorId = UUID.randomUUID();
+    UUID secondInspectorId = UUID.randomUUID();
+    Instant now = Instant.now();
+
+    when(userAccess.findActiveUser(customerId))
+        .thenReturn(Optional.of(new ActiveUser(customerId, Set.of("CUSTOMER"), "Customer Co")));
+    when(userAccess.findActiveUser(firstInspectorId))
+        .thenReturn(
+            Optional.of(new ActiveUser(firstInspectorId, Set.of("INSPECTOR"), "Pilot One")));
+    when(userAccess.findActiveUser(secondInspectorId))
+        .thenReturn(
+            Optional.of(new ActiveUser(secondInspectorId, Set.of("INSPECTOR"), "Pilot Two")));
+
+    service.recordInspectionAssignment(inspectionId, customerId, firstInspectorId, now, false);
+    service.recordInspectionAssignmentRevoked(
+        inspectionId, customerId, firstInspectorId, secondInspectorId, now);
+    service.recordInspectionAssignment(inspectionId, customerId, secondInspectorId, now, true);
+
+    ArgumentCaptor<Notification> captor = ArgumentCaptor.forClass(Notification.class);
+    verify(notificationRepository, org.mockito.Mockito.times(5)).saveAndFlush(captor.capture());
+
+    var all = captor.getAllValues();
+    assertThat(all)
+        .filteredOn(n -> n.getRecipientUserId().equals(customerId))
+        .extracting(Notification::getEventType)
+        .containsExactly("INSPECTION_ASSIGNED", "INSPECTION_REASSIGNED");
+    assertThat(all)
+        .filteredOn(n -> "INSPECTION_REASSIGNED".equals(n.getEventType()))
+        .singleElement()
+        .satisfies(
+            n -> {
+              assertThat(n.getBody()).contains("Pilot Two");
+              assertThat(n.getTargetPath()).isEqualTo("/client/inspections/" + inspectionId);
+            });
+    assertThat(all)
+        .filteredOn(n -> n.getRecipientUserId().equals(firstInspectorId))
+        .extracting(Notification::getEventType)
+        .containsExactly("INSPECTION_ASSIGNED", "INSPECTION_ASSIGNMENT_REVOKED");
+    assertThat(all)
+        .filteredOn(n -> n.getRecipientUserId().equals(secondInspectorId))
+        .extracting(Notification::getEventType)
+        .containsExactly("INSPECTION_ASSIGNED");
+  }
+
+  @Test
+  void droneOnlySwapNotifiesSameInspectorAndSkipsCustomerReassignedNotification() {
+    UUID inspectionId = UUID.randomUUID();
+    UUID customerId = UUID.randomUUID();
+    UUID inspectorId = UUID.randomUUID();
+    Instant now = Instant.now();
+
+    when(userAccess.findActiveUser(inspectorId))
+        .thenReturn(Optional.of(new ActiveUser(inspectorId, Set.of("INSPECTOR"), "Pilot One")));
+
+    service.recordInspectionAssignment(inspectionId, customerId, inspectorId, now, true, true);
+
+    ArgumentCaptor<Notification> captor = ArgumentCaptor.forClass(Notification.class);
+    verify(notificationRepository, org.mockito.Mockito.times(1)).saveAndFlush(captor.capture());
+
+    Notification saved = captor.getValue();
+    assertThat(saved.getRecipientUserId()).isEqualTo(inspectorId);
+    assertThat(saved.getEventType()).isEqualTo("INSPECTION_DRONE_CHANGED");
+    assertThat(saved.getTitle()).contains("Assigned drone updated");
+    assertThat(saved.getBody()).contains("flight permit for the new drone");
+    assertThat(saved.getTargetPath()).isEqualTo("/operations/inspections/" + inspectionId);
+  }
+
+  @Test
+  void operationalManagerNotificationsScopeToAssignedManagerWhenLinkedRequestPresent() {
+    UUID inspectionId = UUID.randomUUID();
+    UUID sessionId = UUID.randomUUID();
+    UUID customerId = UUID.randomUUID();
+    UUID inspectorId = UUID.randomUUID();
+    UUID assignedManagerId = UUID.randomUUID();
+    UUID otherManagerId = UUID.randomUUID();
+    UUID requestId = UUID.randomUUID();
+
+    com.smartdroneinspection.shared.api.InspectionContractSyncPort syncPort =
+        mock(com.smartdroneinspection.shared.api.InspectionContractSyncPort.class);
+    when(syncPort.findLinkedRequestInfo(inspectionId))
+        .thenReturn(
+            Optional.of(
+                new com.smartdroneinspection.shared.api.InspectionContractSyncPort
+                    .LinkedRequestInfo(requestId, assignedManagerId)));
+    when(userAccess.findActiveUser(assignedManagerId))
+        .thenReturn(
+            Optional.of(new ActiveUser(assignedManagerId, Set.of("MANAGER"), "Assigned Manager")));
+    when(userAccess.findActiveUser(inspectorId))
+        .thenReturn(Optional.of(new ActiveUser(inspectorId, Set.of("INSPECTOR"), "Pilot One")));
+    when(userAccess.listActiveManagers())
+        .thenReturn(
+            java.util.List.of(
+                new ActiveUser(assignedManagerId, Set.of("MANAGER"), "Assigned Manager"),
+                new ActiveUser(otherManagerId, Set.of("MANAGER"), "Other Manager")));
+
+    InspectionNotificationService scopedService =
+        new InspectionNotificationService(
+            notificationRepository, userAccess, Optional.of(syncPort));
+
+    scopedService.recordInspectionDeclined(inspectionId, inspectorId, "Sick");
+    scopedService.recordInspectionOverdue(inspectionId, inspectorId, Instant.now());
+    scopedService.recordFieldSessionHung(inspectionId, sessionId, Instant.now());
+    scopedService.recordInspectionAccepted(inspectionId, customerId, inspectorId, Instant.now());
+    scopedService.recordFieldSessionCompleted(
+        inspectionId, sessionId, customerId, "Bridge flight", Instant.now());
+    scopedService.recordFieldSessionAborted(inspectionId, customerId, inspectorId, "Wind", true);
+
+    ArgumentCaptor<Notification> captor = ArgumentCaptor.forClass(Notification.class);
+    verify(notificationRepository, org.mockito.Mockito.times(8)).saveAndFlush(captor.capture());
+
+    var all = captor.getAllValues();
+    assertThat(all)
+        .filteredOn(n -> !n.getRecipientUserId().equals(customerId))
+        .extracting(Notification::getRecipientUserId)
+        .containsOnly(assignedManagerId);
+    assertThat(all).filteredOn(n -> n.getRecipientUserId().equals(otherManagerId)).isEmpty();
+  }
+
+  @Test
+  void dispatchLifecycleNotificationsFormatAssetLabelLocalTimeAndCleanReason() {
+    UUID inspectionId = UUID.randomUUID();
+    UUID customerId = UUID.randomUUID();
+    UUID inspectorId = UUID.randomUUID();
+    UUID secondInspectorId = UUID.randomUUID();
+    UUID managerId = UUID.randomUUID();
+    UUID requestId = UUID.randomUUID();
+    Instant startUtc = Instant.parse("2026-12-30T15:54:00Z");
+
+    com.smartdroneinspection.shared.api.InspectionContractSyncPort syncPort =
+        mock(com.smartdroneinspection.shared.api.InspectionContractSyncPort.class);
+    when(syncPort.findLinkedRequestInfo(inspectionId))
+        .thenReturn(
+            Optional.of(
+                new com.smartdroneinspection.shared.api.InspectionContractSyncPort
+                    .LinkedRequestInfo(requestId, managerId, "Highlands Coffee")));
+    when(userAccess.findActiveUser(inspectorId))
+        .thenReturn(Optional.of(new ActiveUser(inspectorId, Set.of("INSPECTOR"), "Pilot One")));
+    when(userAccess.findActiveUser(secondInspectorId))
+        .thenReturn(
+            Optional.of(new ActiveUser(secondInspectorId, Set.of("INSPECTOR"), "Pilot Two")));
+
+    InspectionNotificationService formattedService =
+        new InspectionNotificationService(
+            notificationRepository, userAccess, Optional.of(syncPort));
+
+    formattedService.recordInspectionRescheduled(inspectionId, inspectorId, customerId, startUtc);
+    formattedService.recordInspectionAssignmentRevoked(
+        inspectionId, customerId, inspectorId, secondInspectorId, Instant.now());
+    formattedService.recordInspectionCancelled(
+        inspectionId, customerId, secondInspectorId, "Mission cancelled.", Instant.now());
+
+    ArgumentCaptor<Notification> captor = ArgumentCaptor.forClass(Notification.class);
+    verify(notificationRepository, org.mockito.Mockito.times(6)).saveAndFlush(captor.capture());
+
+    var all = captor.getAllValues();
+    assertThat(all)
+        .filteredOn(n -> "INSPECTION_RESCHEDULED".equals(n.getEventType()))
+        .allSatisfy(
+            n -> {
+              assertThat(n.getBody()).contains("Highlands Coffee", "30/12/2026 22:54 (UTC+7)");
+              assertThat(n.getBody()).doesNotContain(inspectionId.toString(), "15:54:00Z");
+            });
+    assertThat(all)
+        .filteredOn(n -> "INSPECTION_REASSIGNED".equals(n.getEventType()))
+        .singleElement()
+        .satisfies(
+            n -> {
+              assertThat(n.getBody()).contains("Highlands Coffee", "Pilot Two");
+              assertThat(n.getBody())
+                  .doesNotContain("awaiting acceptance", inspectionId.toString());
+            });
+    assertThat(all)
+        .filteredOn(n -> "INSPECTION_CANCELLED".equals(n.getEventType()))
+        .allSatisfy(
+            n -> {
+              assertThat(n.getBody()).contains("Highlands Coffee", "Mission cancelled.");
+              assertThat(n.getBody()).doesNotContain("..", inspectionId.toString());
+            });
   }
 }

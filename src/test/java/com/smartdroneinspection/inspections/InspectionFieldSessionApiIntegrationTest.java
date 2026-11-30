@@ -5,6 +5,7 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -23,6 +24,7 @@ import com.smartdroneinspection.users.repository.UserRepository;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -251,6 +253,83 @@ class InspectionFieldSessionApiIntegrationTest {
 
     assertThat(sessionStatus(sessionId)).isEqualTo("IN_PROGRESS");
     assertThat(statusOfInspection()).isEqualTo("IN_PROGRESS");
+  }
+
+  @Test
+  void theAssignedInspectorCanUpdatePostFlightUntilReportIsSubmitted() throws Exception {
+    UUID sessionId = startSession();
+    mockMvc
+        .perform(
+            post("/api/v1/inspections/{i}/field-sessions/{s}/completion", inspectionId, sessionId)
+                .with(inspector())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json(Map.of("outcomeNotes", "Initial note"))))
+        .andExpect(status().isOk());
+
+    mockMvc
+        .perform(
+            put("/api/v1/inspections/{i}/field-sessions/{s}/post-flight", inspectionId, sessionId)
+                .with(inspector())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    json(
+                        Map.of(
+                            "outcomeNotes",
+                            "Updated post-flight note",
+                            "postFlightChecklistSnapshot",
+                            List.of(
+                                Map.of(
+                                    "code",
+                                    "PO-01",
+                                    "category",
+                                    "POST_FLIGHT_HARDWARE",
+                                    "label",
+                                    "Aircraft landed cleanly",
+                                    "safetyCritical",
+                                    true,
+                                    "required",
+                                    false,
+                                    "checked",
+                                    true))))))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.status").value("FIELD_COMPLETED"))
+        .andExpect(jsonPath("$.data.outcomeNotes").value("Updated post-flight note"))
+        .andExpect(jsonPath("$.data.postFlightChecklistSnapshot[0].code").value("PO-01"))
+        .andExpect(jsonPath("$.data.postFlightChecklistSnapshot[0].checked").value(true));
+
+    UUID otherInspectorId = createUser(UserRole.INSPECTOR, "other-post-flight-editor");
+    mockMvc
+        .perform(
+            put("/api/v1/inspections/{i}/field-sessions/{s}/post-flight", inspectionId, sessionId)
+                .with(inspector(otherInspectorId))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json(Map.of("outcomeNotes", "Unauthorized edit"))))
+        .andExpect(status().isNotFound())
+        .andExpect(jsonPath("$.code").value("INSPECTION_NOT_FOUND"));
+
+    mockMvc
+        .perform(
+            put("/api/v1/inspections/{i}/field-sessions/{s}/post-flight", inspectionId, sessionId)
+                .with(orgAdmin())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json(Map.of("outcomeNotes", "Forbidden role edit"))))
+        .andExpect(status().isForbidden());
+
+    jdbcTemplate.update(
+        "INSERT INTO inspection_reports (id, inspection_id, version_no, status) VALUES (?, ?, 1, 'SUBMITTED')",
+        UUID.randomUUID(),
+        inspectionId);
+    jdbcTemplate.update(
+        "UPDATE inspections SET status = 'UNDER_REVIEW' WHERE id = ?", inspectionId);
+
+    mockMvc
+        .perform(
+            put("/api/v1/inspections/{i}/field-sessions/{s}/post-flight", inspectionId, sessionId)
+                .with(inspector())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json(Map.of("outcomeNotes", "Locked after submit"))))
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("POST_FLIGHT_LOCKED"));
   }
 
   @Test

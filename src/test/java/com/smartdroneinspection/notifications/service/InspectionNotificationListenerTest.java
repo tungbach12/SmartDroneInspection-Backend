@@ -44,7 +44,30 @@ class InspectionNotificationListenerTest {
     listener.onInspectionAssigned(event);
 
     verify(notificationService)
-        .recordInspectionAssignment(inspectionId, ownerCustomerId, inspectorId, plannedStart);
+        .recordInspectionAssignment(
+            inspectionId, ownerCustomerId, inspectorId, plannedStart, false, false);
+
+    InspectionAssignedEvent droneSwapEvent =
+        new InspectionAssignedEvent(
+            inspectionId, ownerCustomerId, inspectorId, plannedStart, true, true);
+    listener.onInspectionAssigned(droneSwapEvent);
+    verify(notificationService)
+        .recordInspectionAssignment(
+            inspectionId, ownerCustomerId, inspectorId, plannedStart, true, true);
+  }
+
+  @Test
+  void onFlightPermitSubmittedDoesNotTriggerManagerNotification() {
+    listener.onFlightPermitSubmitted(
+        new com.smartdroneinspection.inspections.events.FlightPermitSubmittedEvent(
+            UUID.randomUUID(),
+            UUID.randomUUID(),
+            UUID.randomUUID(),
+            UUID.randomUUID(),
+            "FP-001",
+            "CAAV",
+            Instant.now()));
+    org.mockito.Mockito.verifyNoInteractions(notificationService);
   }
 
   @Test

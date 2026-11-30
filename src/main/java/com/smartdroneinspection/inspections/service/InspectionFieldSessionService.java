@@ -8,16 +8,19 @@ import com.smartdroneinspection.inspections.api.dto.FieldSessionChecklistDto.Pre
 import com.smartdroneinspection.inspections.domain.FieldSession;
 import com.smartdroneinspection.inspections.domain.FieldSessionFlight;
 import com.smartdroneinspection.inspections.domain.Inspection;
+import com.smartdroneinspection.inspections.domain.InspectionReport;
 import com.smartdroneinspection.inspections.domain.InspectorReliabilityEvent;
 import com.smartdroneinspection.inspections.domain.InspectorReliabilityEvent.EventType;
 import com.smartdroneinspection.inspections.domain.enums.AssignmentStatus;
 import com.smartdroneinspection.inspections.domain.enums.InspectionStatus;
+import com.smartdroneinspection.inspections.domain.enums.ReportStatus;
 import com.smartdroneinspection.inspections.events.FieldSessionAbortedEvent;
 import com.smartdroneinspection.inspections.events.FieldSessionCompletedEvent;
 import com.smartdroneinspection.inspections.events.FieldSessionForceAbortedEvent;
 import com.smartdroneinspection.inspections.reportcontext.ReportContextAccess;
 import com.smartdroneinspection.inspections.repository.FieldSessionFlightRepository;
 import com.smartdroneinspection.inspections.repository.FieldSessionRepository;
+import com.smartdroneinspection.inspections.repository.InspectionReportRepository;
 import com.smartdroneinspection.inspections.repository.InspectionRepository;
 import com.smartdroneinspection.inspections.repository.InspectorReliabilityEventRepository;
 import com.smartdroneinspection.shared.auth.Roles;
@@ -51,6 +54,7 @@ public class InspectionFieldSessionService {
   private final ObjectProvider<DroneRepository> dronesProvider;
   private final ObjectProvider<InspectorReliabilityEventRepository> reliabilityEventsProvider;
   private final ObjectProvider<FieldSessionFlightRepository> flightsProvider;
+  private final ObjectProvider<InspectionReportRepository> reportsProvider;
 
   private static final String SESSION_SCOPE_DENIED = "SESSION_SCOPE_DENIED";
   private static final String SESSION_NOT_FOUND = "SESSION_NOT_FOUND";
@@ -62,7 +66,7 @@ public class InspectionFieldSessionService {
       FieldSessionRepository sessions,
       UserAccess userAccess,
       EntityManager entityManager) {
-    this(inspections, sessions, userAccess, entityManager, null, null, null, null, null);
+    this(inspections, sessions, userAccess, entityManager, null, null, null, null, null, null);
   }
 
   public InspectionFieldSessionService(
@@ -79,6 +83,7 @@ public class InspectionFieldSessionService {
         entityManager,
         reportContextAccessProvider,
         eventPublisher,
+        null,
         null,
         null,
         null);
@@ -101,6 +106,7 @@ public class InspectionFieldSessionService {
         eventPublisher,
         dronesProvider,
         null,
+        null,
         null);
   }
 
@@ -122,6 +128,30 @@ public class InspectionFieldSessionService {
         eventPublisher,
         dronesProvider,
         reliabilityEventsProvider,
+        null,
+        null);
+  }
+
+  public InspectionFieldSessionService(
+      InspectionRepository inspections,
+      FieldSessionRepository sessions,
+      UserAccess userAccess,
+      EntityManager entityManager,
+      ObjectProvider<ReportContextAccess> reportContextAccessProvider,
+      ApplicationEventPublisher eventPublisher,
+      ObjectProvider<DroneRepository> dronesProvider,
+      ObjectProvider<InspectorReliabilityEventRepository> reliabilityEventsProvider,
+      ObjectProvider<FieldSessionFlightRepository> flightsProvider) {
+    this(
+        inspections,
+        sessions,
+        userAccess,
+        entityManager,
+        reportContextAccessProvider,
+        eventPublisher,
+        dronesProvider,
+        reliabilityEventsProvider,
+        flightsProvider,
         null);
   }
 
@@ -135,7 +165,8 @@ public class InspectionFieldSessionService {
       ApplicationEventPublisher eventPublisher,
       ObjectProvider<DroneRepository> dronesProvider,
       ObjectProvider<InspectorReliabilityEventRepository> reliabilityEventsProvider,
-      ObjectProvider<FieldSessionFlightRepository> flightsProvider) {
+      ObjectProvider<FieldSessionFlightRepository> flightsProvider,
+      ObjectProvider<InspectionReportRepository> reportsProvider) {
     this.inspections = inspections;
     this.sessions = sessions;
     this.userAccess = userAccess;
@@ -145,6 +176,7 @@ public class InspectionFieldSessionService {
     this.dronesProvider = dronesProvider;
     this.reliabilityEventsProvider = reliabilityEventsProvider;
     this.flightsProvider = flightsProvider;
+    this.reportsProvider = reportsProvider;
   }
 
   @Transactional
@@ -358,15 +390,17 @@ public class InspectionFieldSessionService {
     recordReliability(inspectorId, inspectionId, sessionId, EventType.ABORT, reason);
     if (eventPublisher != null && targetStatus == InspectionStatus.SCHEDULED) {
       Inspection inspection = inspections.findById(inspectionId).orElse(null);
-      UUID ownerCustomerId = inspection == null ? null : inspection.getOwnerCustomerId();
       Instant now = Instant.now();
       boolean windowExpired =
           inspection != null
               && inspection.getPlannedEndAt() != null
               && now.isAfter(inspection.getPlannedEndAt());
-      eventPublisher.publishEvent(
-          new FieldSessionAbortedEvent(
-              inspectionId, ownerCustomerId, sessionId, inspectorId, reason, now, windowExpired));
+      if (windowExpired) {
+        UUID ownerCustomerId = inspection.getOwnerCustomerId();
+        eventPublisher.publishEvent(
+            new FieldSessionAbortedEvent(
+                inspectionId, ownerCustomerId, sessionId, inspectorId, reason, now, true));
+      }
     }
     return savedSession;
   }
@@ -487,6 +521,61 @@ public class InspectionFieldSessionService {
     FieldSession savedSession = sessions.saveAndFlush(session);
     publishFieldSessionCompletedEvent(inspection, savedSession, outcomeNotes);
     return savedSession;
+  }
+
+  @Transactional
+  public FieldSession updatePostFlight(
+      UUID inspectorId,
+      UUID inspectionId,
+      UUID sessionId,
+      String outcomeNotes,
+      List<ChecklistItemSnapshot> postFlightChecklistSnapshot) {
+    if (outcomeNotes == null || outcomeNotes.isBlank()) {
+      throw sessionFailure(
+          "SESSION_OUTCOME_REQUIRED", "Record the completed field-session outcome.");
+    }
+    requireInspector(inspectorId);
+    Inspection inspection = lockInspection(inspectionId, inspectorId);
+    if (!inspection.isInspectedBy(inspectorId)) {
+      throw sessionFailure(SESSION_SCOPE_DENIED, "This inspection is not assigned to you.");
+    }
+    if (inspection.getStatus() != InspectionStatus.FIELD_COMPLETED) {
+      throw sessionFailure(
+          "POST_FLIGHT_LOCKED",
+          "Post-flight checklist is locked because the inspection is no longer in FIELD_COMPLETED status.");
+    }
+    InspectionReportRepository reportRepo =
+        reportsProvider == null ? null : reportsProvider.getIfAvailable();
+    if (reportRepo != null) {
+      InspectionReport latestReport =
+          reportRepo.findFirstByInspectionIdOrderByVersionNoDesc(inspectionId).orElse(null);
+      if (latestReport != null
+          && (latestReport.getStatus() == ReportStatus.SUBMITTED
+              || latestReport.getStatus() == ReportStatus.APPROVED
+              || latestReport.getStatus() == ReportStatus.PUBLISHED
+              || latestReport.getStatus() == ReportStatus.SUPERSEDED)) {
+        throw sessionFailure(
+            "POST_FLIGHT_LOCKED",
+            "Post-flight checklist is locked while a report is submitted, approved, or published.");
+      }
+    }
+    FieldSession session =
+        sessions
+            .findByIdAndInspectionId(sessionId, inspectionId)
+            .orElseThrow(() -> sessionFailure(SESSION_NOT_FOUND, FIELD_SESSION_NOT_FOUND));
+    if (!FieldSession.FIELD_COMPLETED.equals(session.getStatus())) {
+      throw sessionFailure(
+          "SESSION_NOT_COMPLETED",
+          "Only a completed field session can update post-flight details.");
+    }
+    try {
+      session.updatePostFlight(outcomeNotes, postFlightChecklistSnapshot);
+    } catch (IllegalArgumentException exception) {
+      throw sessionFailure("SESSION_OUTCOME_REQUIRED", exception.getMessage());
+    } catch (IllegalStateException exception) {
+      throw sessionFailure("SESSION_NOT_COMPLETED", exception.getMessage());
+    }
+    return sessions.saveAndFlush(session);
   }
 
   private void publishFieldSessionCompletedEvent(

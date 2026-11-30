@@ -860,6 +860,18 @@ public class ServiceRequest {
     updatedAt = Instant.now();
   }
 
+  public void cancelWhenAllOccurrencesCancelled() {
+    if (status == ServiceRequestStatus.CANCELLED) {
+      return;
+    }
+    if (status != ServiceRequestStatus.CONTRACT_SIGNED && status != ServiceRequestStatus.ASSIGNED) {
+      throw new IllegalStateException(
+          "Only signed or assigned requests may transition to cancelled from occurrences");
+    }
+    status = ServiceRequestStatus.CANCELLED;
+    updatedAt = Instant.now();
+  }
+
   public List<String> getInspectionItems() {
     return inspectionItems == null ? List.of() : Collections.unmodifiableList(inspectionItems);
   }

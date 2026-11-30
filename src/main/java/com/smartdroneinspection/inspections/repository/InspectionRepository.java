@@ -216,6 +216,15 @@ public interface InspectionRepository extends JpaRepository<Inspection, UUID> {
   List<Inspection> findScheduledOverdueWithoutSession(@Param("cutoff") java.time.Instant cutoff);
 
   @Query(
+      "select i from Inspection i where i.status = com.smartdroneinspection.inspections.domain.enums.InspectionStatus.SCHEDULED "
+          + "and i.assignmentStatus <> com.smartdroneinspection.inspections.domain.enums.AssignmentStatus.DECLINED "
+          + "and i.overdueNotifiedAt is null "
+          + "and i.plannedEndAt is not null and i.plannedEndAt < :cutoff "
+          + "and exists (select fs.id from FieldSession fs where fs.inspectionId = i.id and fs.status = 'ABORTED') "
+          + "and not exists (select fs2.id from FieldSession fs2 where fs2.inspectionId = i.id and fs2.status in ('IN_PROGRESS', 'PLANNED', 'FIELD_COMPLETED'))")
+  List<Inspection> findScheduledOverdueAfterAbort(@Param("cutoff") java.time.Instant cutoff);
+
+  @Query(
       "select count(i) > 0 from Inspection i where i.id = :inspectionId "
           + "and i.partnerAssignment = true and i.inspectorId = :inspectorId")
   boolean isPartnerInspectionAssignedTo(

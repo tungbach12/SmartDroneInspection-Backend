@@ -5,8 +5,10 @@ import com.smartdroneinspection.contracts.events.CustomerReportAcceptedEvent;
 import com.smartdroneinspection.contracts.events.InspectorPayoutSettledEvent;
 import com.smartdroneinspection.contracts.events.InspectorReceivableRecoveryEvent;
 import com.smartdroneinspection.contracts.events.OccurrenceRefundEvent;
+import com.smartdroneinspection.contracts.events.PartnerHelpRequestedEvent;
 import com.smartdroneinspection.contracts.events.ServiceQuoteAcceptedEvent;
 import com.smartdroneinspection.contracts.events.ServiceQuoteSavedEvent;
+import com.smartdroneinspection.contracts.events.ServiceRequestCancelledEvent;
 import com.smartdroneinspection.contracts.events.ServiceRequestManagerChangedEvent;
 import com.smartdroneinspection.contracts.events.SignedContractUploadedEvent;
 import org.springframework.modulith.events.ApplicationModuleListener;
@@ -67,5 +69,15 @@ public class ContractNotificationListener {
   @ApplicationModuleListener
   public void onReceivableRecovery(InspectorReceivableRecoveryEvent event) {
     contractNotificationService.recordInspectorReceivableRecovery(event);
+  }
+
+  @ApplicationModuleListener
+  public void onServiceRequestCancelled(ServiceRequestCancelledEvent event) {
+    contractNotificationService.recordServiceRequestCancelled(event);
+  }
+
+  @ApplicationModuleListener
+  public void onPartnerHelpRequested(PartnerHelpRequestedEvent event) {
+    contractNotificationService.recordPartnerHelpRequested(event);
   }
 }

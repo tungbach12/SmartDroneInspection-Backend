@@ -49,6 +49,7 @@ import com.smartdroneinspection.contracts.events.OccurrenceRefundEvent;
 import com.smartdroneinspection.contracts.events.PaymentSettledEvent;
 import com.smartdroneinspection.contracts.events.ServiceQuoteAcceptedEvent;
 import com.smartdroneinspection.contracts.events.ServiceQuoteSavedEvent;
+import com.smartdroneinspection.contracts.events.ServiceRequestCancelledEvent;
 import com.smartdroneinspection.contracts.events.ServiceRequestCreatedEvent;
 import com.smartdroneinspection.contracts.events.ServiceRequestManagerChangedEvent;
 import com.smartdroneinspection.contracts.events.SignedContractUploadedEvent;
@@ -1754,6 +1755,15 @@ public class ContractWorkflowService
             ? "Request cancelled by Manager: " + cleanReason
             : "Request cancelled by Manager.";
     messages.saveAndFlush(new ServiceRequestMessage(requestId, manager.id(), notice, false));
+    if (events != null) {
+      events.publishEvent(
+          new ServiceRequestCancelledEvent(
+              request.getId(),
+              request.getOwnerCustomerId(),
+              request.getDescription(),
+              cleanReason,
+              Instant.now()));
+    }
     return toResponse(request);
   }
 
@@ -1807,6 +1817,25 @@ public class ContractWorkflowService
       throw failure(HttpStatus.CONFLICT, "OCCURRENCE_ALREADY_SETTLED", ex.getMessage());
     }
     occurrences.saveAndFlush(occurrence);
+  }
+
+  private void syncRequestCancellationWhenAllOccurrencesCancelled(ServiceRequest request) {
+    if (request == null || request.getId() == null) {
+      return;
+    }
+    List<ServiceRequestOccurrence> siblings =
+        occurrences.findByRequestIdOrderByOccurrenceIndexAsc(request.getId());
+    if (siblings != null
+        && !siblings.isEmpty()
+        && siblings.stream()
+            .allMatch(
+                item -> item.getStatus() == ServiceRequestOccurrence.OccurrenceStatus.CANCELLED)) {
+      if (request.getStatus() == ServiceRequest.ServiceRequestStatus.ASSIGNED
+          || request.getStatus() == ServiceRequest.ServiceRequestStatus.CONTRACT_SIGNED) {
+        request.cancelWhenAllOccurrencesCancelled();
+        requests.saveAndFlush(request);
+      }
+    }
   }
 
   private void publishPaymentSettled(ServiceRequestOccurrence occurrence) {

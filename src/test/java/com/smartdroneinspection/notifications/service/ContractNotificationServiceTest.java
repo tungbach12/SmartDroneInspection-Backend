@@ -196,4 +196,88 @@ class ContractNotificationServiceTest {
             org.assertj.core.groups.Tuple.tuple(managerId, "CONTRACT_DEPOSIT_SETTLED"),
             org.assertj.core.groups.Tuple.tuple(adminId, "CONTRACT_DEPOSIT_SETTLED"));
   }
+
+  @Test
+  void serviceRequestCancelledNotifiesOwningCustomer() {
+    UUID requestId = UUID.randomUUID();
+    UUID customerId = UUID.randomUUID();
+    Instant now = Instant.now();
+
+    service.recordServiceRequestCancelled(
+        new com.smartdroneinspection.contracts.events.ServiceRequestCancelledEvent(
+            requestId, customerId, "Roof thermal survey", "Weather window closed", now));
+
+    ArgumentCaptor<Notification> captor = ArgumentCaptor.forClass(Notification.class);
+    verify(notificationRepository).saveAndFlush(captor.capture());
+    Notification saved = captor.getValue();
+    assertThat(saved.getRecipientUserId()).isEqualTo(customerId);
+    assertThat(saved.getEventType()).isEqualTo("SERVICE_REQUEST_CANCELLED");
+    assertThat(saved.getTargetPath()).isEqualTo("/client/contracts?requestId=" + requestId);
+    assertThat(saved.getBody()).contains("Roof thermal survey").contains("Weather window closed");
+  }
+
+  @Test
+  void partnerHelpRequestedNotifiesAssignedManagerWithUrgencyAndReason() {
+    UUID requestId = UUID.randomUUID();
+    UUID messageId = UUID.randomUUID();
+    UUID inspectorId = UUID.randomUUID();
+    UUID managerId = UUID.randomUUID();
+    UUID otherManagerId = UUID.randomUUID();
+    Instant now = Instant.now();
+
+    when(userAccess.findActiveUser(managerId))
+        .thenReturn(Optional.of(new ActiveUser(managerId, Set.of("MANAGER"), "Assigned Mgr")));
+    when(userAccess.listActiveManagers())
+        .thenReturn(
+            java.util.List.of(
+                new ActiveUser(managerId, Set.of("MANAGER"), "Assigned Mgr"),
+                new ActiveUser(otherManagerId, Set.of("MANAGER"), "Other Mgr")));
+
+    service.recordPartnerHelpRequested(
+        new com.smartdroneinspection.contracts.events.PartnerHelpRequestedEvent(
+            requestId,
+            messageId,
+            inspectorId,
+            "Pham Van Bay",
+            managerId,
+            "Bridge A",
+            "[Need help · URGENT · Drone / equipment issue]\nBattery swollen before takeoff",
+            now));
+
+    ArgumentCaptor<Notification> captor = ArgumentCaptor.forClass(Notification.class);
+    verify(notificationRepository, times(1)).saveAndFlush(captor.capture());
+    Notification saved = captor.getValue();
+    assertThat(saved.getRecipientUserId()).isEqualTo(managerId);
+    assertThat(saved.getEventType()).isEqualTo("INSPECTOR_NEED_HELP");
+    assertThat(saved.getTitle()).contains("Urgent").contains("Khẩn cấp");
+    assertThat(saved.getBody())
+        .contains("Pham Van Bay")
+        .contains("Bridge A")
+        .contains("Drone / equipment issue")
+        .contains("Battery swollen before takeoff");
+    assertThat(saved.getTargetPath())
+        .isEqualTo(
+            "/manager/messages?partnerRequestId=" + requestId + "&inspectorId=" + inspectorId);
+
+    UUID secondMsgId = UUID.randomUUID();
+    service.recordPartnerHelpRequested(
+        new com.smartdroneinspection.contracts.events.PartnerHelpRequestedEvent(
+            requestId,
+            secondMsgId,
+            inspectorId,
+            "Pham Van Bay",
+            managerId,
+            "Bridge A",
+            "[Need help · PRIORITY · Flight permit / airspace] Bridge A (21/12/2026)\nPermit delayed",
+            now.plusSeconds(5)));
+
+    ArgumentCaptor<Notification> secondCaptor = ArgumentCaptor.forClass(Notification.class);
+    verify(notificationRepository, times(2)).saveAndFlush(secondCaptor.capture());
+    Notification second = secondCaptor.getAllValues().get(1);
+    assertThat(second.getTitle()).contains("High priority").contains("Ưu tiên cao");
+    assertThat(second.getBody())
+        .contains("Flight permit / airspace")
+        .contains("Permit delayed")
+        .doesNotContain("21/12/2026");
+  }
 }

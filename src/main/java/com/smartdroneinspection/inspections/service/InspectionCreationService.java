@@ -1121,6 +1121,9 @@ public class InspectionCreationService {
     }
 
     UUID previousInspectorId = inspection.getInspectorId();
+    UUID previousDroneId = inspection.getDroneId();
+    boolean sameInspector = java.util.Objects.equals(previousInspectorId, newInspector.id());
+    boolean droneChanged = !java.util.Objects.equals(previousDroneId, effectiveDroneId);
     inspection.reassign(newInspector.id(), effectiveDroneId);
     Inspection saved = inspections.saveAndFlush(inspection);
 
@@ -1135,11 +1138,17 @@ public class InspectionCreationService {
             saved.getId(),
             saved.getOwnerCustomerId(),
             saved.getInspectorId(),
-            saved.getPlannedStartAt()));
+            saved.getPlannedStartAt(),
+            true,
+            sameInspector && droneChanged));
     if (previousInspectorId != null && !previousInspectorId.equals(newInspector.id())) {
       eventPublisher.publishEvent(
           new InspectionAssignmentRevokedEvent(
-              saved.getId(), previousInspectorId, newInspector.id(), Instant.now()));
+              saved.getId(),
+              saved.getOwnerCustomerId(),
+              previousInspectorId,
+              newInspector.id(),
+              Instant.now()));
     }
 
     Asset asset = assets.findById(saved.getAssetId()).orElse(null);
@@ -1414,12 +1423,25 @@ public class InspectionCreationService {
     String ownerCustomerPhone = ownerCustomerUser != null ? ownerCustomerUser.phoneNumber() : null;
     String ownerCustomerAvatarUrl =
         ownerCustomerUser != null ? ownerCustomerUser.avatarUrl() : null;
-    List<UserAccess.ActiveUser> activeManagers = userAccess.listActiveManagers();
+    InspectionContractSyncPort syncPort =
+        contractSyncProvider != null ? contractSyncProvider.getIfAvailable() : null;
+    InspectionContractSyncPort.LinkedRequestInfo linkedRequest =
+        syncPort != null && inspection.getId() != null
+            ? syncPort.findLinkedRequestInfo(inspection.getId()).orElse(null)
+            : null;
+    UserAccess.ActiveUser linkedManager =
+        linkedRequest != null && linkedRequest.assignedManagerId() != null
+            ? userAccess.findActiveUser(linkedRequest.assignedManagerId()).orElse(null)
+            : null;
+    List<UserAccess.ActiveUser> activeManagers =
+        linkedManager != null ? List.of() : userAccess.listActiveManagers();
     UserAccess.ActiveUser managerUser =
-        activeManagers.stream()
-            .filter(user -> user.avatarUrl() != null && !user.avatarUrl().isBlank())
-            .findFirst()
-            .orElse(activeManagers.stream().findFirst().orElse(null));
+        linkedManager != null
+            ? linkedManager
+            : activeManagers.stream()
+                .filter(user -> user.avatarUrl() != null && !user.avatarUrl().isBlank())
+                .findFirst()
+                .orElse(activeManagers.stream().findFirst().orElse(null));
     String managerName = managerUser != null ? managerUser.fullName() : null;
     String managerEmail = managerUser != null ? managerUser.email() : null;
     String managerPhone = managerUser != null ? managerUser.phoneNumber() : null;
@@ -1521,7 +1543,8 @@ public class InspectionCreationService {
         managerAvatarUrl,
         assetPhotoDocumentIds,
         inspectorAverageRating,
-        inspectorRatingCount);
+        inspectorRatingCount,
+        linkedRequest != null ? linkedRequest.requestId() : null);
   }
 
   private UserAccess.ActiveUser requireOrgAdmin(UUID actorId) {

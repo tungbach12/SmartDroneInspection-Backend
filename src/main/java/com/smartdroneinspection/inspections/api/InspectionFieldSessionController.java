@@ -29,6 +29,7 @@ import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -132,6 +133,29 @@ public class InspectionFieldSessionController {
             : List.of();
     return ApiResponse.success(
         response(completed, sessionFlights != null ? sessionFlights : List.of()));
+  }
+
+  @PutMapping("/{sessionId}/post-flight")
+  @PreAuthorize("hasRole('INSPECTOR')")
+  public ApiResponse<FieldSessionResponse> updatePostFlight(
+      @AuthenticationPrincipal Jwt jwt,
+      @PathVariable UUID inspectionId,
+      @PathVariable UUID sessionId,
+      @Valid @RequestBody EndFieldSessionRequest request) {
+    UUID actorId = subject(jwt);
+    FieldSession updated =
+        fieldSessions.updatePostFlight(
+            actorId,
+            inspectionId,
+            sessionId,
+            request.outcomeNotes(),
+            request.postFlightChecklistSnapshot());
+    List<FieldSessionFlightResponse> sessionFlights =
+        droneHub != null
+            ? droneHub.listFlightsForSession(actorId, inspectionId, sessionId)
+            : List.of();
+    return ApiResponse.success(
+        response(updated, sessionFlights != null ? sessionFlights : List.of()));
   }
 
   @GetMapping("/{sessionId}/flights")
