@@ -43,7 +43,8 @@ public class InspectionFinanceSettingsController {
             request.commissionRate(),
             request.vatRate(),
             request.tncnRate(),
-            request.tncnThresholdAmount()));
+            request.tncnThresholdAmount(),
+            request.depositRate()));
   }
 
   private static UUID actorId(Jwt jwt) {

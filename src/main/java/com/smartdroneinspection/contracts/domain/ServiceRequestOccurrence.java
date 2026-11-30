@@ -53,6 +53,9 @@ public class ServiceRequestOccurrence {
   @Column(name = "last_timeout_inspector_id")
   private UUID lastTimeoutInspectorId;
 
+  @Column(name = "deposit_allocated_amount", precision = 15, scale = 2)
+  private BigDecimal depositAllocatedAmount;
+
   @OneToOne(
       mappedBy = "occurrence",
       cascade = CascadeType.ALL,
@@ -931,6 +934,19 @@ public class ServiceRequestOccurrence {
 
   public BigDecimal getTotalPrice() {
     return invoice.getTotalPrice();
+  }
+
+  public BigDecimal getDepositAllocatedAmount() {
+    return depositAllocatedAmount;
+  }
+
+  public void allocateDeposit(BigDecimal amount) {
+    if (amount != null && amount.signum() < 0) {
+      throw new IllegalArgumentException("Allocated deposit must not be negative");
+    }
+    this.depositAllocatedAmount =
+        amount != null ? amount.setScale(2, java.math.RoundingMode.HALF_UP) : null;
+    this.updatedAt = Instant.now();
   }
 
   public BigDecimal getServiceBaseAmount() {

@@ -1,5 +1,6 @@
 package com.smartdroneinspection.notifications.service;
 
+import com.smartdroneinspection.contracts.events.ContractDepositSettledEvent;
 import com.smartdroneinspection.contracts.events.CustomerReportAcceptedEvent;
 import com.smartdroneinspection.contracts.events.InspectorPayoutSettledEvent;
 import com.smartdroneinspection.contracts.events.InspectorReceivableRecoveryEvent;
@@ -41,6 +42,11 @@ public class ContractNotificationListener {
   @ApplicationModuleListener
   public void onSignedContractUploaded(SignedContractUploadedEvent event) {
     contractNotificationService.recordSignedContractUploaded(event);
+  }
+
+  @ApplicationModuleListener
+  public void onContractDepositSettled(ContractDepositSettledEvent event) {
+    contractNotificationService.recordContractDepositSettled(event);
   }
 
   @ApplicationModuleListener

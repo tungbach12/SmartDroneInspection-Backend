@@ -12,10 +12,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.smartdroneinspection.contracts.api.dto.response.ContractDepositPolicyResponse;
+import com.smartdroneinspection.contracts.api.dto.response.SepayPaymentLinkResponse;
+import com.smartdroneinspection.contracts.api.dto.response.VnPayPaymentLinkResponse;
 import com.smartdroneinspection.contracts.service.ContractWorkflowService;
 import com.smartdroneinspection.shared.exception.GlobalExceptionHandler;
 import com.smartdroneinspection.shared.exception.ProblemText;
 import java.io.ByteArrayInputStream;
+import java.math.BigDecimal;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -348,5 +352,60 @@ class ContractWorkflowControllerTest {
     verify(workflow)
         .cancelOccurrence(
             managerId, requestId, occurrenceId, "Inspector declined restricted permit");
+  }
+
+  @Test
+  void depositEndpointsDelegateToWorkflowServiceAndStreamCashReceipt() throws Exception {
+    when(workflow.getDepositPolicy(managerId))
+        .thenReturn(new ContractDepositPolicyResponse(new BigDecimal("30.00")));
+    when(workflow.createDepositSepayLink(managerId, requestId))
+        .thenReturn(
+            new SepayPaymentLinkResponse(12345L, "https://qr", "SDI12345", 9000000L, "12345"));
+    when(workflow.createDepositVnPayLink(managerId, requestId, "127.0.0.1", true))
+        .thenReturn(
+            new VnPayPaymentLinkResponse(12345L, "https://vnpay.test/pay", 9000000L, "12345"));
+    when(workflow.openDepositReceipt(managerId, requestId))
+        .thenReturn(
+            new ContractWorkflowService.DownloadedContract(
+                "cash-receipt.pdf",
+                "application/pdf",
+                7L,
+                new ByteArrayInputStream("%PDF-14".getBytes())));
+
+    mockMvc.perform(get("/api/v1/contracts/requests/deposit-policy")).andExpect(status().isOk());
+
+    mockMvc
+        .perform(post("/api/v1/contracts/requests/{requestId}/deposit/sepay-link", requestId))
+        .andExpect(status().isOk());
+
+    mockMvc
+        .perform(post("/api/v1/contracts/requests/{requestId}/deposit/sepay/mock-pay", requestId))
+        .andExpect(status().isOk());
+
+    mockMvc
+        .perform(
+            post("/api/v1/contracts/requests/{requestId}/deposit/vnpay-url", requestId)
+                .param("mobileClient", "true"))
+        .andExpect(status().isOk());
+
+    mockMvc
+        .perform(post("/api/v1/contracts/requests/{requestId}/deposit/cancel-order", requestId))
+        .andExpect(status().isOk());
+
+    MockMultipartFile receipt =
+        new MockMultipartFile(
+            "file", "receipt.pdf", MediaType.APPLICATION_PDF_VALUE, "%PDF-14".getBytes());
+    mockMvc
+        .perform(get("/api/v1/contracts/requests/{requestId}/deposit/receipt", requestId))
+        .andExpect(status().isOk())
+        .andExpect(content().contentType(MediaType.APPLICATION_PDF))
+        .andExpect(content().bytes("%PDF-14".getBytes()));
+
+    verify(workflow).getDepositPolicy(managerId);
+    verify(workflow).createDepositSepayLink(managerId, requestId);
+    verify(workflow).mockConfirmDepositSepayPayment(managerId, requestId);
+    verify(workflow).createDepositVnPayLink(managerId, requestId, "127.0.0.1", true);
+    verify(workflow).cancelUnpaidDepositOrder(managerId, requestId);
+    verify(workflow).openDepositReceipt(managerId, requestId);
   }
 }

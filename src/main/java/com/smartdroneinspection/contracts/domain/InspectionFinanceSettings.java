@@ -32,6 +32,7 @@ import java.util.UUID;
 public class InspectionFinanceSettings {
 
   public static final BigDecimal DEFAULT_TNCN_THRESHOLD_AMOUNT = new BigDecimal("2000000.00");
+  public static final BigDecimal DEFAULT_DEPOSIT_RATE = new BigDecimal("30.00");
 
   @Id @GeneratedValue private UUID id;
 
@@ -47,6 +48,9 @@ public class InspectionFinanceSettings {
   @Column(name = "tncn_threshold_amount", nullable = false, precision = 15, scale = 2)
   private BigDecimal tncnThresholdAmount = DEFAULT_TNCN_THRESHOLD_AMOUNT;
 
+  @Column(name = "deposit_rate", nullable = false, precision = 5, scale = 2)
+  private BigDecimal depositRate = DEFAULT_DEPOSIT_RATE;
+
   @Column(name = "updated_by_user_id")
   private UUID updatedByUserId;
 
@@ -57,7 +61,13 @@ public class InspectionFinanceSettings {
 
   public InspectionFinanceSettings(
       BigDecimal commissionRate, BigDecimal vatRate, BigDecimal tncnRate, UUID updatedByUserId) {
-    this(commissionRate, vatRate, tncnRate, DEFAULT_TNCN_THRESHOLD_AMOUNT, updatedByUserId);
+    this(
+        commissionRate,
+        vatRate,
+        tncnRate,
+        DEFAULT_TNCN_THRESHOLD_AMOUNT,
+        DEFAULT_DEPOSIT_RATE,
+        updatedByUserId);
   }
 
   public InspectionFinanceSettings(
@@ -66,12 +76,29 @@ public class InspectionFinanceSettings {
       BigDecimal tncnRate,
       BigDecimal tncnThresholdAmount,
       UUID updatedByUserId) {
-    updateRates(commissionRate, vatRate, tncnRate, tncnThresholdAmount, updatedByUserId);
+    this(
+        commissionRate,
+        vatRate,
+        tncnRate,
+        tncnThresholdAmount,
+        DEFAULT_DEPOSIT_RATE,
+        updatedByUserId);
+  }
+
+  public InspectionFinanceSettings(
+      BigDecimal commissionRate,
+      BigDecimal vatRate,
+      BigDecimal tncnRate,
+      BigDecimal tncnThresholdAmount,
+      BigDecimal depositRate,
+      UUID updatedByUserId) {
+    updateRates(
+        commissionRate, vatRate, tncnRate, tncnThresholdAmount, depositRate, updatedByUserId);
   }
 
   public void updateRates(
       BigDecimal commissionRate, BigDecimal vatRate, BigDecimal tncnRate, UUID updatedByUserId) {
-    updateRates(commissionRate, vatRate, tncnRate, null, updatedByUserId);
+    updateRates(commissionRate, vatRate, tncnRate, null, null, updatedByUserId);
   }
 
   public void updateRates(
@@ -80,9 +107,24 @@ public class InspectionFinanceSettings {
       BigDecimal tncnRate,
       BigDecimal tncnThresholdAmount,
       UUID updatedByUserId) {
+    updateRates(commissionRate, vatRate, tncnRate, tncnThresholdAmount, null, updatedByUserId);
+  }
+
+  public void updateRates(
+      BigDecimal commissionRate,
+      BigDecimal vatRate,
+      BigDecimal tncnRate,
+      BigDecimal tncnThresholdAmount,
+      BigDecimal depositRate,
+      UUID updatedByUserId) {
     validateRate("commissionRate", commissionRate);
     validateRate("vatRate", vatRate);
     validateRate("tncnRate", tncnRate);
+    BigDecimal resolvedDepositRate =
+        depositRate != null
+            ? depositRate
+            : (this.depositRate != null ? this.depositRate : DEFAULT_DEPOSIT_RATE);
+    validateRate("depositRate", resolvedDepositRate);
     BigDecimal resolvedThreshold =
         tncnThresholdAmount != null
             ? tncnThresholdAmount
@@ -96,6 +138,7 @@ public class InspectionFinanceSettings {
     this.vatRate = vatRate.setScale(2, java.math.RoundingMode.HALF_UP);
     this.tncnRate = tncnRate.setScale(2, java.math.RoundingMode.HALF_UP);
     this.tncnThresholdAmount = resolvedThreshold.setScale(2, java.math.RoundingMode.HALF_UP);
+    this.depositRate = resolvedDepositRate.setScale(2, java.math.RoundingMode.HALF_UP);
     this.updatedByUserId = updatedByUserId;
     this.updatedAt = Instant.now();
   }
@@ -134,6 +177,10 @@ public class InspectionFinanceSettings {
 
   public BigDecimal getTncnThresholdAmount() {
     return tncnThresholdAmount;
+  }
+
+  public BigDecimal getDepositRate() {
+    return depositRate != null ? depositRate : DEFAULT_DEPOSIT_RATE;
   }
 
   public UUID getUpdatedByUserId() {

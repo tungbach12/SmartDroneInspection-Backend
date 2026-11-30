@@ -92,6 +92,45 @@ public class VnPayPaymentGateway implements VnPayGateway {
   }
 
   @Override
+  public String resolveDepositReturnUrl(String requestId, long orderCode, boolean mobileClient) {
+    return resolveReturnUrl(requestId, orderCode, mobileClient);
+  }
+
+  @Override
+  public String resolveDepositFrontendReturnUrl(
+      String requestId,
+      long orderCode,
+      boolean success,
+      String responseCode,
+      boolean mobileClient) {
+    String origin = "http://localhost:3000";
+    if (!mobileClient
+        && properties.frontendReturnUrl() != null
+        && !properties.frontendReturnUrl().isBlank()) {
+      try {
+        java.net.URI parsed =
+            java.net.URI.create(properties.frontendReturnUrl().replace("{inspectionId}", "x"));
+        if (parsed.getScheme() != null && parsed.getAuthority() != null) {
+          origin = parsed.getScheme() + "://" + parsed.getAuthority();
+        }
+      } catch (IllegalArgumentException ignored) {
+        // Keep localhost fallback
+      }
+    }
+    String safeRequestId = (requestId != null && !requestId.isBlank()) ? requestId : "";
+    String status = success ? "success" : "cancelled";
+    String query =
+        "deposit="
+            + status
+            + "&gateway=vnpay&orderCode="
+            + orderCode
+            + (!success && responseCode != null ? "&code=" + responseCode : "");
+    return mobileClient
+        ? "smartdrone://contracts/" + safeRequestId + "?" + query
+        : origin + "/client/contracts?requestId=" + safeRequestId + "&" + query;
+  }
+
+  @Override
   public VnPayPaymentLink createPaymentUrl(
       long orderCode, long amount, String description, String clientIp, String returnUrl) {
     if (amount <= 0) {

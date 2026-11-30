@@ -166,13 +166,19 @@ class FullDatabaseSchemaMigrationTest {
     assertThat(versions)
         .containsExactly(
             "1", "2", "3", "4", "60", "61", "62", "63", "64", "65", "66", "67", "68", "69", "70",
-            "71", "72", "73", "74", "75", "76", "77", "78", "79", "80", "81", "82", "83", "84", "85");
+            "71", "72", "73", "74", "75", "76", "77", "78", "79", "80", "81", "82", "83", "84",
+            "85", "86", "87", "88", "89");
 
     assertColumns(
         "inspector_applications", "citizen_id_front_file_key", "citizen_id_back_file_key");
     assertColumns("inspector_profiles", "citizen_id_front_file_key", "citizen_id_back_file_key");
 
-    assertColumns("inspection_finance_settings", "tncn_threshold_amount");
+    assertColumns("inspection_finance_settings", "tncn_threshold_amount", "deposit_rate");
+    assertColumns(
+        "service_requests",
+        "deposit_status",
+        "deposit_remittance_status",
+        "deposit_remittance_reference");
     assertColumns("service_invoices", "tncn_threshold_amount");
 
     assertColumns(
@@ -592,5 +598,12 @@ class FullDatabaseSchemaMigrationTest {
                 "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = 'pilot_license_classes'",
                 Integer.class))
         .isEqualTo(1);
+
+    String acceptanceConstraint =
+        jdbcTemplate.queryForObject(
+            "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'ck_service_requests_acceptance_v33'",
+            String.class);
+    assertThat(acceptanceConstraint).contains("CANCELLED");
+    assertThat(acceptanceConstraint).contains("accepted_terms_snapshot IS NOT NULL");
   }
 }

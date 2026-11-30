@@ -15,6 +15,7 @@ import com.smartdroneinspection.contracts.api.dto.request.ReconcileRefundAllocat
 import com.smartdroneinspection.contracts.api.dto.request.RecordInspectorReceivableRecoveryRequest;
 import com.smartdroneinspection.contracts.api.dto.request.RecordOccurrencePayoutRequest;
 import com.smartdroneinspection.contracts.api.dto.request.UpdateServiceRequestInspectionItemsRequest;
+import com.smartdroneinspection.contracts.api.dto.response.ContractDepositPolicyResponse;
 import com.smartdroneinspection.contracts.api.dto.response.FinanceHistoryPageResponse;
 import com.smartdroneinspection.contracts.api.dto.response.ManagerFinanceHistoryResponse;
 import com.smartdroneinspection.contracts.api.dto.response.OccurrenceFinanceResponse;
@@ -83,6 +84,12 @@ public class ContractWorkflowController {
   public ApiResponse<ServiceRequestSchedulingPolicyResponse> getSchedulingPolicy(
       @AuthenticationPrincipal Jwt jwt) {
     return ApiResponse.success(workflow.getSchedulingPolicy(actorId(jwt)));
+  }
+
+  @GetMapping("/deposit-policy")
+  public ApiResponse<ContractDepositPolicyResponse> getDepositPolicy(
+      @AuthenticationPrincipal Jwt jwt) {
+    return ApiResponse.success(workflow.getDepositPolicy(actorId(jwt)));
   }
 
   @GetMapping
@@ -531,6 +538,55 @@ public class ContractWorkflowController {
     String clientIp = extractClientIp(httpRequest);
     return ApiResponse.success(
         workflow.createVnPayPaymentLink(actorId(jwt), requestId, occurrenceId, clientIp));
+  }
+
+  @PostMapping("/{requestId}/deposit/sepay-link")
+  public ApiResponse<SepayPaymentLinkResponse> createDepositSepayLink(
+      @AuthenticationPrincipal Jwt jwt, @PathVariable UUID requestId) {
+    return ApiResponse.success(workflow.createDepositSepayLink(actorId(jwt), requestId));
+  }
+
+  @PostMapping("/{requestId}/deposit/sepay/mock-pay")
+  public ApiResponse<ServiceRequestResponse> mockConfirmDepositSepayPayment(
+      @AuthenticationPrincipal Jwt jwt, @PathVariable UUID requestId) {
+    return ApiResponse.success(workflow.mockConfirmDepositSepayPayment(actorId(jwt), requestId));
+  }
+
+  @PostMapping("/{requestId}/deposit/vnpay-url")
+  public ApiResponse<VnPayPaymentLinkResponse> createDepositVnPayUrl(
+      @AuthenticationPrincipal Jwt jwt,
+      @PathVariable UUID requestId,
+      @RequestParam(defaultValue = "false") boolean mobileClient,
+      HttpServletRequest httpRequest) {
+    String clientIp = extractClientIp(httpRequest);
+    return ApiResponse.success(
+        workflow.createDepositVnPayLink(actorId(jwt), requestId, clientIp, mobileClient));
+  }
+
+  @PostMapping("/{requestId}/deposit/cancel-order")
+  public ApiResponse<ServiceRequestResponse> cancelUnpaidDepositOrder(
+      @AuthenticationPrincipal Jwt jwt, @PathVariable UUID requestId) {
+    return ApiResponse.success(workflow.cancelUnpaidDepositOrder(actorId(jwt), requestId));
+  }
+
+  @GetMapping("/{requestId}/deposit/receipt")
+  public ResponseEntity<InputStreamResource> downloadDepositReceipt(
+      @AuthenticationPrincipal Jwt jwt, @PathVariable UUID requestId) {
+    ContractWorkflowService.DownloadedContract file =
+        workflow.openDepositReceipt(actorId(jwt), requestId);
+    ResponseEntity.BodyBuilder builder =
+        ResponseEntity.ok()
+            .contentType(MediaType.parseMediaType(file.contentType()))
+            .header(
+                HttpHeaders.CONTENT_DISPOSITION,
+                ContentDisposition.attachment()
+                    .filename(file.fileName(), StandardCharsets.UTF_8)
+                    .build()
+                    .toString());
+    if (file.sizeBytes() != null) {
+      builder.contentLength(file.sizeBytes());
+    }
+    return builder.body(new InputStreamResource(file.stream()));
   }
 
   private static String extractClientIp(HttpServletRequest request) {

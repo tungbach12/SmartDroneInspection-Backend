@@ -677,6 +677,18 @@ class SepayPaymentIntegrationTest {
                 .with(principal(managerUserId, "MANAGER")))
         .andExpect(status().isOk());
 
+    // 5b. Settle 30% online contract deposit via Sepay before assigning crew
+    mockMvc
+        .perform(
+            post("/api/v1/contracts/requests/{requestId}/deposit/sepay-link", requestId)
+                .with(principal(managerUserId, "MANAGER")))
+        .andExpect(status().isOk());
+    mockMvc
+        .perform(
+            post("/api/v1/contracts/requests/{requestId}/deposit/sepay/mock-pay", requestId)
+                .with(principal(managerUserId, "MANAGER")))
+        .andExpect(status().isOk());
+
     // 6. Manager assigns occurrence to inspector and drone
     String assignResp =
         mockMvc

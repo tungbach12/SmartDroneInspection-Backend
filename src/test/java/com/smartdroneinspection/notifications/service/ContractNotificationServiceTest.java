@@ -6,6 +6,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.smartdroneinspection.contracts.events.ContractDepositSettledEvent;
 import com.smartdroneinspection.contracts.events.CustomerReportAcceptedEvent;
 import com.smartdroneinspection.contracts.events.InspectorPayoutSettledEvent;
 import com.smartdroneinspection.contracts.events.InspectorReceivableRecoveryEvent;
@@ -161,5 +162,38 @@ class ContractNotificationServiceTest {
             "REFUND_INITIATED",
             "REFUND_INITIATED",
             "RECEIVABLE_RECOVERY_RECORDED");
+  }
+
+  @Test
+  void contractDepositSettledNotifiesCustomerManagerAndAdmin() {
+    UUID requestId = UUID.randomUUID();
+    UUID customerId = UUID.randomUUID();
+    UUID managerId = UUID.randomUUID();
+    UUID adminId = UUID.randomUUID();
+    when(userAccess.findActiveUser(managerId))
+        .thenReturn(Optional.of(new ActiveUser(managerId, Set.of("MANAGER"), "Mgr")));
+    when(userAccess.listActiveAdmins())
+        .thenReturn(java.util.List.of(new ActiveUser(adminId, Set.of("ADMIN"), "Admin")));
+
+    service.recordContractDepositSettled(
+        new ContractDepositSettledEvent(
+            requestId,
+            customerId,
+            managerId,
+            "3-flight bridge inspection",
+            new BigDecimal("9000000"),
+            new BigDecimal("30.00"),
+            "SEPAY",
+            "FT-2026-01",
+            Instant.now()));
+
+    ArgumentCaptor<Notification> captor = ArgumentCaptor.forClass(Notification.class);
+    verify(notificationRepository, times(3)).saveAndFlush(captor.capture());
+    assertThat(captor.getAllValues())
+        .extracting(Notification::getRecipientUserId, Notification::getEventType)
+        .containsExactlyInAnyOrder(
+            org.assertj.core.groups.Tuple.tuple(customerId, "CONTRACT_DEPOSIT_SETTLED"),
+            org.assertj.core.groups.Tuple.tuple(managerId, "CONTRACT_DEPOSIT_SETTLED"),
+            org.assertj.core.groups.Tuple.tuple(adminId, "CONTRACT_DEPOSIT_SETTLED"));
   }
 }

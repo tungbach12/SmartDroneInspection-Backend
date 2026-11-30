@@ -55,16 +55,36 @@ public class InspectionFinanceSettingsService {
       BigDecimal vatRate,
       BigDecimal tncnRate,
       BigDecimal tncnThresholdAmount) {
+    return updateSettings(actorId, commissionRate, vatRate, tncnRate, tncnThresholdAmount, null);
+  }
+
+  @Transactional
+  public InspectionFinanceSettingsResponse updateSettings(
+      UUID actorId,
+      BigDecimal commissionRate,
+      BigDecimal vatRate,
+      BigDecimal tncnRate,
+      BigDecimal tncnThresholdAmount,
+      BigDecimal depositRate) {
     requireAdmin(actorId);
     InspectionFinanceSettings settings = repository.findCurrentSettings().orElse(null);
     if (settings == null) {
       settings =
           new InspectionFinanceSettings(
-              commissionRate, vatRate, tncnRate, tncnThresholdAmount, actorId);
+              commissionRate, vatRate, tncnRate, tncnThresholdAmount, depositRate, actorId);
     } else {
-      settings.updateRates(commissionRate, vatRate, tncnRate, tncnThresholdAmount, actorId);
+      settings.updateRates(
+          commissionRate, vatRate, tncnRate, tncnThresholdAmount, depositRate, actorId);
     }
     return InspectionFinanceSettingsResponse.from(repository.saveAndFlush(settings));
+  }
+
+  @Transactional(readOnly = true)
+  public BigDecimal getCurrentDepositRate() {
+    return repository
+        .findCurrentSettings()
+        .map(InspectionFinanceSettings::getDepositRate)
+        .orElse(InspectionFinanceSettings.DEFAULT_DEPOSIT_RATE);
   }
 
   @Transactional(readOnly = true)

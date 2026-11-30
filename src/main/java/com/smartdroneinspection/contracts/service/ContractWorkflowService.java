@@ -16,6 +16,8 @@ import com.smartdroneinspection.contracts.api.dto.request.IssueServiceQuoteReque
 import com.smartdroneinspection.contracts.api.dto.request.ReconcileRefundAllocationRequest;
 import com.smartdroneinspection.contracts.api.dto.request.RecordInspectorReceivableRecoveryRequest;
 import com.smartdroneinspection.contracts.api.dto.request.RecordOccurrencePayoutRequest;
+import com.smartdroneinspection.contracts.api.dto.response.ContractDepositHistoryItemResponse;
+import com.smartdroneinspection.contracts.api.dto.response.ContractDepositPolicyResponse;
 import com.smartdroneinspection.contracts.api.dto.response.FinanceHistoryItemResponse;
 import com.smartdroneinspection.contracts.api.dto.response.FinanceHistoryPageResponse;
 import com.smartdroneinspection.contracts.api.dto.response.ManagerFinanceHistoryResponse;
@@ -39,6 +41,7 @@ import com.smartdroneinspection.contracts.domain.ServiceRequestMessageAttachment
 import com.smartdroneinspection.contracts.domain.ServiceRequestOccurrence;
 import com.smartdroneinspection.contracts.domain.ServiceRequestOccurrence.OccurrencePaymentStatus;
 import com.smartdroneinspection.contracts.domain.ServiceRequestQuote;
+import com.smartdroneinspection.contracts.events.ContractDepositSettledEvent;
 import com.smartdroneinspection.contracts.events.CustomerReportAcceptedEvent;
 import com.smartdroneinspection.contracts.events.InspectorPayoutSettledEvent;
 import com.smartdroneinspection.contracts.events.InspectorReceivableRecoveryEvent;
@@ -500,6 +503,18 @@ public class ContractWorkflowService
   public ServiceRequestSchedulingPolicyResponse getSchedulingPolicy(UUID actorId) {
     requireActor(actorId, null);
     return new ServiceRequestSchedulingPolicyResponse(resolveServiceRequestLeadDays());
+  }
+
+  @Transactional(readOnly = true)
+  public ContractDepositPolicyResponse getDepositPolicy(UUID actorId) {
+    requireActor(actorId, null);
+    return new ContractDepositPolicyResponse(resolveCurrentDepositRate());
+  }
+
+  private BigDecimal resolveCurrentDepositRate() {
+    return financeSettingsService != null
+        ? financeSettingsService.getCurrentDepositRate()
+        : InspectionFinanceSettings.DEFAULT_DEPOSIT_RATE;
   }
 
   private int resolveServiceRequestLeadDays() {
@@ -1234,6 +1249,7 @@ public class ContractWorkflowService
       requests.saveAndFlush(request);
       recordAcceptedQuoteAudit(actor, request, quote);
       materializeOccurrences(request, quote);
+      initializeRequestDepositTerms(request, quote);
     } catch (IllegalStateException exception) {
       throw failure(HttpStatus.CONFLICT, "QUOTE_ACCEPTANCE_INVALID", exception.getMessage());
     }
@@ -1276,6 +1292,10 @@ public class ContractWorkflowService
 
     try {
       request.recordSignedContract(objectKey);
+      ServiceRequestQuote acceptedQuote = quotes.findByRequestId(request.getId()).orElse(null);
+      if (request.getDepositAmount() == null && acceptedQuote != null) {
+        initializeRequestDepositTerms(request, acceptedQuote);
+      }
       requests.saveAndFlush(request);
     } catch (RuntimeException exception) {
       try {
@@ -1359,10 +1379,12 @@ public class ContractWorkflowService
 
     try {
       request.recordSignedContract(objectKey);
-      requests.saveAndFlush(request);
-
       ServiceRequestQuote acceptedQuote = quotes.findByRequestId(request.getId()).orElse(null);
       materializeOccurrences(request, acceptedQuote);
+      if (request.getDepositAmount() == null && acceptedQuote != null) {
+        initializeRequestDepositTerms(request, acceptedQuote);
+      }
+      requests.saveAndFlush(request);
     } catch (RuntimeException exception) {
       try {
         store.delete(objectKey);
@@ -1442,11 +1464,11 @@ public class ContractWorkflowService
           "OCCURRENCE_CONTRACT_REQUIRED",
           "Service request must have a signed contract attached before assignment");
     }
-    if (!occurrence.isDepositPaid()) {
+    if (!request.isDepositPaid() && !occurrence.isDepositPaid()) {
       throw failure(
           HttpStatus.CONFLICT,
           "DEPOSIT_REQUIRED",
-          "Customer must pay the 30% deposit before this occurrence can be dispatched");
+          "Contract deposit must be confirmed before assigning an Inspector");
     }
 
     Map<String, Object> acceptedSnapshot = request.getAcceptedTermsSnapshot();
@@ -1751,6 +1773,11 @@ public class ContractWorkflowService
     }
     String cleanReason = reason != null && !reason.isBlank() ? reason.trim() : null;
     cancelSingleOccurrence(manager.id(), occurrence, cleanReason);
+    List<ServiceRequestOccurrence> allOccurrences =
+        occurrences.findByRequestIdOrderByOccurrenceIndexAsc(requestId);
+    if (request.syncStatusAfterOccurrenceCancellation(allOccurrences)) {
+      requests.saveAndFlush(request);
+    }
     if (cleanReason != null) {
       messages.saveAndFlush(
           new ServiceRequestMessage(
@@ -2247,7 +2274,27 @@ public class ContractWorkflowService
                           counterpartyName);
                 })
             .toList();
-    return FinanceHistoryPageResponse.of(content, result.getTotalElements(), page, size);
+    List<ContractDepositHistoryItemResponse> contractDeposits =
+        customer && requests != null
+            ? requests
+                .findByOwnerCustomerIdAndDepositStatusOrderByDepositConfirmedAtDesc(
+                    actor.ownerCustomerId(), ServiceRequest.DepositStatus.PAID)
+                .stream()
+                .filter(
+                    req -> req.getDepositAmount() != null && req.getDepositAmount().signum() > 0)
+                .map(
+                    req -> {
+                      String assetName =
+                          req.getAssetId() != null && assets != null
+                              ? assets.findById(req.getAssetId()).map(Asset::getName).orElse(null)
+                              : null;
+                      return ContractDepositHistoryItemResponse.from(
+                          req, assetName, actor.fullName());
+                    })
+                .toList()
+            : List.of();
+    return FinanceHistoryPageResponse.of(
+        content, result.getTotalElements(), page, size, contractDeposits);
   }
 
   @Transactional(readOnly = true)
@@ -2355,7 +2402,36 @@ public class ContractWorkflowService
             .toList();
 
     Map<UUID, String> customerAvatarUrls = new HashMap<>();
+    List<ContractDepositHistoryItemResponse> contractDeposits = List.of();
     if (!payoutsScope) {
+      if (requests != null) {
+        contractDeposits =
+            requests
+                .findByDepositStatusOrderByDepositConfirmedAtDesc(ServiceRequest.DepositStatus.PAID)
+                .stream()
+                .filter(
+                    req -> req.getDepositAmount() != null && req.getDepositAmount().signum() > 0)
+                .map(
+                    req -> {
+                      UUID assetId = req.getAssetId();
+                      String assetName =
+                          assetId != null && assets != null
+                              ? assetNameCache.computeIfAbsent(
+                                  assetId,
+                                  id -> assets.findById(id).map(Asset::getName).orElse(null))
+                              : null;
+                      UUID customerId = req.getOwnerCustomerId();
+                      UserAccess.ActiveUser customer =
+                          customerId != null
+                              ? customerCache
+                                  .computeIfAbsent(customerId, users::findActiveUser)
+                                  .orElse(null)
+                              : null;
+                      return ContractDepositHistoryItemResponse.from(
+                          req, assetName, customer != null ? customer.fullName() : null);
+                    })
+                .toList();
+      }
       customerCache.forEach(
           (id, customer) ->
               customer
@@ -2364,7 +2440,13 @@ public class ContractWorkflowService
                   .ifPresent(url -> customerAvatarUrls.put(id, url)));
     }
     return new ManagerFinanceHistoryResponse(
-        summary, content, customerAvatarUrls, pageResult.getTotalElements(), page, size);
+        summary,
+        content,
+        customerAvatarUrls,
+        pageResult.getTotalElements(),
+        page,
+        size,
+        contractDeposits);
   }
 
   /** Manager financial breakdown detail for a single revenue-paid or payout-eligible occurrence. */
@@ -2581,7 +2663,8 @@ public class ContractWorkflowService
   }
 
   /**
-   * Webhook applies verified Sepay online payment to an occurrence (30% deposit or 70% balance).
+   * Webhook applies verified Sepay online payment to a contract deposit or occurrence (30% deposit
+   * or final balance).
    */
   @Transactional
   public void applySepayWebhookPayment(long orderCode, long amount, String reference) {
@@ -2609,15 +2692,21 @@ public class ContractWorkflowService
       return;
     }
 
-    ServiceRequestOccurrence occurrence =
-        occurrences
-            .findWithLockByGatewayOrderCode(orderCode)
-            .orElseThrow(
-                () ->
-                    failure(
-                        HttpStatus.NOT_FOUND,
-                        "OCCURRENCE_NOT_FOUND",
-                        "Occurrence with orderCode " + orderCode + " not found"));
+    Optional<ServiceRequestOccurrence> occOpt =
+        occurrences.findWithLockByGatewayOrderCode(orderCode);
+    if (occOpt.isEmpty()) {
+      Optional<ServiceRequest> depositRequestOpt =
+          requests != null ? requests.findWithLockByDepositOrderCode(orderCode) : Optional.empty();
+      if (depositRequestOpt.isPresent()) {
+        applySepayWebhookDeposit(depositRequestOpt.get(), orderCode, amount, reference);
+        return;
+      }
+      throw failure(
+          HttpStatus.NOT_FOUND,
+          "OCCURRENCE_NOT_FOUND",
+          "Occurrence with orderCode " + orderCode + " not found");
+    }
+    ServiceRequestOccurrence occurrence = occOpt.get();
 
     if (occurrence.getPaymentStatus() == OccurrencePaymentStatus.PAID) {
       return; // Idempotent no-op
@@ -2647,6 +2736,366 @@ public class ContractWorkflowService
     markPayoutEligibleAfterCustomerPayment(occurrence);
     occurrences.saveAndFlush(occurrence);
     publishPaymentSettled(occurrence);
+  }
+
+  private void applySepayWebhookDeposit(
+      ServiceRequest request, long orderCode, long amount, String reference) {
+    if (request.isDepositPaid()) {
+      return;
+    }
+    if (!request.hasSignedContract() || !"SEPAY".equalsIgnoreCase(request.getDepositMethod())) {
+      throw failure(
+          HttpStatus.CONFLICT, "PAYMENT_NOT_PAYABLE", "Contract is not awaiting a Sepay deposit");
+    }
+    if (request.getDepositAmount() == null
+        || request.getDepositAmount().compareTo(BigDecimal.valueOf(amount)) != 0) {
+      throw failure(
+          HttpStatus.BAD_REQUEST,
+          "PAYMENT_AMOUNT_MISMATCH",
+          "Payment amount "
+              + amount
+              + " does not match agreed contract deposit "
+              + request.getDepositAmount());
+    }
+    String paymentRef =
+        (reference != null && !reference.isBlank()) ? reference.trim() : ("SEPAY-" + orderCode);
+    request.confirmOnlineDeposit(paymentRef, request.getDepositAmount(), "SEPAY");
+    requests.saveAndFlush(request);
+    allocateDepositAcrossOccurrences(request);
+    publishContractDepositSettled(request);
+  }
+
+  /** Customer or assigned Manager initiates Sepay VietQR checkout for the contract deposit. */
+  @Transactional
+  public SepayPaymentLinkResponse createDepositSepayLink(UUID actorId, UUID requestId) {
+    UserAccess.ActiveUser actor = requireActor(actorId, null);
+    ServiceRequest request = requireRequestForActor(actor, requestId);
+    if (actor.hasRole(Roles.ADMIN)) {
+      throw forbidden();
+    }
+    if (actor.hasRole(Roles.MANAGER)) {
+      requireAssignedManager(request, actor);
+    } else if (!actor.hasRole(Roles.CUSTOMER)
+        || actor.ownerCustomerId() == null
+        || !actor.ownerCustomerId().equals(request.getOwnerCustomerId())) {
+      throw forbidden();
+    }
+    if (!request.hasSignedContract()
+        || (request.getStatus() != ServiceRequest.ServiceRequestStatus.CONTRACT_SIGNED
+            && request.getStatus() != ServiceRequest.ServiceRequestStatus.ASSIGNED)) {
+      throw failure(
+          HttpStatus.CONFLICT,
+          "CONTRACT_REQUIRED",
+          "Signed contract must be uploaded before deposit payment");
+    }
+    ensureDepositInitialized(request);
+    if (request.isDepositPaid()) {
+      long existingOrderCode =
+          request.getDepositOrderCode() != null ? request.getDepositOrderCode() : 0L;
+      long paidAmount =
+          request.getDepositAmount() != null ? request.getDepositAmount().longValue() : 0L;
+      return new SepayPaymentLinkResponse(
+          existingOrderCode,
+          null,
+          "SDI" + existingOrderCode,
+          paidAmount,
+          String.valueOf(existingOrderCode));
+    }
+    long amount = toGatewayAmountVnd(request.getDepositAmount());
+    long orderCode;
+    if (request.getDepositOrderCode() != null && request.getDepositOrderCode() > 0) {
+      if ("VNPAY".equalsIgnoreCase(request.getDepositMethod())) {
+        request.clearUnpaidDepositOrder(request.getDepositOrderCode(), "VNPAY");
+        orderCode = generateUniqueGatewayOrderCode();
+      } else if (!"SEPAY".equalsIgnoreCase(request.getDepositMethod())) {
+        throw failure(
+            HttpStatus.CONFLICT,
+            "PAYMENT_ORDER_ALREADY_OPEN",
+            "An unpaid deposit order exists with another gateway.");
+      } else {
+        orderCode = request.getDepositOrderCode();
+      }
+    } else {
+      orderCode = generateUniqueGatewayOrderCode();
+    }
+    String description = "SDI DEP " + request.getId().toString().substring(0, 8).toUpperCase();
+    SepayGateway.SepayPaymentLink link =
+        sepayGateway.createPaymentLink(orderCode, amount, description, null, null, null);
+    request.assignDepositSepayOrder(orderCode);
+    requests.saveAndFlush(request);
+    return new SepayPaymentLinkResponse(
+        orderCode, link.checkoutUrl(), link.qrCode(), amount, link.paymentLinkId());
+  }
+
+  /** Customer or assigned Manager initiates VNPay checkout for the contract deposit. */
+  @Transactional
+  public VnPayPaymentLinkResponse createDepositVnPayLink(
+      UUID actorId, UUID requestId, String clientIp, boolean mobileClient) {
+    UserAccess.ActiveUser actor = requireActor(actorId, null);
+    ServiceRequest request = requireRequestForActor(actor, requestId);
+    if (actor.hasRole(Roles.ADMIN)) {
+      throw forbidden();
+    }
+    if (actor.hasRole(Roles.MANAGER)) {
+      requireAssignedManager(request, actor);
+    } else if (!actor.hasRole(Roles.CUSTOMER)
+        || actor.ownerCustomerId() == null
+        || !actor.ownerCustomerId().equals(request.getOwnerCustomerId())) {
+      throw forbidden();
+    }
+    if (!request.hasSignedContract()
+        || (request.getStatus() != ServiceRequest.ServiceRequestStatus.CONTRACT_SIGNED
+            && request.getStatus() != ServiceRequest.ServiceRequestStatus.ASSIGNED)) {
+      throw failure(
+          HttpStatus.CONFLICT,
+          "CONTRACT_REQUIRED",
+          "Signed contract must be uploaded before deposit payment");
+    }
+    ensureDepositInitialized(request);
+    if (request.isDepositPaid()) {
+      long existingOrderCode =
+          request.getDepositOrderCode() != null ? request.getDepositOrderCode() : 0L;
+      long paidAmount =
+          request.getDepositAmount() != null ? request.getDepositAmount().longValue() : 0L;
+      return new VnPayPaymentLinkResponse(
+          existingOrderCode, null, paidAmount, String.valueOf(existingOrderCode));
+    }
+    long amount = toGatewayAmountVnd(request.getDepositAmount());
+    if (request.getDepositOrderCode() != null && request.getDepositOrderCode() > 0) {
+      String existingMethod = request.getDepositMethod();
+      if ("SEPAY".equalsIgnoreCase(existingMethod) || "VNPAY".equalsIgnoreCase(existingMethod)) {
+        request.clearUnpaidDepositOrder(request.getDepositOrderCode(), existingMethod);
+      } else {
+        throw failure(
+            HttpStatus.CONFLICT,
+            "PAYMENT_ORDER_ALREADY_OPEN",
+            "An unpaid deposit order exists with another gateway.");
+      }
+    }
+    long orderCode = generateUniqueGatewayOrderCode();
+    String description = "Dat coc hop dong SDI DEP ma " + orderCode;
+    String returnUrl =
+        vnPayGateway.resolveDepositReturnUrl(requestId.toString(), orderCode, mobileClient);
+    VnPayGateway.VnPayPaymentLink link =
+        vnPayGateway.createPaymentUrl(orderCode, amount, description, clientIp, returnUrl);
+    request.assignDepositVnPayOrder(orderCode);
+    requests.saveAndFlush(request);
+    return new VnPayPaymentLinkResponse(
+        link.orderCode(), link.checkoutUrl(), link.amount(), link.txnRef());
+  }
+
+  /** Clears an unpaid online deposit order so the payer can restart or switch channels. */
+  @Transactional
+  public ServiceRequestResponse cancelUnpaidDepositOrder(UUID actorId, UUID requestId) {
+    UserAccess.ActiveUser actor = requireActor(actorId, null);
+    ServiceRequest request = requireRequestForActor(actor, requestId);
+    if (actor.hasRole(Roles.ADMIN)) {
+      throw forbidden();
+    }
+    if (actor.hasRole(Roles.MANAGER)) {
+      requireAssignedManager(request, actor);
+    } else if (!actor.hasRole(Roles.CUSTOMER)
+        || actor.ownerCustomerId() == null
+        || !actor.ownerCustomerId().equals(request.getOwnerCustomerId())) {
+      throw forbidden();
+    }
+    if (request.isDepositPaid()) {
+      throw failure(
+          HttpStatus.CONFLICT, "DEPOSIT_ALREADY_PAID", "Contract deposit has already been settled");
+    }
+    request.clearAnyUnpaidDepositOrder();
+    requests.saveAndFlush(request);
+    return toResponse(request);
+  }
+
+  /**
+   * Scoped view/download of official contract deposit transaction proof (PDF receipt generated from
+   * verified gateway state, or legacy stored proof in private MinIO if recorded).
+   */
+  @Transactional(readOnly = true)
+  public DownloadedContract openDepositReceipt(UUID actorId, UUID requestId) {
+    UserAccess.ActiveUser actor = requireActor(actorId, null);
+    ServiceRequest request;
+    if (actor.hasRole(Roles.ADMIN)) {
+      request =
+          requests
+              .findById(requestId)
+              .orElseThrow(
+                  () -> failure(HttpStatus.NOT_FOUND, REQUEST_NOT_FOUND, REQUEST_NOT_FOUND_DETAIL));
+    } else {
+      request = requireRequestForActor(actor, requestId);
+      if (actor.hasRole(Roles.MANAGER)) {
+        requireAssignedManager(request, actor);
+      } else if (!actor.hasRole(Roles.CUSTOMER)
+          || actor.ownerCustomerId() == null
+          || !actor.ownerCustomerId().equals(request.getOwnerCustomerId())) {
+        throw forbidden();
+      }
+    }
+    if (!request.isDepositPaid()) {
+      throw failure(
+          HttpStatus.NOT_FOUND,
+          "DEPOSIT_RECEIPT_NOT_FOUND",
+          "Contract deposit receipt is available after payment is confirmed");
+    }
+    if (request.hasDepositReceipt()) {
+      EvidenceObjectStore store = objectStore.orElse(null);
+      if (store != null) {
+        try {
+          InputStream stream = store.open(request.getDepositReceiptObjectKey());
+          return new DownloadedContract(
+              request.getDepositReceiptFileName(),
+              request.getDepositReceiptContentType(),
+              request.getDepositReceiptSizeBytes(),
+              stream);
+        } catch (IOException ignored) {
+          // Fall back to rendering the official PDF receipt from stored deposit state
+        }
+      }
+    }
+    String assetLabel =
+        assets
+            .findById(request.getAssetId())
+            .map(asset -> asset.getName() + " (" + asset.getCode() + ")")
+            .orElse(request.getAssetId().toString());
+    String customerLabel =
+        users
+            .findActiveUser(request.getOwnerCustomerId())
+            .map(UserAccess.ActiveUser::fullName)
+            .filter(StringUtils::hasText)
+            .orElse(request.getOwnerCustomerId().toString());
+    List<ServiceRequestOccurrence> requestOccurrences =
+        occurrences.findByRequestIdOrderByOccurrenceIndexAsc(request.getId());
+    int activeCount =
+        (int)
+            requestOccurrences.stream()
+                .filter(
+                    occ -> occ.getStatus() != ServiceRequestOccurrence.OccurrenceStatus.CANCELLED)
+                .count();
+    ServiceRequestQuote quote = quotes.findByRequestId(request.getId()).orElse(null);
+    BigDecimal totalContract = computeTotalContractAmount(request, requestOccurrences, quote);
+    try {
+      byte[] pdfBytes =
+          ContractDepositReceiptRenderer.render(
+              request, assetLabel, customerLabel, totalContract, Math.max(1, activeCount));
+      String fileName = ContractDepositReceiptRenderer.defaultFileName(request);
+      return new DownloadedContract(
+          fileName, "application/pdf", (long) pdfBytes.length, new ByteArrayInputStream(pdfBytes));
+    } catch (IOException exception) {
+      throw failure(
+          HttpStatus.INTERNAL_SERVER_ERROR,
+          "DEPOSIT_RECEIPT_RENDER_FAILED",
+          "Unable to render contract deposit receipt PDF");
+    }
+  }
+
+  private void ensureDepositInitialized(ServiceRequest request) {
+    if (request.getDepositAmount() != null) {
+      return;
+    }
+    ServiceRequestQuote quote = quotes.findByRequestId(request.getId()).orElse(null);
+    initializeRequestDepositTerms(request, quote);
+    requests.saveAndFlush(request);
+  }
+
+  private void initializeRequestDepositTerms(ServiceRequest request, ServiceRequestQuote quote) {
+    List<ServiceRequestOccurrence> requestOccurrences =
+        occurrences.findByRequestIdOrderByOccurrenceIndexAsc(request.getId());
+    BigDecimal totalContractAmount = computeTotalContractAmount(request, requestOccurrences, quote);
+    if (totalContractAmount.signum() <= 0) {
+      return;
+    }
+    request.initializeDepositTerms(resolveCurrentDepositRate(), totalContractAmount);
+    if (request.isDepositPaid()) {
+      allocateDepositAcrossOccurrences(request);
+    }
+  }
+
+  private BigDecimal computeTotalContractAmount(
+      ServiceRequest request,
+      List<ServiceRequestOccurrence> requestOccurrences,
+      ServiceRequestQuote quote) {
+    BigDecimal totalContractAmount = BigDecimal.ZERO;
+    for (ServiceRequestOccurrence occ : requestOccurrences) {
+      if (occ.getStatus() != ServiceRequestOccurrence.OccurrenceStatus.CANCELLED
+          && occ.getTotalPrice() != null) {
+        totalContractAmount = totalContractAmount.add(occ.getTotalPrice());
+      }
+    }
+    if (totalContractAmount.signum() <= 0 && quote != null && quote.getEffectivePrice() != null) {
+      int activeCount =
+          requestOccurrences.isEmpty()
+              ? (request.getRequestType() == RequestType.RECURRING
+                      && request.getOccurrenceCount() != null
+                  ? request.getOccurrenceCount()
+                  : 1)
+              : (int)
+                  requestOccurrences.stream()
+                      .filter(
+                          occ ->
+                              occ.getStatus()
+                                  != ServiceRequestOccurrence.OccurrenceStatus.CANCELLED)
+                      .count();
+      totalContractAmount =
+          quote.getEffectivePrice().multiply(BigDecimal.valueOf(Math.max(1, activeCount)));
+    }
+    return totalContractAmount;
+  }
+
+  private void allocateDepositAcrossOccurrences(ServiceRequest request) {
+    if (request.getDepositAmount() == null) {
+      return;
+    }
+    List<ServiceRequestOccurrence> activeOccurrences =
+        occurrences.findByRequestIdOrderByOccurrenceIndexAsc(request.getId()).stream()
+            .filter(occ -> occ.getStatus() != ServiceRequestOccurrence.OccurrenceStatus.CANCELLED)
+            .toList();
+    if (activeOccurrences.isEmpty()) {
+      return;
+    }
+    BigDecimal depositTotal = request.getDepositAmount();
+    BigDecimal rate = request.getDepositRate();
+    BigDecimal allocatedSoFar = BigDecimal.ZERO;
+    for (int i = 0; i < activeOccurrences.size(); i++) {
+      ServiceRequestOccurrence occ = activeOccurrences.get(i);
+      BigDecimal share;
+      if (i == activeOccurrences.size() - 1) {
+        share = depositTotal.subtract(allocatedSoFar).max(BigDecimal.ZERO);
+      } else if (occ.getTotalPrice() != null && occ.getTotalPrice().signum() > 0) {
+        share =
+            occ.getTotalPrice()
+                .multiply(rate)
+                .divide(BigDecimal.valueOf(100), 0, java.math.RoundingMode.HALF_UP);
+        if (allocatedSoFar.add(share).compareTo(depositTotal) > 0) {
+          share = depositTotal.subtract(allocatedSoFar).max(BigDecimal.ZERO);
+        }
+      } else {
+        share =
+            depositTotal.divide(
+                BigDecimal.valueOf(activeOccurrences.size()), 0, java.math.RoundingMode.HALF_UP);
+      }
+      allocatedSoFar = allocatedSoFar.add(share);
+      occ.allocateDeposit(share);
+    }
+    occurrences.saveAll(activeOccurrences);
+    occurrences.flush();
+  }
+
+  private void publishContractDepositSettled(ServiceRequest request) {
+    if (events == null || request == null || request.getId() == null) {
+      return;
+    }
+    events.publishEvent(
+        new ContractDepositSettledEvent(
+            request.getId(),
+            request.getOwnerCustomerId(),
+            request.getAssignedManagerId(),
+            request.getDescription(),
+            request.getDepositAmount(),
+            request.getDepositRate(),
+            request.getDepositMethod(),
+            request.getDepositReference(),
+            Instant.now()));
   }
 
   /** Customer creates a signed VNPay checkout URL for an occurrence awaiting payment. */
@@ -2753,7 +3202,19 @@ public class ContractWorkflowService
   public boolean releaseVnPayOrderAfterFailure(long orderCode) {
     Optional<ServiceRequestOccurrence> opt = occurrences.findWithLockByGatewayOrderCode(orderCode);
     if (opt.isEmpty()) {
-      return false;
+      Optional<ServiceRequest> depositOpt =
+          requests != null ? requests.findWithLockByDepositOrderCode(orderCode) : Optional.empty();
+      if (depositOpt.isEmpty()) {
+        return false;
+      }
+      ServiceRequest depositRequest = depositOpt.get();
+      if (depositRequest.isDepositPaid()
+          || !"VNPAY".equalsIgnoreCase(depositRequest.getDepositMethod())) {
+        return false;
+      }
+      depositRequest.clearUnpaidDepositOrder(orderCode, "VNPAY");
+      requests.saveAndFlush(depositRequest);
+      return true;
     }
     ServiceRequestOccurrence occurrence = opt.get();
     if (occurrence.getPaymentStatus() != OccurrencePaymentStatus.PAYMENT_DUE
@@ -2775,7 +3236,8 @@ public class ContractWorkflowService
       long randomPart = ORDER_CODE_RANDOM.nextInt(1_000);
       long candidate = 1_000_000_000L + timePart + randomPart;
       if (occurrences.findByGatewayOrderCode(candidate).isEmpty()
-          && occurrences.findByPayoutOrderCode(candidate).isEmpty()) {
+          && occurrences.findByPayoutOrderCode(candidate).isEmpty()
+          && (requests == null || requests.findByDepositOrderCode(candidate).isEmpty())) {
         return candidate;
       }
     }
@@ -2791,7 +3253,8 @@ public class ContractWorkflowService
       long randomPart = ORDER_CODE_RANDOM.nextInt(1_000);
       long candidate = 2_000_000_000L + timePart + randomPart;
       if (occurrences.findByPayoutOrderCode(candidate).isEmpty()
-          && occurrences.findByGatewayOrderCode(candidate).isEmpty()) {
+          && occurrences.findByGatewayOrderCode(candidate).isEmpty()
+          && (requests == null || requests.findByDepositOrderCode(candidate).isEmpty())) {
         return candidate;
       }
     }
@@ -2837,14 +3300,26 @@ public class ContractWorkflowService
     NOT_FOUND
   }
 
-  public record VnPayApplyResult(VnPayApplyStatus status, String inspectionId) {}
+  public record VnPayApplyResult(
+      VnPayApplyStatus status, String inspectionId, String depositRequestId) {
+    public VnPayApplyResult(VnPayApplyStatus status, String inspectionId) {
+      this(status, inspectionId, null);
+    }
+  }
 
-  /** Applies verified VNPay Return/IPN payment notification to an occurrence. */
+  /**
+   * Applies verified VNPay Return/IPN payment notification to an occurrence or contract deposit.
+   */
   @Transactional
   public VnPayApplyResult applyVnPayPayment(long orderCode, long amountVnd, String transactionNo) {
     Optional<ServiceRequestOccurrence> opt = occurrences.findWithLockByGatewayOrderCode(orderCode);
     if (opt.isEmpty()) {
-      return new VnPayApplyResult(VnPayApplyStatus.NOT_FOUND, null);
+      Optional<ServiceRequest> depositOpt =
+          requests != null ? requests.findWithLockByDepositOrderCode(orderCode) : Optional.empty();
+      if (depositOpt.isPresent()) {
+        return applyVnPayDeposit(depositOpt.get(), orderCode, amountVnd, transactionNo);
+      }
+      return new VnPayApplyResult(VnPayApplyStatus.NOT_FOUND, null, null);
     }
     ServiceRequestOccurrence occurrence = opt.get();
     String inspectionId =
@@ -2877,6 +3352,30 @@ public class ContractWorkflowService
     return new VnPayApplyResult(VnPayApplyStatus.CONFIRMED, inspectionId);
   }
 
+  private VnPayApplyResult applyVnPayDeposit(
+      ServiceRequest request, long orderCode, long amountVnd, String transactionNo) {
+    String depositRequestId = request.getId().toString();
+    if (request.getDepositAmount() == null
+        || request.getDepositAmount().compareTo(BigDecimal.valueOf(amountVnd)) != 0) {
+      return new VnPayApplyResult(VnPayApplyStatus.AMOUNT_MISMATCH, null, depositRequestId);
+    }
+    if (request.isDepositPaid()) {
+      return new VnPayApplyResult(VnPayApplyStatus.ALREADY_CONFIRMED, null, depositRequestId);
+    }
+    if (!request.hasSignedContract() || !"VNPAY".equalsIgnoreCase(request.getDepositMethod())) {
+      return new VnPayApplyResult(VnPayApplyStatus.NOT_PAYABLE, null, depositRequestId);
+    }
+    String paymentRef =
+        (transactionNo != null && !transactionNo.isBlank())
+            ? ("VNPAY-" + transactionNo.trim())
+            : ("VNPAY-" + orderCode);
+    request.confirmOnlineDeposit(paymentRef, request.getDepositAmount(), "VNPAY");
+    requests.saveAndFlush(request);
+    allocateDepositAcrossOccurrences(request);
+    publishContractDepositSettled(request);
+    return new VnPayApplyResult(VnPayApplyStatus.CONFIRMED, null, depositRequestId);
+  }
+
   @Transactional(readOnly = true)
   public Optional<String> findInspectionIdByOrderCode(long orderCode) {
     return occurrences
@@ -2884,6 +3383,51 @@ public class ContractWorkflowService
         .map(ServiceRequestOccurrence::getInspectionId)
         .filter(java.util.Objects::nonNull)
         .map(UUID::toString);
+  }
+
+  @Transactional(readOnly = true)
+  public Optional<String> findDepositRequestIdByOrderCode(long orderCode) {
+    if (requests == null) {
+      return Optional.empty();
+    }
+    return requests
+        .findByDepositOrderCode(orderCode)
+        .map(ServiceRequest::getId)
+        .map(UUID::toString);
+  }
+
+  /**
+   * Sandbox/dev helper to simulate Sepay deposit webhook settlement, mirroring occurrence mock-pay.
+   */
+  @Transactional
+  public ServiceRequestResponse mockConfirmDepositSepayPayment(UUID actorId, UUID requestId) {
+    UserAccess.ActiveUser actor = requireActor(actorId, null);
+    ServiceRequest request = requireRequestForActor(actor, requestId);
+    if (actor.hasRole(Roles.ADMIN)) {
+      throw forbidden();
+    }
+    if (actor.hasRole(Roles.MANAGER)) {
+      requireAssignedManager(request, actor);
+    } else if (!actor.hasRole(Roles.CUSTOMER)
+        || actor.ownerCustomerId() == null
+        || !actor.ownerCustomerId().equals(request.getOwnerCustomerId())) {
+      throw forbidden();
+    }
+    if (request.isDepositPaid()) {
+      return toResponse(request);
+    }
+    if (!request.hasSignedContract()
+        || !"SEPAY".equalsIgnoreCase(request.getDepositMethod())
+        || request.getDepositOrderCode() == null) {
+      throw failure(
+          HttpStatus.CONFLICT, "PAYMENT_NOT_PAYABLE", "Contract is not awaiting a Sepay deposit");
+    }
+    String paymentRef = "SEPAY-MOCK-" + request.getDepositOrderCode();
+    request.confirmOnlineDeposit(paymentRef, request.getDepositAmount(), "SEPAY");
+    requests.saveAndFlush(request);
+    allocateDepositAcrossOccurrences(request);
+    publishContractDepositSettled(request);
+    return toResponse(request);
   }
 
   @Override
@@ -3847,43 +4391,51 @@ public class ContractWorkflowService
   }
 
   private byte[] validateAndExtractFile(MultipartFile file) {
+    return validateUploadedDocument(
+        file,
+        ALLOWED_CONTRACT_TYPES,
+        "CONTRACT_FILE_INVALID",
+        "CONTRACT_TOO_LARGE",
+        "Signed contract",
+        "Only PDF, DOCX, JPEG, and PNG files are allowed");
+  }
+
+  private byte[] validateUploadedDocument(
+      MultipartFile file,
+      Set<String> allowedTypes,
+      String invalidCode,
+      String tooLargeCode,
+      String label,
+      String typeErrorMessage) {
     if (file == null || file.isEmpty()) {
-      throw failure(
-          HttpStatus.BAD_REQUEST, "CONTRACT_FILE_INVALID", "Signed contract file is required");
+      throw failure(HttpStatus.BAD_REQUEST, invalidCode, label + " file is required");
     }
     String contentType =
         file.getContentType() == null
             ? ""
             : file.getContentType().toLowerCase(java.util.Locale.ROOT);
-    if (!ALLOWED_CONTRACT_TYPES.contains(contentType)) {
-      throw failure(
-          HttpStatus.UNSUPPORTED_MEDIA_TYPE,
-          "CONTRACT_FILE_INVALID",
-          "Only PDF, DOCX, JPEG, and PNG files are allowed");
+    if (!allowedTypes.contains(contentType)) {
+      throw failure(HttpStatus.UNSUPPORTED_MEDIA_TYPE, invalidCode, typeErrorMessage);
     }
     if (file.getSize() > MAX_CONTRACT_SIZE_BYTES) {
       throw failure(
           HttpStatus.PAYLOAD_TOO_LARGE,
-          "CONTRACT_TOO_LARGE",
-          "Maximum signed contract size is 10 MB");
+          tooLargeCode,
+          "Maximum " + label.toLowerCase(java.util.Locale.ROOT) + " size is 10 MB");
     }
     byte[] content;
     try {
       content = file.getBytes();
     } catch (IOException exception) {
-      throw failure(
-          HttpStatus.BAD_REQUEST, "CONTRACT_FILE_INVALID", "The signed contract could not be read");
+      throw failure(HttpStatus.BAD_REQUEST, invalidCode, label + " file could not be read");
     }
     if (content.length == 0 || content.length > MAX_CONTRACT_SIZE_BYTES) {
-      throw failure(
-          HttpStatus.PAYLOAD_TOO_LARGE,
-          "CONTRACT_FILE_INVALID",
-          "The signed contract size is invalid");
+      throw failure(HttpStatus.PAYLOAD_TOO_LARGE, invalidCode, label + " size is invalid");
     }
     if (!hasExpectedSignature(content, contentType)) {
       throw failure(
           HttpStatus.BAD_REQUEST,
-          "CONTRACT_FILE_INVALID",
+          invalidCode,
           "Uploaded file content does not match its declared type");
     }
     return content;
@@ -4296,6 +4848,22 @@ public class ContractWorkflowService
         response.contractContentType(),
         response.contractSizeBytes(),
         response.contractUploadedAt(),
+        response.depositRate(),
+        response.depositStatus(),
+        response.depositAmount(),
+        response.depositMethod(),
+        response.depositOrderCode(),
+        response.depositReference(),
+        response.depositNote(),
+        response.depositReceiptFileName(),
+        response.depositConfirmedAt(),
+        response.depositRemittanceStatus(),
+        response.depositRemittanceReference(),
+        response.depositRemittanceNote(),
+        response.depositRemittanceFileName(),
+        response.depositRemittanceSubmittedAt(),
+        response.depositRemittanceReviewedAt(),
+        response.depositRemittanceRejectionReason(),
         response.createdAt(),
         response.currentQuote(),
         response.assignedManagerId(),
@@ -4392,6 +4960,17 @@ public class ContractWorkflowService
       byte[] signature = {(byte) 0x89, 'P', 'N', 'G', 13, 10, 26, 10};
       return bytes.length >= signature.length
           && java.util.Arrays.equals(java.util.Arrays.copyOf(bytes, signature.length), signature);
+    }
+    if ("image/webp".equals(contentType)) {
+      return bytes.length >= 12
+          && bytes[0] == 'R'
+          && bytes[1] == 'I'
+          && bytes[2] == 'F'
+          && bytes[3] == 'F'
+          && bytes[8] == 'W'
+          && bytes[9] == 'E'
+          && bytes[10] == 'B'
+          && bytes[11] == 'P';
     }
     return bytes.length >= 3
         && (bytes[0] & 0xff) == 0xff

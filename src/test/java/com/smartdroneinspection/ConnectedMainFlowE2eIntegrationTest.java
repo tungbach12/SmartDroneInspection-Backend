@@ -59,7 +59,14 @@ import tools.jackson.databind.ObjectMapper;
  *   -> MF4: Repair Candidate Intake, Work Order, Team Designation, Itemized Estimate, Work Logs, Completion Report, Independent Acceptance & Closure (CLOSED)
  * </pre>
  */
-@SpringBootTest
+@SpringBootTest(
+    properties = {
+      "app.payment.sepay.enabled=true",
+      "app.payment.sepay.api-key=test-sepay-api-key",
+      "app.payment.sepay.account-number=07723264801",
+      "app.payment.sepay.bank-name=MBBank",
+      "app.payment.sepay.account-holder=SMARTDRONE"
+    })
 @Import(TestcontainersConfiguration.class)
 class ConnectedMainFlowE2eIntegrationTest {
 
@@ -257,6 +264,18 @@ class ConnectedMainFlowE2eIntegrationTest {
                         "file", "signed.pdf", "application/pdf", "%PDF-e2e".getBytes()))
                 .with(principal(platformAdminId, "MANAGER")))
         .andExpect(status().isOk());
+    mockMvc
+        .perform(
+            post("/api/v1/contracts/requests/{requestId}/deposit/sepay-link", requestId)
+                .with(principal(platformAdminId, "MANAGER")))
+        .andExpect(status().isOk());
+    mockMvc
+        .perform(
+            post("/api/v1/contracts/requests/{requestId}/deposit/sepay/mock-pay", requestId)
+                .with(principal(platformAdminId, "MANAGER")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.depositStatus").value("PAID"))
+        .andExpect(jsonPath("$.data.depositMethod").value("SEPAY"));
 
     ServiceRequestOccurrence occurrence =
         occurrences.findByRequestIdOrderByOccurrenceIndexAsc(requestId).getFirst();

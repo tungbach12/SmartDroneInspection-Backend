@@ -45,6 +45,18 @@ public interface ServiceRequestRepository extends JpaRepository<ServiceRequest, 
 
   Optional<ServiceRequest> findByIdAndOwnerCustomerId(UUID id, UUID ownerCustomerId);
 
+  Optional<ServiceRequest> findByDepositOrderCode(Long depositOrderCode);
+
+  List<ServiceRequest> findByOwnerCustomerIdAndDepositStatusOrderByDepositConfirmedAtDesc(
+      UUID ownerCustomerId, ServiceRequest.DepositStatus depositStatus);
+
+  List<ServiceRequest> findByDepositStatusOrderByDepositConfirmedAtDesc(
+      ServiceRequest.DepositStatus depositStatus);
+
+  @Lock(LockModeType.PESSIMISTIC_WRITE)
+  @Query("select request from ServiceRequest request where request.depositOrderCode = :orderCode")
+  Optional<ServiceRequest> findWithLockByDepositOrderCode(@Param("orderCode") Long orderCode);
+
   @Lock(LockModeType.PESSIMISTIC_WRITE)
   @Query("select request from ServiceRequest request where request.id = :id")
   Optional<ServiceRequest> findWithLockById(@Param("id") UUID id);

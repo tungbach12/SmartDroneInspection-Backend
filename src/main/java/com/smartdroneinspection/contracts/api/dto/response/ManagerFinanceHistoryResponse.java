@@ -16,11 +16,23 @@ public record ManagerFinanceHistoryResponse(
     Map<UUID, String> customerAvatarUrls,
     long totalElements,
     int page,
-    int size) {
+    int size,
+    List<ContractDepositHistoryItemResponse> contractDeposits) {
 
   public ManagerFinanceHistoryResponse {
     content = content == null ? List.of() : List.copyOf(content);
-    customerAvatarUrls = Map.copyOf(customerAvatarUrls);
+    customerAvatarUrls = customerAvatarUrls == null ? Map.of() : Map.copyOf(customerAvatarUrls);
+    contractDeposits = contractDeposits == null ? List.of() : List.copyOf(contractDeposits);
+  }
+
+  public ManagerFinanceHistoryResponse(
+      ManagerFinanceSummary summary,
+      List<ManagerFinanceHistoryItem> content,
+      Map<UUID, String> customerAvatarUrls,
+      long totalElements,
+      int page,
+      int size) {
+    this(summary, content, customerAvatarUrls, totalElements, page, size, List.of());
   }
 
   public record ManagerFinanceSummary(

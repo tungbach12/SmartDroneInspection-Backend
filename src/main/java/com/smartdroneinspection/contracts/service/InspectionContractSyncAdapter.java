@@ -117,6 +117,17 @@ public class InspectionContractSyncAdapter
               try {
                 occurrence.syncCancelFromInspection();
                 occurrences.saveAndFlush(occurrence);
+                requests
+                    .findWithLockById(occurrence.getRequestId())
+                    .ifPresent(
+                        request -> {
+                          List<ServiceRequestOccurrence> allOccurrences =
+                              occurrences.findByRequestIdOrderByOccurrenceIndexAsc(
+                                  occurrence.getRequestId());
+                          if (request.syncStatusAfterOccurrenceCancellation(allOccurrences)) {
+                            requests.saveAndFlush(request);
+                          }
+                        });
               } catch (IllegalStateException ex) {
                 throw new BusinessException(
                     HttpStatus.CONFLICT, "OCCURRENCE_ALREADY_SETTLED", ex.getMessage());

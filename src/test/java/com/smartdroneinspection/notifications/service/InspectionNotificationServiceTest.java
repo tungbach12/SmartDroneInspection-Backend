@@ -100,14 +100,14 @@ class InspectionNotificationServiceTest {
     UUID inspectorId = UUID.randomUUID();
 
     ActiveUser user =
-        new ActiveUser(inspectorId, Set.of("INSPECTOR"), otherOrgId.toString(), "Inspector Test");
+        new ActiveUser(
+            inspectorId, Set.of("INSPECTOR"), "Inspector Test", "inspector@smartdrone.test");
     when(userAccess.findActiveUser(inspectorId)).thenReturn(Optional.of(user));
 
     service.recordInspectionAssignment(inspectionId, orgId, inspectorId, Instant.now());
 
-    // Assignment notification recipient is the inspector, not the organization; org no longer gates
-    // it.
-    verify(notificationRepository).saveAndFlush(any());
+    // Assignment notification recipients are both the assigned inspector and owning customer.
+    verify(notificationRepository, org.mockito.Mockito.times(2)).saveAndFlush(any());
   }
 
   @Test
@@ -130,11 +130,14 @@ class InspectionNotificationServiceTest {
     UUID orgId = UUID.randomUUID();
     UUID inspectorId = UUID.randomUUID();
     String key = "INSPECTION_ASSIGNED:" + inspectionId + ":" + inspectorId;
+    String customerKey = key + ":" + orgId;
 
     ActiveUser user =
-        new ActiveUser(inspectorId, Set.of("INSPECTOR"), orgId.toString(), "Inspector Test");
+        new ActiveUser(
+            inspectorId, Set.of("INSPECTOR"), "Inspector Test", "inspector@smartdrone.test");
     when(userAccess.findActiveUser(inspectorId)).thenReturn(Optional.of(user));
     when(notificationRepository.existsByDeduplicationKey(key)).thenReturn(true);
+    when(notificationRepository.existsByDeduplicationKey(customerKey)).thenReturn(true);
 
     service.recordInspectionAssignment(inspectionId, orgId, inspectorId, Instant.now());
 
@@ -148,26 +151,46 @@ class InspectionNotificationServiceTest {
     UUID inspectorId = UUID.randomUUID();
     Instant plannedStart = Instant.now().plus(1, ChronoUnit.DAYS);
     String key = "INSPECTION_ASSIGNED:" + inspectionId + ":" + inspectorId;
+    String customerKey = key + ":" + orgId;
 
     ActiveUser user =
-        new ActiveUser(inspectorId, Set.of("INSPECTOR"), orgId.toString(), "Inspector Test");
+        new ActiveUser(
+            inspectorId, Set.of("INSPECTOR"), "Inspector Test", "inspector@smartdrone.test");
     when(userAccess.findActiveUser(inspectorId)).thenReturn(Optional.of(user));
     when(notificationRepository.existsByDeduplicationKey(key)).thenReturn(false);
+    when(notificationRepository.existsByDeduplicationKey(customerKey)).thenReturn(false);
 
     service.recordInspectionAssignment(inspectionId, orgId, inspectorId, plannedStart);
 
     ArgumentCaptor<Notification> captor = ArgumentCaptor.forClass(Notification.class);
-    verify(notificationRepository).saveAndFlush(captor.capture());
+    verify(notificationRepository, org.mockito.Mockito.times(2)).saveAndFlush(captor.capture());
 
-    Notification saved = captor.getValue();
-    assertThat(saved.getRecipientUserId()).isEqualTo(inspectorId);
-    assertThat(saved.getEventType()).isEqualTo("INSPECTION_ASSIGNED");
-    assertThat(saved.getChannel()).isEqualTo(NotificationChannel.IN_APP);
-    assertThat(saved.getTitle()).isEqualTo("Inspection Assigned");
-    assertThat(saved.getBody()).contains(inspectionId.toString());
-    assertThat(saved.getTargetPath()).isEqualTo("/operations/inspections/" + inspectionId);
-    assertThat(saved.getStatus()).isEqualTo(NotificationStatus.SENT);
-    assertThat(saved.getDeduplicationKey()).isEqualTo(key);
+    Notification inspectorSaved =
+        captor.getAllValues().stream()
+            .filter(item -> inspectorId.equals(item.getRecipientUserId()))
+            .findFirst()
+            .orElseThrow();
+    assertThat(inspectorSaved.getEventType()).isEqualTo("INSPECTION_ASSIGNED");
+    assertThat(inspectorSaved.getChannel()).isEqualTo(NotificationChannel.IN_APP);
+    assertThat(inspectorSaved.getTitle()).isEqualTo("Inspection Assigned");
+    assertThat(inspectorSaved.getBody()).contains(inspectionId.toString());
+    assertThat(inspectorSaved.getTargetPath()).isEqualTo("/operations/inspections/" + inspectionId);
+    assertThat(inspectorSaved.getStatus()).isEqualTo(NotificationStatus.SENT);
+    assertThat(inspectorSaved.getDeduplicationKey()).isEqualTo(key);
+
+    Notification customerSaved =
+        captor.getAllValues().stream()
+            .filter(item -> orgId.equals(item.getRecipientUserId()))
+            .findFirst()
+            .orElseThrow();
+    assertThat(customerSaved.getEventType()).isEqualTo("INSPECTION_ASSIGNED");
+    assertThat(customerSaved.getChannel()).isEqualTo(NotificationChannel.IN_APP);
+    assertThat(customerSaved.getTitle()).contains("Inspection crew assigned");
+    assertThat(customerSaved.getBody()).contains("Inspector Test");
+    assertThat(customerSaved.getTargetPath())
+        .isEqualTo("/client/inspections/" + inspectionId + "/tracking");
+    assertThat(customerSaved.getStatus()).isEqualTo(NotificationStatus.SENT);
+    assertThat(customerSaved.getDeduplicationKey()).isEqualTo(customerKey);
   }
 
   @Test
@@ -178,7 +201,8 @@ class InspectionNotificationServiceTest {
     String key = "INSPECTION_ASSIGNED:" + inspectionId + ":" + inspectorId;
 
     ActiveUser user =
-        new ActiveUser(inspectorId, Set.of("INSPECTOR"), orgId.toString(), "Inspector Test");
+        new ActiveUser(
+            inspectorId, Set.of("INSPECTOR"), "Inspector Test", "inspector@smartdrone.test");
     when(userAccess.findActiveUser(inspectorId)).thenReturn(Optional.of(user));
     when(notificationRepository.existsByDeduplicationKey(key)).thenReturn(false);
     doThrow(new DataIntegrityViolationException("duplicate key value"))
