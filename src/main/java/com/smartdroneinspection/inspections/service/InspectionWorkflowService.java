@@ -25,7 +25,8 @@ public class InspectionWorkflowService {
     Inspection inspection = evidenceService.requireInspectionInScope(actorId, inspectionId);
     boolean canWithdrawAssignment =
         inspection.isInspectedBy(actorId)
-            && inspection.getStatus() == InspectionStatus.SCHEDULED
+            && (inspection.getStatus() == InspectionStatus.SCHEDULED
+                || inspection.getStatus() == InspectionStatus.FIELD_COMPLETED)
             && inspection.canWithdrawAssignment(
                 sessions.findByInspectionIdOrderByCreatedAtAsc(inspectionId));
     return new InspectionWorkflowStateResponse(

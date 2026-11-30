@@ -472,8 +472,12 @@ public class Inspection {
     return status == InspectionStatus.SCHEDULED && assignmentStatus == AssignmentStatus.DECLINED;
   }
 
+  private boolean isSchedulableOrFieldCompleted() {
+    return status == InspectionStatus.SCHEDULED || status == InspectionStatus.FIELD_COMPLETED;
+  }
+
   public boolean canWithdrawAssignment(List<FieldSession> sessions) {
-    return status == InspectionStatus.SCHEDULED
+    return isSchedulableOrFieldCompleted()
         && assignmentStatus == AssignmentStatus.ACCEPTED
         && sessions.stream()
             .noneMatch(
@@ -533,8 +537,9 @@ public class Inspection {
   }
 
   public void acceptAssignment(UUID actorId) {
-    if (status != InspectionStatus.SCHEDULED) {
-      throw new IllegalStateException("Only a scheduled inspection can be accepted");
+    if (!isSchedulableOrFieldCompleted()) {
+      throw new IllegalStateException(
+          "Only a scheduled or field-completed inspection can be accepted");
     }
     if (assignmentStatus == AssignmentStatus.DECLINED) {
       throw new IllegalStateException(
@@ -553,8 +558,9 @@ public class Inspection {
   }
 
   public void decline(UUID inspectorId, String reason) {
-    if (status != InspectionStatus.SCHEDULED) {
-      throw new IllegalStateException("Only a scheduled inspection can be declined");
+    if (!isSchedulableOrFieldCompleted()) {
+      throw new IllegalStateException(
+          "Only a scheduled or field-completed inspection can be declined");
     }
     if (assignmentStatus == AssignmentStatus.DECLINED) {
       throw new IllegalStateException("This inspection has already been declined for reassignment");
@@ -581,8 +587,9 @@ public class Inspection {
   }
 
   public void reassign(UUID newInspectorId, UUID newDroneId) {
-    if (status != InspectionStatus.SCHEDULED) {
-      throw new IllegalStateException("Only a scheduled inspection can be reassigned");
+    if (!isSchedulableOrFieldCompleted()) {
+      throw new IllegalStateException(
+          "Only a scheduled or field-completed inspection can be reassigned");
     }
     UUID resolvedInspectorId = Objects.requireNonNull(newInspectorId, "Inspector ID is required");
     boolean sameInspector = Objects.equals(this.inspectorId, resolvedInspectorId);
@@ -627,8 +634,9 @@ public class Inspection {
   }
 
   public void updatePlannedWindow(Instant plannedStartAt, Instant plannedEndAt) {
-    if (status != InspectionStatus.SCHEDULED) {
-      throw new IllegalStateException("Only a scheduled inspection can be rescheduled");
+    if (!isSchedulableOrFieldCompleted()) {
+      throw new IllegalStateException(
+          "Only a scheduled or field-completed inspection can be rescheduled");
     }
     if (plannedStartAt == null || plannedEndAt == null || !plannedEndAt.isAfter(plannedStartAt)) {
       throw new IllegalArgumentException("Planned end must be after planned start");

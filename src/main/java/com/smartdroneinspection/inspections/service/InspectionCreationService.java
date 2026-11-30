@@ -13,11 +13,13 @@ import com.smartdroneinspection.inspections.api.dto.response.InspectionResponse;
 import com.smartdroneinspection.inspections.domain.FieldSession;
 import com.smartdroneinspection.inspections.domain.Finding;
 import com.smartdroneinspection.inspections.domain.Inspection;
+import com.smartdroneinspection.inspections.domain.InspectionReport;
 import com.smartdroneinspection.inspections.domain.InspectorReliabilityEvent;
 import com.smartdroneinspection.inspections.domain.InspectorReliabilityEvent.EventType;
 import com.smartdroneinspection.inspections.domain.enums.AssignmentStatus;
 import com.smartdroneinspection.inspections.domain.enums.FindingStatus;
 import com.smartdroneinspection.inspections.domain.enums.InspectionStatus;
+import com.smartdroneinspection.inspections.domain.enums.ReportStatus;
 import com.smartdroneinspection.inspections.events.FlightPermitSubmittedEvent;
 import com.smartdroneinspection.inspections.events.InspectionAcceptedEvent;
 import com.smartdroneinspection.inspections.events.InspectionAssignedEvent;
@@ -27,6 +29,7 @@ import com.smartdroneinspection.inspections.events.InspectionDeclinedEvent;
 import com.smartdroneinspection.inspections.events.InspectionRescheduledEvent;
 import com.smartdroneinspection.inspections.repository.FieldSessionRepository;
 import com.smartdroneinspection.inspections.repository.FindingRepository;
+import com.smartdroneinspection.inspections.repository.InspectionReportRepository;
 import com.smartdroneinspection.inspections.repository.InspectionRepository;
 import com.smartdroneinspection.inspections.repository.InspectorRatingRepository;
 import com.smartdroneinspection.inspections.repository.InspectorReliabilityEventRepository;
@@ -65,6 +68,7 @@ public class InspectionCreationService {
   private final ObjectProvider<FindingRepository> findingsProvider;
   private final ObjectProvider<ReinspectionVerificationService> reinspectionVerificationsProvider;
   private final ObjectProvider<InspectorRatingRepository> ratingsProvider;
+  private final ObjectProvider<InspectionReportRepository> reportsProvider;
 
   public InspectionCreationService(
       InspectionRepository inspections,
@@ -80,6 +84,7 @@ public class InspectionCreationService {
         userAccess,
         objectStore,
         eventPublisher,
+        null,
         null,
         null,
         null,
@@ -113,6 +118,7 @@ public class InspectionCreationService {
         reassignCandidatesProvider,
         null,
         null,
+        null,
         null);
   }
 
@@ -142,6 +148,38 @@ public class InspectionCreationService {
         reassignCandidatesProvider,
         findingsProvider,
         reinspectionVerificationsProvider,
+        null,
+        null);
+  }
+
+  public InspectionCreationService(
+      InspectionRepository inspections,
+      AssetRepository assets,
+      DroneRepository drones,
+      UserAccess userAccess,
+      Optional<EvidenceObjectStore> objectStore,
+      ApplicationEventPublisher eventPublisher,
+      ObjectProvider<FieldSessionRepository> sessionsProvider,
+      ObjectProvider<InspectorReliabilityEventRepository> reliabilityProvider,
+      ObjectProvider<InspectionContractSyncPort> contractSyncProvider,
+      ObjectProvider<InspectionReassignCandidatePort> reassignCandidatesProvider,
+      ObjectProvider<FindingRepository> findingsProvider,
+      ObjectProvider<ReinspectionVerificationService> reinspectionVerificationsProvider,
+      ObjectProvider<InspectorRatingRepository> ratingsProvider) {
+    this(
+        inspections,
+        assets,
+        drones,
+        userAccess,
+        objectStore,
+        eventPublisher,
+        sessionsProvider,
+        reliabilityProvider,
+        contractSyncProvider,
+        reassignCandidatesProvider,
+        findingsProvider,
+        reinspectionVerificationsProvider,
+        ratingsProvider,
         null);
   }
 
@@ -159,7 +197,8 @@ public class InspectionCreationService {
       ObjectProvider<InspectionReassignCandidatePort> reassignCandidatesProvider,
       ObjectProvider<FindingRepository> findingsProvider,
       ObjectProvider<ReinspectionVerificationService> reinspectionVerificationsProvider,
-      ObjectProvider<InspectorRatingRepository> ratingsProvider) {
+      ObjectProvider<InspectorRatingRepository> ratingsProvider,
+      ObjectProvider<InspectionReportRepository> reportsProvider) {
     this.inspections = inspections;
     this.assets = assets;
     this.drones = drones;
@@ -173,6 +212,7 @@ public class InspectionCreationService {
     this.findingsProvider = findingsProvider;
     this.reinspectionVerificationsProvider = reinspectionVerificationsProvider;
     this.ratingsProvider = ratingsProvider;
+    this.reportsProvider = reportsProvider;
   }
 
   @Transactional
@@ -869,11 +909,10 @@ public class InspectionCreationService {
       throw new BusinessException(HttpStatus.FORBIDDEN, "FORBIDDEN", "Access denied.");
     }
 
-    if (inspection.getStatus()
-        != com.smartdroneinspection.inspections.domain.enums.InspectionStatus.SCHEDULED) {
-      throw new BusinessException(
-          HttpStatus.CONFLICT, "INVALID_STATE", "Only a scheduled inspection can be rescheduled.");
-    }
+    requireRecoverableForDispatch(
+        inspection,
+        "Only a scheduled or field-completed inspection can be rescheduled.",
+        "Cannot reschedule an inspection after a report has been submitted, approved, or published.");
 
     if (plannedStartAt == null || plannedEndAt == null || !plannedEndAt.isAfter(plannedStartAt)) {
       throw new BusinessException(
@@ -989,11 +1028,10 @@ public class InspectionCreationService {
       throw new BusinessException(HttpStatus.FORBIDDEN, "FORBIDDEN", "Access denied.");
     }
 
-    if (inspection.getStatus()
-        != com.smartdroneinspection.inspections.domain.enums.InspectionStatus.SCHEDULED) {
-      throw new BusinessException(
-          HttpStatus.CONFLICT, "INVALID_STATE", "Only a scheduled inspection can be reassigned.");
-    }
+    requireRecoverableForDispatch(
+        inspection,
+        "Only a scheduled or field-completed inspection can be reassigned.",
+        "Cannot reassign an inspection after a report has been submitted, approved, or published.");
     if (inspection.getPlannedEndAt() != null
         && Instant.now().isAfter(inspection.getPlannedEndAt())) {
       throw new BusinessException(
@@ -1171,11 +1209,12 @@ public class InspectionCreationService {
                 () ->
                     new BusinessException(
                         HttpStatus.NOT_FOUND, "NOT_FOUND", "Inspection not found"));
-    if (inspection.getStatus() != InspectionStatus.SCHEDULED) {
+    if (inspection.getStatus() != InspectionStatus.SCHEDULED
+        && inspection.getStatus() != InspectionStatus.FIELD_COMPLETED) {
       throw new BusinessException(
           HttpStatus.CONFLICT,
           "INVALID_STATE",
-          "Only a scheduled inspection can be accepted before field work starts.");
+          "Only a scheduled or field-completed inspection can be accepted before resuming field work.");
     }
     if (inspection.isReassignmentRequired()
         || inspection.getAssignmentStatus() == AssignmentStatus.DECLINED) {
@@ -1219,11 +1258,12 @@ public class InspectionCreationService {
                 () ->
                     new BusinessException(
                         HttpStatus.NOT_FOUND, "NOT_FOUND", "Inspection not found"));
-    if (inspection.getStatus() != InspectionStatus.SCHEDULED) {
+    if (inspection.getStatus() != InspectionStatus.SCHEDULED
+        && inspection.getStatus() != InspectionStatus.FIELD_COMPLETED) {
       throw new BusinessException(
           HttpStatus.CONFLICT,
           "INVALID_STATE",
-          "Only a scheduled inspection can be declined before field work starts.");
+          "Only a scheduled or field-completed inspection can be declined before field work starts.");
     }
     FieldSessionRepository sessionRepo =
         sessionsProvider == null ? null : sessionsProvider.getIfAvailable();
@@ -1359,6 +1399,50 @@ public class InspectionCreationService {
             Instant.now()));
     Asset asset = assets.findById(saved.getAssetId()).orElse(null);
     return toResponse(saved, asset);
+  }
+
+  private void requireRecoverableForDispatch(
+      Inspection inspection, String invalidStateMessage, String reportLockedMessage) {
+    InspectionStatus status = inspection.getStatus();
+    if (status != InspectionStatus.SCHEDULED && status != InspectionStatus.FIELD_COMPLETED) {
+      throw new BusinessException(HttpStatus.CONFLICT, "INVALID_STATE", invalidStateMessage);
+    }
+    if (status != InspectionStatus.FIELD_COMPLETED) {
+      return;
+    }
+    FieldSessionRepository sessionRepo =
+        sessionsProvider == null ? null : sessionsProvider.getIfAvailable();
+    if (sessionRepo != null
+        && sessionRepo.findByInspectionIdOrderByCreatedAtAsc(inspection.getId()).stream()
+            .anyMatch(FieldSession::isOpen)) {
+      throw new BusinessException(
+          HttpStatus.CONFLICT,
+          "SESSION_ALREADY_IN_PROGRESS",
+          "Cannot update dispatch while a field session is open; abort the active session first.");
+    }
+    InspectionReportRepository reportRepo =
+        reportsProvider == null ? null : reportsProvider.getIfAvailable();
+    if (reportRepo != null) {
+      boolean hasSubmittedOrFinalReport =
+          reportRepo.findByInspectionIdOrderByVersionNoDesc(inspection.getId()).stream()
+              .map(InspectionReport::getStatus)
+              .anyMatch(
+                  reportStatus ->
+                      reportStatus == ReportStatus.SUBMITTED
+                          || reportStatus == ReportStatus.APPROVED
+                          || reportStatus == ReportStatus.PUBLISHED);
+      if (hasSubmittedOrFinalReport) {
+        throw new BusinessException(HttpStatus.CONFLICT, "INVALID_STATE", reportLockedMessage);
+      }
+    }
+    InspectionContractSyncPort syncPort =
+        contractSyncProvider == null ? null : contractSyncProvider.getIfAvailable();
+    if (syncPort != null && syncPort.isLinkedOccurrencePaidOrAccepted(inspection.getId())) {
+      throw new BusinessException(
+          HttpStatus.CONFLICT,
+          "OCCURRENCE_ALREADY_SETTLED",
+          "Cannot update dispatch after the commercial occurrence has been accepted or paid.");
+    }
   }
 
   private boolean hasScheduleConflictExcluding(

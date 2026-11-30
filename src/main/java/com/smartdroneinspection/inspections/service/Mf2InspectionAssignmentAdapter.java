@@ -334,7 +334,8 @@ public class Mf2InspectionAssignmentAdapter implements Mf2InspectionAssignment {
     if (inspection.getStatus() == InspectionStatus.CANCELLED) {
       return;
     }
-    if (inspection.getStatus() != InspectionStatus.SCHEDULED) {
+    if (inspection.getStatus() != InspectionStatus.SCHEDULED
+        && inspection.getStatus() != InspectionStatus.FIELD_COMPLETED) {
       throw failure(
           HttpStatus.CONFLICT,
           "INVALID_STATE",

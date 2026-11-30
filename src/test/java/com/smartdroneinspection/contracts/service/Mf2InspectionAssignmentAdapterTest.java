@@ -14,6 +14,8 @@ import com.smartdroneinspection.assets.domain.enums.DroneServiceability;
 import com.smartdroneinspection.assets.repository.AssetRepository;
 import com.smartdroneinspection.assets.repository.DroneRepository;
 import com.smartdroneinspection.inspections.domain.Inspection;
+import com.smartdroneinspection.inspections.domain.enums.InspectionStatus;
+import com.smartdroneinspection.inspections.events.InspectionCancelledEvent;
 import com.smartdroneinspection.inspections.repository.InspectionRepository;
 import com.smartdroneinspection.inspections.service.Mf2InspectionAssignmentAdapter;
 import com.smartdroneinspection.shared.auth.Roles;
@@ -183,5 +185,27 @@ class Mf2InspectionAssignmentAdapterTest {
     assertThat(inspectionId).isNotNull();
     assertThat(captor.getValue().getInspectionItems())
         .containsExactly("Custom checkpoint", "Category item");
+  }
+
+  @Test
+  void cancelInspectionAllowsFieldCompletedAndRejectsInProgress() {
+    UUID inspectionId = UUID.randomUUID();
+    Inspection partialInspection =
+        new Inspection(organizationId, assetId, inspectorId, droneId, start, end);
+    partialInspection.moveTo(InspectionStatus.FIELD_COMPLETED);
+    when(inspections.findWithLockById(inspectionId)).thenReturn(Optional.of(partialInspection));
+    when(inspections.saveAndFlush(partialInspection)).thenReturn(partialInspection);
+
+    adapter.cancelInspection(managerId, inspectionId, "Session 2 equipment failure");
+
+    assertThat(partialInspection.getStatus()).isEqualTo(InspectionStatus.CANCELLED);
+    assertThat(partialInspection.getCancellationReason()).isEqualTo("Session 2 equipment failure");
+    verify(events).publishEvent(any(InspectionCancelledEvent.class));
+
+    partialInspection.moveTo(InspectionStatus.IN_PROGRESS);
+    assertThatThrownBy(
+            () -> adapter.cancelInspection(managerId, inspectionId, "Cannot cancel mid-flight"))
+        .isInstanceOf(BusinessException.class)
+        .hasMessageContaining("Cannot cancel an inspection");
   }
 }

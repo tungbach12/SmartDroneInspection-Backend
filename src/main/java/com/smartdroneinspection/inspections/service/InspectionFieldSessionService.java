@@ -388,7 +388,9 @@ public class InspectionFieldSessionService {
     InspectionStatus targetStatus = statusAfterSessionAborted(inspectionId, sessionId);
     FieldSession savedSession = reopenInspection(session, inspectorId, targetStatus);
     recordReliability(inspectorId, inspectionId, sessionId, EventType.ABORT, reason);
-    if (eventPublisher != null && targetStatus == InspectionStatus.SCHEDULED) {
+    if (eventPublisher != null
+        && (targetStatus == InspectionStatus.SCHEDULED
+            || targetStatus == InspectionStatus.FIELD_COMPLETED)) {
       Inspection inspection = inspections.findById(inspectionId).orElse(null);
       Instant now = Instant.now();
       boolean windowExpired =
