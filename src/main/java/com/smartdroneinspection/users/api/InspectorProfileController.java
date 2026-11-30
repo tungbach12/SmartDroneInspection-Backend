@@ -91,6 +91,20 @@ public class InspectorProfileController {
         .body(new InputStreamResource(content.stream()));
   }
 
+  @GetMapping("/{inspectorId}/citizen-id-scan/{side}")
+  @PreAuthorize(
+      "hasAnyRole('" + Roles.ADMIN + "', '" + Roles.MANAGER + "', '" + Roles.INSPECTOR + "')")
+  public ResponseEntity<InputStreamResource> viewCitizenIdScan(
+      @AuthenticationPrincipal Jwt jwt, @PathVariable UUID inspectorId, @PathVariable String side) {
+    requireSelfOrViewer(jwt, inspectorId);
+    var content = inspectorProfileService.openCitizenIdScan(inspectorId, side);
+    return ResponseEntity.ok()
+        .contentType(MediaType.parseMediaType(content.contentType()))
+        .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.inline().build().toString())
+        .header(HttpHeaders.CACHE_CONTROL, "no-store")
+        .body(new InputStreamResource(content.stream()));
+  }
+
   @GetMapping(
       path = "/{inspectorId}/partner-contract-template",
       produces = MediaType.APPLICATION_PDF_VALUE)

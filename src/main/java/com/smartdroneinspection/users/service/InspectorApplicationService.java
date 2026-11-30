@@ -97,16 +97,23 @@ public class InspectorApplicationService {
     String className = licenseClasses.requireActiveName(request.pilotLicenseClass());
     registrationOtp.verify(request.otpChallengeToken(), request.otpCode(), email);
     documents.validateApplicationLicenseReference(request.licenseScanFileKey());
-    var scan = documents.openApplicationLicenseScan(request.licenseScanFileKey());
-    try (var stream = scan.stream()) {
-      if (stream.read() < 0) {
-        throw new BusinessException(
-            HttpStatus.BAD_REQUEST, "INVALID_LICENSE_SCAN", "License scan is empty");
-      }
-    } catch (IOException exception) {
-      throw new BusinessException(
-          HttpStatus.BAD_REQUEST, "INVALID_LICENSE_SCAN", "License scan could not be read");
-    }
+    requireNonEmptyStream(
+        documents.openApplicationLicenseScan(request.licenseScanFileKey()),
+        "INVALID_LICENSE_SCAN",
+        "License scan is empty",
+        "License scan could not be read");
+    documents.validateApplicationCitizenIdReference(request.citizenIdFrontFileKey());
+    requireNonEmptyStream(
+        documents.openCitizenIdScan(request.citizenIdFrontFileKey()),
+        "INVALID_CITIZEN_ID_SCAN",
+        "Citizen ID front scan is empty",
+        "Citizen ID front scan could not be read");
+    documents.validateApplicationCitizenIdReference(request.citizenIdBackFileKey());
+    requireNonEmptyStream(
+        documents.openCitizenIdScan(request.citizenIdBackFileKey()),
+        "INVALID_CITIZEN_ID_SCAN",
+        "Citizen ID back scan is empty",
+        "Citizen ID back scan could not be read");
     passwordPolicy.validate(request.password(), email, request.fullName());
     InspectorApplication application =
         new InspectorApplication(
@@ -120,6 +127,8 @@ public class InspectorApplicationService {
             className,
             request.pilotLicenseExpiresAt(),
             request.licenseScanFileKey(),
+            request.citizenIdFrontFileKey(),
+            request.citizenIdBackFileKey(),
             correlationId,
             passwords.encode(request.password()));
     application = applications.saveAndFlush(application);
@@ -196,6 +205,8 @@ public class InspectorApplicationService {
     inspector = users.saveAndFlush(inspector);
     InspectorProfile profile = new InspectorProfile(inspector.getId());
     profile.updatePersonalDetails(application.getCitizenId(), null, application.getAddress(), null);
+    profile.updateCitizenIdScans(
+        application.getCitizenIdFrontFileKey(), application.getCitizenIdBackFileKey());
     profile.updatePilotLicense(
         application.getPilotLicenseNumber(),
         application.getPilotLicenseClass(),
@@ -251,6 +262,19 @@ public class InspectorApplicationService {
   @Transactional(readOnly = true)
   public InspectorPartnerLicenseDocumentService.InputStreamContent openLicenseScan(UUID id) {
     return documents.openApplicationLicenseScan(find(id).getLicenseScanFileKey());
+  }
+
+  @Transactional(readOnly = true)
+  public InspectorPartnerLicenseDocumentService.InputStreamContent openCitizenIdScan(
+      UUID id, String side) {
+    InspectorApplication application = find(id);
+    String fileKey =
+        switch (normalizeCitizenIdSide(side)) {
+          case "front" -> application.getCitizenIdFrontFileKey();
+          case "back" -> application.getCitizenIdBackFileKey();
+          default -> throw invalidCitizenIdSide();
+        };
+    return documents.openCitizenIdScan(fileKey);
   }
 
   @Transactional(readOnly = true)
@@ -310,6 +334,10 @@ public class InspectorApplicationService {
     return documents.uploadApplicationLicenseScan(file);
   }
 
+  public String uploadApplicationCitizenIdScan(MultipartFile file) {
+    return documents.uploadApplicationCitizenIdScan(file);
+  }
+
   private void sendApplicationReceipt(InspectorApplication application) {
     sendDecisionEmail(
         application.getEmail(),
@@ -339,18 +367,20 @@ public class InspectorApplicationService {
           "APPLICATION_NOT_PURGEABLE",
           "Only emailed rejected applications may be purged");
     }
-    String fileKey = application.getLicenseScanFileKey();
-    if (fileKey != null && !fileKey.isBlank()) {
-      try {
+    try {
+      String fileKey = application.getLicenseScanFileKey();
+      if (fileKey != null && !fileKey.isBlank()) {
         documents.deleteApplicationLicenseScan(fileKey);
-      } catch (IOException cleanupFailure) {
-        application.recordCleanupAttempt(cleanupFailure.getMessage());
-        applications.saveAndFlush(application);
-        throw new BusinessException(
-            HttpStatus.SERVICE_UNAVAILABLE,
-            "APPLICATION_FILE_CLEANUP_FAILED",
-            "Rejection email was delivered but file cleanup failed; retry cleanup.");
       }
+      documents.deleteCitizenIdScan(application.getCitizenIdFrontFileKey());
+      documents.deleteCitizenIdScan(application.getCitizenIdBackFileKey());
+    } catch (IOException cleanupFailure) {
+      application.recordCleanupAttempt(cleanupFailure.getMessage());
+      applications.saveAndFlush(application);
+      throw new BusinessException(
+          HttpStatus.SERVICE_UNAVAILABLE,
+          "APPLICATION_FILE_CLEANUP_FAILED",
+          "Rejection email was delivered but file cleanup failed; retry cleanup.");
     }
     UUID appId = application.getId();
     UUID reviewerId = application.getReviewedByUserId();
@@ -434,6 +464,8 @@ public class InspectorApplicationService {
         app.getPilotLicenseClass(),
         app.getPilotLicenseExpiresAt(),
         app.getLicenseScanFileKey() != null,
+        app.getCitizenIdFrontFileKey() != null && !app.getCitizenIdFrontFileKey().isBlank(),
+        app.getCitizenIdBackFileKey() != null && !app.getCitizenIdBackFileKey().isBlank(),
         app.getSignedContractFileKey() != null && !app.getSignedContractFileKey().isBlank(),
         app.getSignedContractSha256(),
         app.getCleanupAttempts() > 0,
@@ -447,5 +479,35 @@ public class InspectorApplicationService {
 
   private static String trim(String value) {
     return value == null || value.isBlank() ? null : value.trim();
+  }
+
+  private static void requireNonEmptyStream(
+      InspectorPartnerLicenseDocumentService.InputStreamContent content,
+      String code,
+      String emptyMessage,
+      String unreadableMessage) {
+    try (var stream = content.stream()) {
+      if (stream.read() < 0) {
+        throw new BusinessException(HttpStatus.BAD_REQUEST, code, emptyMessage);
+      }
+    } catch (IOException exception) {
+      throw new BusinessException(HttpStatus.BAD_REQUEST, code, unreadableMessage);
+    }
+  }
+
+  private static String normalizeCitizenIdSide(String side) {
+    if (side == null) {
+      throw invalidCitizenIdSide();
+    }
+    String normalized = side.trim().toLowerCase(java.util.Locale.ROOT);
+    if (!"front".equals(normalized) && !"back".equals(normalized)) {
+      throw invalidCitizenIdSide();
+    }
+    return normalized;
+  }
+
+  private static BusinessException invalidCitizenIdSide() {
+    return new BusinessException(
+        HttpStatus.BAD_REQUEST, "INVALID_SIDE", "Citizen ID side must be 'front' or 'back'");
   }
 }

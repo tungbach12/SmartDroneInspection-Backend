@@ -28,6 +28,10 @@ public class InspectorPartnerLicenseDocumentService {
       Pattern.compile(
           "inspector-partner-applications/licenses/[A-Za-z0-9][A-Za-z0-9_-]{0,200}\\.(pdf|png|jpg|webp)");
 
+  private static final Pattern CITIZEN_ID_KEY =
+      Pattern.compile(
+          "inspector-partner-applications/citizen-id/[A-Za-z0-9][A-Za-z0-9_-]{0,200}\\.(png|jpg|webp)");
+
   private static final Pattern CONTRACT_KEY =
       Pattern.compile(
           "inspector-partner-applications/contracts/[A-Za-z0-9][A-Za-z0-9_-]{0,200}\\.(pdf|png|jpg|webp)");
@@ -123,6 +127,58 @@ public class InspectorPartnerLicenseDocumentService {
   public void deleteApplicationLicenseScan(String objectKey) throws IOException {
     if (objectKey == null || objectKey.isBlank()) return;
     validateApplicationLicenseReference(objectKey);
+    requireObjectStore().delete(objectKey);
+  }
+
+  public String uploadApplicationCitizenIdScan(MultipartFile file) {
+    var validated = EvidenceUploadValidator.validate(file);
+    if ("application/pdf".equals(validated.contentType())) {
+      throw new BusinessException(
+          HttpStatus.UNSUPPORTED_MEDIA_TYPE,
+          "UNSUPPORTED_MEDIA_TYPE",
+          "Allowed citizen ID image types: png, jpeg, webp");
+    }
+    String key =
+        "inspector-partner-applications/citizen-id/" + UUID.randomUUID() + validated.extension();
+    try {
+      requireObjectStore()
+          .put(
+              key,
+              validated.contentType(),
+              validated.content().length,
+              new ByteArrayInputStream(validated.content()));
+      return key;
+    } catch (IOException ex) {
+      throw storageUnavailable();
+    }
+  }
+
+  public void validateApplicationCitizenIdReference(String objectKey) {
+    if (objectKey == null || !CITIZEN_ID_KEY.matcher(objectKey).matches()) {
+      throw new BusinessException(
+          HttpStatus.BAD_REQUEST, "INVALID_REFERENCE", "Invalid citizen ID scan key");
+    }
+  }
+
+  public InputStreamContent openCitizenIdScan(String objectKey) {
+    if (objectKey == null || !CITIZEN_ID_KEY.matcher(objectKey).matches()) {
+      throw new BusinessException(
+          HttpStatus.NOT_FOUND,
+          "CITIZEN_ID_SCAN_NOT_FOUND",
+          "Citizen ID scan has not been uploaded");
+    }
+    String extension = objectKey.substring(objectKey.lastIndexOf('.') + 1);
+    try {
+      return new InputStreamContent(
+          EvidenceUploadValidator.contentType(extension), requireObjectStore().open(objectKey));
+    } catch (IOException ex) {
+      throw storageUnavailable();
+    }
+  }
+
+  public void deleteCitizenIdScan(String objectKey) throws IOException {
+    if (objectKey == null || objectKey.isBlank()) return;
+    validateApplicationCitizenIdReference(objectKey);
     requireObjectStore().delete(objectKey);
   }
 

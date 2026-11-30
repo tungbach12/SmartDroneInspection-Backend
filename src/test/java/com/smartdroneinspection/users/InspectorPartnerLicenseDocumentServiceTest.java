@@ -269,6 +269,33 @@ class InspectorPartnerLicenseDocumentServiceTest {
     assertThat(pdf.length).isGreaterThan(1000);
   }
 
+  @Test
+  void uploadsAndOpensCitizenIdImagesAndRejectsPdf() throws Exception {
+    EvidenceObjectStore store = mock(EvidenceObjectStore.class);
+    var service = new InspectorPartnerLicenseDocumentService(Optional.of(store));
+    byte[] png = new byte[] {(byte) 0x89, 'P', 'N', 'G', 13, 10, 26, 10, 1};
+    var imageFile = new MockMultipartFile("file", "front.png", "image/png", png);
+
+    String key = service.uploadApplicationCitizenIdScan(imageFile);
+
+    assertThat(key).startsWith("inspector-partner-applications/citizen-id/").endsWith(".png");
+    verify(store).put(eq(key), eq("image/png"), eq((long) png.length), any());
+
+    var pdfFile = new MockMultipartFile("file", "doc.pdf", "application/pdf", PDF);
+    assertThatThrownBy(() -> service.uploadApplicationCitizenIdScan(pdfFile))
+        .isInstanceOfSatisfying(
+            BusinessException.class,
+            error -> assertThat(error.status()).isEqualTo(HttpStatus.UNSUPPORTED_MEDIA_TYPE));
+
+    when(store.open(key)).thenReturn(new ByteArrayInputStream(png));
+    var opened = service.openCitizenIdScan(key);
+    assertThat(opened.contentType()).isEqualTo("image/png");
+    assertThat(opened.stream().readAllBytes()).isEqualTo(png);
+
+    service.deleteCitizenIdScan(key);
+    verify(store).delete(key);
+  }
+
   private static User user() {
     User user = new User("pilot@example.test", "Pilot <One>", "hash", UserStatus.ACTIVE);
     ReflectionTestUtils.setField(user, "id", UUID.randomUUID());

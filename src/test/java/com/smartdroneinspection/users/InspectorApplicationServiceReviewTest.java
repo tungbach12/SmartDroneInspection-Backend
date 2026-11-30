@@ -144,7 +144,12 @@ class InspectorApplicationServiceReviewTest {
     assertThat(response.roles()).contains("INSPECTOR");
     assertThat(application.getStatus()).isEqualTo("APPROVED");
     assertThat(application.getReviewedByUserId()).isEqualTo(MANAGER_ID);
-    verify(profiles).saveAndFlush(any(InspectorProfile.class));
+    var profileCaptor = org.mockito.ArgumentCaptor.forClass(InspectorProfile.class);
+    verify(profiles).saveAndFlush(profileCaptor.capture());
+    assertThat(profileCaptor.getValue().getCitizenIdFrontFileKey())
+        .isEqualTo("inspector-partner-applications/citizen-id/front.jpg");
+    assertThat(profileCaptor.getValue().getCitizenIdBackFileKey())
+        .isEqualTo("inspector-partner-applications/citizen-id/back.jpg");
     verify(applications).saveAndFlush(application);
     verify(audit)
         .record(
@@ -210,6 +215,8 @@ class InspectorApplicationServiceReviewTest {
     assertThat(application.getRejectionReason()).isEqualTo("Documents incomplete");
     verify(documents)
         .deleteApplicationLicenseScan("inspector-partner-applications/pending/scan.pdf");
+    verify(documents).deleteCitizenIdScan("inspector-partner-applications/citizen-id/front.jpg");
+    verify(documents).deleteCitizenIdScan("inspector-partner-applications/citizen-id/back.jpg");
     verify(applications).delete(application);
     verify(applications).flush();
   }
@@ -259,6 +266,20 @@ class InspectorApplicationServiceReviewTest {
     assertThat(service.openLicenseScan(APPLICATION_ID).contentType()).isEqualTo("application/pdf");
     assertThat(service.openSignedContract(APPLICATION_ID).contentType())
         .isEqualTo("application/pdf");
+
+    when(documents.openCitizenIdScan("inspector-partner-applications/citizen-id/front.jpg"))
+        .thenReturn(
+            new InspectorPartnerLicenseDocumentService.InputStreamContent(
+                "image/jpeg", new java.io.ByteArrayInputStream(new byte[] {3})));
+    when(documents.openCitizenIdScan("inspector-partner-applications/citizen-id/back.jpg"))
+        .thenReturn(
+            new InspectorPartnerLicenseDocumentService.InputStreamContent(
+                "image/jpeg", new java.io.ByteArrayInputStream(new byte[] {4})));
+    assertThat(service.openCitizenIdScan(APPLICATION_ID, "front").contentType())
+        .isEqualTo("image/jpeg");
+    assertThat(service.openCitizenIdScan(APPLICATION_ID, "back").contentType())
+        .isEqualTo("image/jpeg");
+    assertBusinessCode(() -> service.openCitizenIdScan(APPLICATION_ID, "side"), "INVALID_SIDE");
   }
 
   @Test
@@ -371,6 +392,8 @@ class InspectorApplicationServiceReviewTest {
             "Class A",
             Instant.now().plusSeconds(3600),
             "inspector-partner-applications/pending/scan.pdf",
+            "inspector-partner-applications/citizen-id/front.jpg",
+            "inspector-partner-applications/citizen-id/back.jpg",
             "trace-1",
             "password-hash");
     org.springframework.test.util.ReflectionTestUtils.setField(application, "id", APPLICATION_ID);

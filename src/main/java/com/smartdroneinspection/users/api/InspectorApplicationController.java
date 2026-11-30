@@ -82,6 +82,18 @@ public class InspectorApplicationController {
         .body(new InputStreamResource(content.stream()));
   }
 
+  @GetMapping("/{id}/citizen-id-scan/{side}")
+  @PreAuthorize("hasAnyRole('" + Roles.MANAGER + "', '" + Roles.ADMIN + "')")
+  public ResponseEntity<InputStreamResource> citizenIdScan(
+      @PathVariable UUID id, @PathVariable String side) {
+    var content = service.openCitizenIdScan(id, side);
+    return ResponseEntity.ok()
+        .contentType(MediaType.parseMediaType(content.contentType()))
+        .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.inline().build().toString())
+        .header(HttpHeaders.CACHE_CONTROL, "no-store")
+        .body(new InputStreamResource(content.stream()));
+  }
+
   @PostMapping("/{id}/approve")
   @PreAuthorize("hasRole('" + Roles.MANAGER + "')")
   public ApiResponse<UserResponse> approve(
@@ -100,6 +112,13 @@ public class InspectorApplicationController {
       @RequestParam("file") MultipartFile file) {
     return ApiResponse.success(
         java.util.Map.of("fileKey", service.uploadApplicationLicenseScan(file)));
+  }
+
+  @PostMapping(path = "/citizen-id-scan", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+  public ApiResponse<java.util.Map<String, String>> uploadCitizenIdScan(
+      @RequestParam("file") MultipartFile file) {
+    return ApiResponse.success(
+        java.util.Map.of("fileKey", service.uploadApplicationCitizenIdScan(file)));
   }
 
   @PostMapping("/{id}/cleanup-rejected")

@@ -38,6 +38,12 @@ public class InspectorProfile {
   @Column(name = "citizen_id", length = 32)
   private String citizenId;
 
+  @Column(name = "citizen_id_front_file_key", length = 1000)
+  private String citizenIdFrontFileKey;
+
+  @Column(name = "citizen_id_back_file_key", length = 1000)
+  private String citizenIdBackFileKey;
+
   @Column(name = "date_of_birth")
   private LocalDate dateOfBirth;
 
@@ -132,6 +138,14 @@ public class InspectorProfile {
 
   public String getCitizenId() {
     return citizenId;
+  }
+
+  public String getCitizenIdFrontFileKey() {
+    return citizenIdFrontFileKey;
+  }
+
+  public String getCitizenIdBackFileKey() {
+    return citizenIdBackFileKey;
   }
 
   public LocalDate getDateOfBirth() {
@@ -271,6 +285,16 @@ public class InspectorProfile {
     this.dateOfBirth = dateOfBirth;
     this.address = address;
     this.notes = notes;
+    touch();
+  }
+
+  public void updateCitizenIdScans(String frontFileKey, String backFileKey) {
+    if (frontFileKey != null && !frontFileKey.isBlank()) {
+      this.citizenIdFrontFileKey = frontFileKey;
+    }
+    if (backFileKey != null && !backFileKey.isBlank()) {
+      this.citizenIdBackFileKey = backFileKey;
+    }
     touch();
   }
 

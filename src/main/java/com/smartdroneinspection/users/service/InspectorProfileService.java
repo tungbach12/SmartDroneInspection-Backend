@@ -330,6 +330,33 @@ public class InspectorProfileService {
   }
 
   @Transactional(readOnly = true)
+  public InspectorPartnerLicenseDocumentService.InputStreamContent openCitizenIdScan(
+      UUID inspectorUserId, String side) {
+    findInspector(inspectorUserId);
+    InspectorProfile profile = profileRepository.findById(inspectorUserId).orElse(null);
+    if (side == null) {
+      throw new BusinessException(
+          HttpStatus.BAD_REQUEST, "INVALID_SIDE", "Citizen ID side must be 'front' or 'back'");
+    }
+    String normalizedSide = side.trim().toLowerCase(java.util.Locale.ROOT);
+    String fileKey =
+        switch (normalizedSide) {
+          case "front" -> profile != null ? profile.getCitizenIdFrontFileKey() : null;
+          case "back" -> profile != null ? profile.getCitizenIdBackFileKey() : null;
+          default ->
+              throw new BusinessException(
+                  HttpStatus.BAD_REQUEST,
+                  "INVALID_SIDE",
+                  "Citizen ID side must be 'front' or 'back'");
+        };
+    if (fileKey == null || fileKey.isBlank()) {
+      throw new BusinessException(
+          HttpStatus.NOT_FOUND, "NOT_FOUND", "Ảnh CCCD của inspector chưa được tải lên");
+    }
+    return licenseDocumentService.openCitizenIdScan(fileKey);
+  }
+
+  @Transactional(readOnly = true)
   public List<InspectorFlightLogResponse> listFlightLogs(UUID inspectorUserId) {
     findInspector(inspectorUserId);
     return flightLogRepository.findByInspectorUserIdOrderByFlightDateDesc(inspectorUserId).stream()
@@ -564,6 +591,10 @@ public class InspectorProfileService {
         user.getAvatarUrl(),
         user.getStatus().name(),
         profile.getCitizenId(),
+        profile.getCitizenIdFrontFileKey(),
+        profile.getCitizenIdFrontFileKey() != null && !profile.getCitizenIdFrontFileKey().isBlank(),
+        profile.getCitizenIdBackFileKey(),
+        profile.getCitizenIdBackFileKey() != null && !profile.getCitizenIdBackFileKey().isBlank(),
         profile.getDateOfBirth(),
         profile.getAddress(),
         profile.getNotes(),
