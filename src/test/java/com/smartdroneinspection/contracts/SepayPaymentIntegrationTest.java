@@ -396,12 +396,11 @@ class SepayPaymentIntegrationTest {
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.success").value(true));
 
-    // Customer payment settles; Inspector payout remains PAID with the pre-publish settlement
-    // reference.
+    // Customer payment unlocks Inspector payout without disbursing it.
     ServiceRequestOccurrence settledOcc = occurrences.findById(occurrenceId).orElseThrow();
     assertThat(settledOcc.getPaymentStatus()).isEqualTo(OccurrencePaymentStatus.PAID);
-    assertThat(settledOcc.getPayoutStatus()).isEqualTo(OccurrencePayoutStatus.PAID);
-    assertThat(settledOcc.getPayoutReference()).startsWith("UNC-SEPAY-");
+    assertThat(settledOcc.getPayoutStatus()).isEqualTo(OccurrencePayoutStatus.ELIGIBLE);
+    assertThat(settledOcc.getPayoutReference()).isNull();
     assertThat(settledOcc.getPaymentReference()).isEqualTo("SEPAY-TXN-12345");
     assertThat(settledOcc.getPaymentConfirmedAt()).isNotNull();
     assertThat(settledOcc.getPayout().getInspectorId()).isEqualTo(inspectorUserId);
@@ -416,8 +415,7 @@ class SepayPaymentIntegrationTest {
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.success").value(true));
 
-    // 9. Deliverable download is unblocked! Customer can download report PDF now
-    // 9. Deliverable download is unblocked! Customer can download report PDF now
+    // 9. The published report PDF remains available after payment.
     mockMvc
         .perform(
             get(
@@ -508,13 +506,40 @@ class SepayPaymentIntegrationTest {
   }
 
   @Test
-  @DisplayName("Automatic SePay payout QR and outgoing webhook settle payout and unlock publish")
-  void testSepayAutomaticPayoutAndPublish() throws Exception {
-    PreparedInspection prepared = prepareInspectionReadyForPayment(true);
-    UUID requestId = prepared.requestId();
+  @DisplayName("Sepay payout is gated on Customer payment and settled by the outgoing webhook")
+  void testSepayAutomaticPayoutAfterCustomerPayment() throws Exception {
+    PreparedInspection prepared = prepareInspectionReadyForPayment();
     UUID occurrenceId = prepared.occurrenceId();
     UUID inspectionId = prepared.inspectionId();
     UUID reportVersionId = prepared.reportVersionId();
+
+    mockMvc
+        .perform(
+            post("/api/v1/inspections/{inspectionId}/sepay/create-payout-link", inspectionId)
+                .with(principal(managerUserId, "MANAGER")))
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("CUSTOMER_PAYMENT_REQUIRED"));
+
+    // The Customer can read the published report before final payment or payout.
+    mockMvc
+        .perform(
+            get("/api/v1/inspections/{id}/report/versions/{vId}", inspectionId, reportVersionId)
+                .with(principal(customerUserId, "CUSTOMER")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.status").value("PUBLISHED"));
+
+    mockMvc
+        .perform(
+            post(
+                    "/api/v1/contracts/requests/{requestId}/occurrences/{occurrenceId}/confirm-payment",
+                    prepared.requestId(),
+                    occurrenceId)
+                .with(principal(managerUserId, "MANAGER"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        Map.of("paymentReference", "CUSTOMER-SETTLEMENT", "amount", 3500000))))
+        .andExpect(status().isOk());
 
     // Create SePay VietQR payout link (auto-targets inspector bank details)
     String payoutResp =
@@ -533,17 +558,6 @@ class SepayPaymentIntegrationTest {
 
     long payoutOrderCode = objectMapper.readTree(payoutResp).at("/data/orderCode").longValue();
     long payoutAmount = objectMapper.readTree(payoutResp).at("/data/amount").longValue();
-
-    // Publishing is still blocked before outgoing SePay webhook arrives
-    mockMvc
-        .perform(
-            post(
-                    "/api/v1/inspections/{id}/report/versions/{vId}/publish",
-                    inspectionId,
-                    reportVersionId)
-                .with(principal(managerUserId, "MANAGER")))
-        .andExpect(status().isConflict())
-        .andExpect(jsonPath("$.code").value("INSPECTOR_PAYOUT_REQUIRED"));
 
     // Simulate SePay outgoing transfer webhook (transferType = out)
     Map<String, Object> outgoingWebhook = new LinkedHashMap<>();
@@ -572,28 +586,12 @@ class SepayPaymentIntegrationTest {
     ServiceRequestOccurrence settled = occurrences.findById(occurrenceId).orElseThrow();
     assertThat(settled.getPayoutStatus()).isEqualTo(OccurrencePayoutStatus.PAID);
     assertThat(settled.getPayoutReference()).isEqualTo("FT-SEPAY-OUT-777");
-
-    // Publish to Customer succeeds without any manual UNC entry
-    mockMvc
-        .perform(
-            post(
-                    "/api/v1/inspections/{id}/report/versions/{vId}/publish",
-                    inspectionId,
-                    reportVersionId)
-                .with(principal(managerUserId, "MANAGER")))
-        .andExpect(status().isOk())
-        .andExpect(jsonPath("$.data.status").value("PUBLISHED"));
   }
 
   private record PreparedInspection(
       UUID requestId, UUID occurrenceId, UUID inspectionId, UUID reportVersionId) {}
 
   private PreparedInspection prepareInspectionReadyForPayment() throws Exception {
-    return prepareInspectionReadyForPayment(false);
-  }
-
-  private PreparedInspection prepareInspectionReadyForPayment(boolean stopAtApproved)
-      throws Exception {
     ZoneId utc = ZoneId.of("UTC");
     LocalDate reqDate = LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")).plusDays(20);
     Instant start = reqDate.atTime(9, 0).atZone(utc).toInstant();
@@ -827,7 +825,7 @@ class SepayPaymentIntegrationTest {
                 .with(principal(inspectorUserId, "INSPECTOR")))
         .andExpect(status().isOk());
 
-    // 11. Manager approves report, settles Inspector payout, and publishes report
+    // 11. Manager approval publishes the report without waiting for Inspector payout.
     mockMvc
         .perform(
             post(
@@ -836,35 +834,6 @@ class SepayPaymentIntegrationTest {
                     reportVersionId)
                 .with(principal(managerUserId, "MANAGER"))
                 .param("approve", "true"))
-        .andExpect(status().isOk())
-        .andExpect(jsonPath("$.data.status").value("APPROVED"));
-
-    if (stopAtApproved) {
-      return new PreparedInspection(requestId, occurrenceId, inspectionId, reportVersionId);
-    }
-
-    mockMvc
-        .perform(
-            post(
-                    "/api/v1/contracts/requests/{requestId}/occurrences/{occurrenceId}/record-payout",
-                    requestId,
-                    occurrenceId)
-                .with(principal(managerUserId, "MANAGER"))
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(
-                    objectMapper.writeValueAsString(
-                        Map.of(
-                            "payoutReference",
-                            "UNC-SEPAY-" + occurrenceId.toString().substring(0, 8)))))
-        .andExpect(status().isOk());
-
-    mockMvc
-        .perform(
-            post(
-                    "/api/v1/inspections/{id}/report/versions/{vId}/publish",
-                    inspectionId,
-                    reportVersionId)
-                .with(principal(managerUserId, "MANAGER")))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.data.status").value("PUBLISHED"));
 
