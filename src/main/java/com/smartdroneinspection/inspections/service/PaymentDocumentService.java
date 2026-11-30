@@ -89,6 +89,8 @@ public class PaymentDocumentService {
     String reportReference = latestReportReference(inspectionId);
     String documentRef = "SDI-PAY-" + inspectionId.toString().substring(0, 8).toUpperCase();
 
+    java.math.BigDecimal paidDeposit =
+        "PAID".equals(status.depositStatus()) ? status.depositAmount() : null;
     PaymentDocumentRenderer.Details details =
         new PaymentDocumentRenderer.Details(
             kind,
@@ -96,19 +98,13 @@ public class PaymentDocumentService {
             reportReference,
             identity == null ? null : assetLabel(identity),
             identity == null ? null : identity.organizationName(),
-            status.serviceBaseAmount(),
-            status.vatRate(),
-            status.vatAmount(),
             status.amount() == null ? null : java.math.BigDecimal.valueOf(status.amount()),
+            paidDeposit,
+            paidDeposit == null ? null : status.balanceAmount(),
             status.paymentStatus(),
             status.paymentMethod(),
             kind == PaymentDocumentRenderer.Kind.RECEIPT ? paymentReference(status) : null,
-            kind == PaymentDocumentRenderer.Kind.RECEIPT
-                ? (status.paymentConfirmedAt() != null
-                    ? status.paymentConfirmedAt()
-                    : java.time.Instant.now())
-                : null,
-            null,
+            kind == PaymentDocumentRenderer.Kind.RECEIPT ? status.paymentConfirmedAt() : null,
             status.paymentDueAt(),
             status.paymentDueAt() != null
                 && java.time.Instant.now().isAfter(status.paymentDueAt()));

@@ -284,7 +284,8 @@ class SepayPaymentIntegrationTest {
     UUID occurrenceId = prepared.occurrenceId();
     UUID inspectionId = prepared.inspectionId();
     UUID reportVersionId = prepared.reportVersionId();
-    long agreedPrice = 5000000L; // Quote price is inclusive of VAT
+    long agreedPrice = 5000000L;
+    long finalBalance = 3500000L; // The confirmed deposit covers the other 30%.
 
     // 2. Deliverable PDF export is available immediately upon report publication (not locked)
     mockMvc
@@ -317,7 +318,7 @@ class SepayPaymentIntegrationTest {
                     .with(principal(customerUserId, "CUSTOMER")))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.data.orderCode").isNumber())
-            .andExpect(jsonPath("$.data.amount").value(agreedPrice))
+            .andExpect(jsonPath("$.data.amount").value(finalBalance))
             .andExpect(jsonPath("$.data.checkoutUrl").isNotEmpty())
             .andExpect(jsonPath("$.data.qrCode").isNotEmpty())
             .andExpect(jsonPath("$.data.paymentLinkId").isNotEmpty())
@@ -345,7 +346,7 @@ class SepayPaymentIntegrationTest {
     validSepayPayload.put("content", "SDI" + allocatedOrderCode);
     validSepayPayload.put("transferType", "in");
     validSepayPayload.put("description", "SDI" + allocatedOrderCode);
-    validSepayPayload.put("transferAmount", agreedPrice);
+    validSepayPayload.put("transferAmount", finalBalance);
     validSepayPayload.put("accumulated", 0L);
     validSepayPayload.put("referenceCode", "SEPAY-TXN-12345");
 
@@ -365,7 +366,7 @@ class SepayPaymentIntegrationTest {
     // rather than triggering a Sepay redelivery, which could never change the outcome.
     Map<String, Object> mismatchPayload = new LinkedHashMap<>(validSepayPayload);
     mismatchPayload.put("id", 2L);
-    mismatchPayload.put("transferAmount", 1000000L); // mismatch!
+    mismatchPayload.put("transferAmount", agreedPrice); // Full amount is no longer due.
     mockMvc
         .perform(
             post("/api/v1/webhooks/sepay")

@@ -21,6 +21,10 @@ import com.smartdroneinspection.contracts.domain.ServiceRequestOccurrence;
 import com.smartdroneinspection.contracts.domain.ServiceRequestOccurrence.OccurrencePaymentStatus;
 import com.smartdroneinspection.contracts.repository.ServiceRequestOccurrenceRepository;
 import com.smartdroneinspection.contracts.service.PaymentDueExpiryService;
+import com.smartdroneinspection.inspections.domain.InspectionReport;
+import com.smartdroneinspection.inspections.domain.enums.InspectionStatus;
+import com.smartdroneinspection.inspections.repository.InspectionReportRepository;
+import com.smartdroneinspection.inspections.repository.InspectionRepository;
 import com.smartdroneinspection.users.domain.User;
 import com.smartdroneinspection.users.domain.enums.UserRole;
 import com.smartdroneinspection.users.domain.enums.UserStatus;
@@ -30,10 +34,11 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
-import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.text.PDFTextStripper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -45,6 +50,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
@@ -68,11 +74,6 @@ import tools.jackson.databind.ObjectMapper;
 @Import(TestcontainersConfiguration.class)
 class PaymentDueAndDocumentApiIntegrationTest {
 
-  private static final byte[] VALID_PNG_BYTES =
-      Base64.getDecoder()
-          .decode(
-              "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==");
-
   @Autowired WebApplicationContext webApplicationContext;
   @Autowired ObjectMapper objectMapper;
   @Autowired UserRepository users;
@@ -80,6 +81,8 @@ class PaymentDueAndDocumentApiIntegrationTest {
   @Autowired AssetRepository assets;
   @Autowired DroneRepository drones;
   @Autowired ServiceRequestOccurrenceRepository occurrences;
+  @Autowired InspectionRepository inspections;
+  @Autowired InspectionReportRepository reports;
   @Autowired PaymentDueExpiryService paymentDueExpiryService;
   @Autowired JdbcTemplate jdbcTemplate;
 
@@ -173,7 +176,7 @@ class PaymentDueAndDocumentApiIntegrationTest {
                 customerUserId,
                 category.getId(),
                 "BR-DUE-" + UUID.randomUUID().toString().substring(0, 8),
-                "Payment Due Test Bridge",
+                "Tòa tháp văn phòng Sunrise Tower",
                 "Steel arch bridge",
                 "{\"latitude\":10.7712,\"longitude\":106.7082,\"city\":\"Ho Chi Minh City\"}",
                 null,
@@ -185,15 +188,18 @@ class PaymentDueAndDocumentApiIntegrationTest {
   }
 
   @Test
-  @DisplayName("Acceptance stamps one payment deadline and the PDF endpoint gates notice/receipt")
+  @DisplayName("A revised quote drives settlement amounts, the deadline, and notice/receipt PDFs")
   void acceptanceStampsDeadlineAndPaymentDocumentSwitchesFromNoticeToReceipt() throws Exception {
-    UUID requestId = createQuotedAcceptedRequest();
+    UUID requestId = createRequestWithAcceptedRevisedQuote();
     UUID occurrenceId =
         occurrences.findByRequestIdOrderByOccurrenceIndexAsc(requestId).getFirst().getId();
-    UUID inspectionId = assignAndPublishReport(requestId, occurrenceId);
+    UUID inspectionId = assignAndSeedPublishedReport(requestId, occurrenceId);
 
     ServiceRequestOccurrence beforeAccept = occurrences.findById(occurrenceId).orElseThrow();
     assertThat(beforeAccept.getPaymentDueAt()).isNull();
+    assertThat(beforeAccept.getTotalPrice()).isEqualByComparingTo("11000000");
+    assertThat(beforeAccept.getDepositAmount()).isEqualByComparingTo("3300000");
+    assertThat(beforeAccept.getRemainingBalanceDue()).isEqualByComparingTo("7700000");
 
     // The notice does not exist before the customer accepts the published report.
     mockMvc
@@ -225,14 +231,24 @@ class PaymentDueAndDocumentApiIntegrationTest {
             .andReturn()
             .getResponse()
             .getContentAsByteArray();
-    assertThat(notice).isNotEmpty();
-    assertThat(new String(notice, 0, 4)).isEqualTo("%PDF");
+    assertThat(pdfText(notice))
+        .contains("Payment notice", "Amount due", "7.700.000 VND", "Payment due by")
+        .contains("11.000.000 VND", "3.300.000 VND", "Tòa tháp văn phòng Sunrise Tower")
+        .doesNotContain("9.000.000 VND", "VAT rate", "VAT amount");
 
     // A customer from another organization is scoped out.
     mockMvc
         .perform(
             get("/api/v1/inspections/{id}/report/payment-document", inspectionId)
                 .with(principal(foreignCustomerUserId, "CUSTOMER")))
+        .andExpect(status().isNotFound());
+
+    UUID unassignedInspector =
+        createUser(UserRole.INSPECTOR, "other." + UUID.randomUUID() + "@due.test", "Other Pilot");
+    mockMvc
+        .perform(
+            get("/api/v1/inspections/{id}/report/payment-document", inspectionId)
+                .with(principal(unassignedInspector, "INSPECTOR")))
         .andExpect(status().isNotFound());
 
     // A manager may read the same document for review.
@@ -278,7 +294,7 @@ class PaymentDueAndDocumentApiIntegrationTest {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(
                     objectMapper.writeValueAsString(
-                        Map.of("paymentReference", "TXN-DUE-1", "amount", 11000000.00))))
+                        Map.of("paymentReference", "TXN-DUE-1", "amount", 7700000))))
         .andExpect(status().isOk());
 
     ServiceRequestOccurrence paid = occurrences.findById(occurrenceId).orElseThrow();
@@ -293,13 +309,19 @@ class PaymentDueAndDocumentApiIntegrationTest {
             .andReturn()
             .getResponse()
             .getContentAsByteArray();
-    assertThat(receipt).isNotEmpty();
-    assertThat(new String(receipt, 0, 4)).isEqualTo("%PDF");
-    // Notice and receipt are distinct documents even though both are PDFs.
-    assertThat(receipt.length).isNotEqualTo(notice.length);
+    assertThat(pdfText(receipt))
+        .contains("Payment receipt", "Total paid", "11.000.000 VND", "PAID", "Paid at (ICT)")
+        .contains("Deposit paid", "3.300.000 VND", "Final payment", "7.700.000 VND")
+        .doesNotContain("9.000.000 VND", "Payment due by", "VAT rate", "VAT amount");
   }
 
-  private UUID createQuotedAcceptedRequest() throws Exception {
+  private static String pdfText(byte[] bytes) throws Exception {
+    try (var pdf = PDDocument.load(bytes)) {
+      return new PDFTextStripper().getText(pdf);
+    }
+  }
+
+  private UUID createRequestWithAcceptedRevisedQuote() throws Exception {
     configureFinance();
     ZoneId utc = ZoneId.of("UTC");
     LocalDate requestDate = LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")).plusDays(20);
@@ -340,32 +362,82 @@ class PaymentDueAndDocumentApiIntegrationTest {
                 .with(principal(managerUserId, "MANAGER")))
         .andExpect(status().isOk());
 
+    var original =
+        mockMvc
+            .perform(
+                post("/api/v1/contracts/requests/{requestId}/quotes", requestId)
+                    .with(principal(managerUserId, "MANAGER"))
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(quoteBody(start, end, 9_000_000)))
+            .andExpect(status().isCreated())
+            .andExpect(jsonPath("$.data.currentQuote.pricePerOccurrenceVnd").value(9_000_000))
+            .andReturn()
+            .getResponse();
+    long originalVersion =
+        objectMapper
+            .readTree(original.getContentAsString())
+            .at("/data/currentQuote/rowVersion")
+            .asLong();
+
+    var revised =
+        mockMvc
+            .perform(
+                put("/api/v1/contracts/requests/{requestId}/quote", requestId)
+                    .with(principal(managerUserId, "MANAGER"))
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(quoteBody(start, end, 11_000_000)))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.currentQuote.pricePerOccurrenceVnd").value(11_000_000))
+            .andReturn()
+            .getResponse();
+    long revisedVersion =
+        objectMapper
+            .readTree(revised.getContentAsString())
+            .at("/data/currentQuote/rowVersion")
+            .asLong();
+    assertThat(revisedVersion).isGreaterThan(originalVersion);
+
+    acceptQuote(requestId, originalVersion)
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("QUOTE_STALE"));
+    assertThat(occurrences.findByRequestIdOrderByOccurrenceIndexAsc(requestId)).isEmpty();
+
+    acceptQuote(requestId, revisedVersion)
+        .andExpect(status().isOk())
+        .andExpect(
+            jsonPath("$.data.acceptedTermsSnapshot.pricePerOccurrenceVnd").value(11_000_000));
     mockMvc
         .perform(
-            post("/api/v1/contracts/requests/{requestId}/quotes", requestId)
+            put("/api/v1/contracts/requests/{requestId}/quote", requestId)
                 .with(principal(managerUserId, "MANAGER"))
                 .contentType(MediaType.APPLICATION_JSON)
-                .content(
-                    objectMapper.writeValueAsString(
-                        Map.of(
-                            "scopeSnapshot", "Visual structural check",
-                            "firstOccurrenceStartAt", start,
-                            "firstOccurrenceEndAt", end,
-                            "inspectorId", inspectorUserId,
-                            "droneId", droneId,
-                            "pricePerOccurrenceVnd", 11000000.00))))
-        .andExpect(status().isCreated());
-
-    mockMvc
-        .perform(
-            post("/api/v1/contracts/requests/{requestId}/accept", requestId)
-                .with(principal(customerUserId, "CUSTOMER")))
-        .andExpect(status().isOk());
+                .content(quoteBody(start, end, 12_000_000)))
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("QUOTE_LOCKED"));
 
     return requestId;
   }
 
-  private UUID assignAndPublishReport(UUID requestId, UUID occurrenceId) throws Exception {
+  private String quoteBody(Instant start, Instant end, long price) {
+    return objectMapper.writeValueAsString(
+        Map.of(
+            "scopeSnapshot", "Visual structural check",
+            "firstOccurrenceStartAt", start,
+            "firstOccurrenceEndAt", end,
+            "inspectorId", inspectorUserId,
+            "droneId", droneId,
+            "pricePerOccurrenceVnd", price));
+  }
+
+  private ResultActions acceptQuote(UUID requestId, long version) throws Exception {
+    return mockMvc.perform(
+        post("/api/v1/contracts/requests/{requestId}/accept", requestId)
+            .with(principal(customerUserId, "CUSTOMER"))
+            .contentType(MediaType.APPLICATION_JSON)
+            .content(objectMapper.writeValueAsString(Map.of("quoteRowVersion", version))));
+  }
+
+  private UUID assignAndSeedPublishedReport(UUID requestId, UUID occurrenceId) throws Exception {
     Instant start =
         occurrences.findById(occurrenceId).orElseThrow().getPlannedStartAt() != null
             ? occurrences.findById(occurrenceId).orElseThrow().getPlannedStartAt()
@@ -388,33 +460,23 @@ class PaymentDueAndDocumentApiIntegrationTest {
                 .with(principal(managerUserId, "MANAGER")))
         .andExpect(status().isOk());
 
+    assignOccurrence(requestId, occurrenceId, start, end)
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("DEPOSIT_REQUIRED"));
+
     mockMvc
         .perform(
             post("/api/v1/contracts/requests/{requestId}/deposit/sepay-link", requestId)
-                .with(principal(managerUserId, "MANAGER")))
+                .with(principal(customerUserId, "CUSTOMER")))
         .andExpect(status().isOk());
     mockMvc
         .perform(
             post("/api/v1/contracts/requests/{requestId}/deposit/sepay/mock-pay", requestId)
-                .with(principal(managerUserId, "MANAGER")))
+                .with(principal(customerUserId, "CUSTOMER")))
         .andExpect(status().isOk());
 
     String assignResp =
-        mockMvc
-            .perform(
-                post(
-                        "/api/v1/contracts/requests/{requestId}/occurrences/{occurrenceId}/assign",
-                        requestId,
-                        occurrenceId)
-                    .with(principal(managerUserId, "MANAGER"))
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .content(
-                        objectMapper.writeValueAsString(
-                            Map.of(
-                                "plannedStartAt", start,
-                                "plannedEndAt", end,
-                                "inspectorId", inspectorUserId,
-                                "droneId", droneId))))
+        assignOccurrence(requestId, occurrenceId, start, end)
             .andExpect(status().isOk())
             .andReturn()
             .getResponse()
@@ -423,122 +485,36 @@ class PaymentDueAndDocumentApiIntegrationTest {
         UUID.fromString(
             objectMapper.readTree(assignResp).at("/data/occurrences/0/inspectionId").stringValue());
 
-    mockMvc
-        .perform(
-            post("/api/v1/inspections/{id}/accept", inspectionId)
-                .with(principal(inspectorUserId, "INSPECTOR")))
-        .andExpect(status().isOk());
-
-    mockMvc
-        .perform(
-            post("/api/v1/inspections/{id}/flight-permit", inspectionId)
-                .with(principal(inspectorUserId, "INSPECTOR"))
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(
-                    objectMapper.writeValueAsString(
-                        Map.of(
-                            "fileKey", "permits/p1.pdf",
-                            "fileName", "p1.pdf",
-                            "permitNumber", "GP-DUE-001",
-                            "issuingAuthority", "Cuc Tac chien - BTTM",
-                            "validFrom", Instant.now().minus(1, ChronoUnit.HOURS),
-                            "validTo", Instant.now().plus(30, ChronoUnit.DAYS)))))
-        .andExpect(status().isOk());
-
-    String sessionResp =
-        mockMvc
-            .perform(
-                post("/api/v1/inspections/{id}/field-sessions", inspectionId)
-                    .with(principal(inspectorUserId, "INSPECTOR"))
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .content(
-                        objectMapper.writeValueAsString(
-                            Map.of("preFlightChecklistNote", "All preflight checks pass"))))
-            .andExpect(status().isOk())
-            .andReturn()
-            .getResponse()
-            .getContentAsString();
-    UUID sessionId =
-        UUID.fromString(objectMapper.readTree(sessionResp).at("/data/id").stringValue());
-
-    mockMvc
-        .perform(
-            multipart("/api/v1/inspections/{id}/evidence", inspectionId)
-                .file(new MockMultipartFile("file", "evidence1.png", "image/png", VALID_PNG_BYTES))
-                .param("fieldSessionId", sessionId.toString())
-                .with(principal(inspectorUserId, "INSPECTOR")))
-        .andExpect(status().isOk());
-
-    mockMvc
-        .perform(
-            post(
-                    "/api/v1/inspections/{id}/field-sessions/{sessionId}/completion",
-                    inspectionId,
-                    sessionId)
-                .with(principal(inspectorUserId, "INSPECTOR"))
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(
-                    objectMapper.writeValueAsString(Map.of("outcomeNotes", "Completed session"))))
-        .andExpect(status().isOk());
-
-    mockMvc
-        .perform(
-            post("/api/v1/inspections/{id}/findings/confirm", inspectionId)
-                .with(principal(inspectorUserId, "INSPECTOR"))
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(objectMapper.writeValueAsString(Map.of("noFindingsAcknowledged", true))))
-        .andExpect(status().isOk());
-
-    String draftResp =
-        mockMvc
-            .perform(
-                post("/api/v1/inspections/{id}/report/draft/manual", inspectionId)
-                    .with(principal(inspectorUserId, "INSPECTOR")))
-            .andExpect(status().isOk())
-            .andReturn()
-            .getResponse()
-            .getContentAsString();
-    UUID versionId = UUID.fromString(objectMapper.readTree(draftResp).at("/data/id").stringValue());
-
-    mockMvc
-        .perform(
-            post("/api/v1/inspections/{id}/report/versions/{vId}/verify", inspectionId, versionId)
-                .with(principal(inspectorUserId, "INSPECTOR")))
-        .andExpect(status().isOk());
-    mockMvc
-        .perform(
-            post("/api/v1/inspections/{id}/report/versions/{vId}/submit", inspectionId, versionId)
-                .with(principal(inspectorUserId, "INSPECTOR")))
-        .andExpect(status().isOk());
-    mockMvc
-        .perform(
-            post("/api/v1/inspections/{id}/report/versions/{vId}/review", inspectionId, versionId)
-                .with(principal(managerUserId, "MANAGER"))
-                .param("approve", "true"))
-        .andExpect(status().isOk())
-        .andExpect(jsonPath("$.data.status").value("APPROVED"));
-    mockMvc
-        .perform(
-            post(
-                    "/api/v1/contracts/requests/{requestId}/occurrences/{occurrenceId}/record-payout",
-                    requestId,
-                    occurrenceId)
-                .with(principal(managerUserId, "MANAGER"))
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(
-                    objectMapper.writeValueAsString(
-                        Map.of(
-                            "payoutReference",
-                            "UNC-DUE-" + occurrenceId.toString().substring(0, 8)))))
-        .andExpect(status().isOk());
-    mockMvc
-        .perform(
-            post("/api/v1/inspections/{id}/report/versions/{vId}/publish", inspectionId, versionId)
-                .with(principal(managerUserId, "MANAGER")))
-        .andExpect(status().isOk())
-        .andExpect(jsonPath("$.data.status").value("PUBLISHED"));
-
+    // This suite exercises what happens after publication. Set up that state without
+    // depending on field-permit, evidence upload, or report-authoring flows.
+    InspectionReport report = new InspectionReport(inspectionId, 1, "Payment PDF fixture");
+    report.publish(managerUserId, inspectorUserId);
+    reports.saveAndFlush(report);
+    var inspection = inspections.findById(inspectionId).orElseThrow();
+    inspection.acceptAssignment(inspectorUserId);
+    inspection.moveTo(InspectionStatus.IN_PROGRESS);
+    inspection.completeFieldSession();
+    inspection.markReportPublished();
+    inspections.saveAndFlush(inspection);
     return inspectionId;
+  }
+
+  private ResultActions assignOccurrence(
+      UUID requestId, UUID occurrenceId, Instant start, Instant end) throws Exception {
+    return mockMvc.perform(
+        post(
+                "/api/v1/contracts/requests/{requestId}/occurrences/{occurrenceId}/assign",
+                requestId,
+                occurrenceId)
+            .with(principal(managerUserId, "MANAGER"))
+            .contentType(MediaType.APPLICATION_JSON)
+            .content(
+                objectMapper.writeValueAsString(
+                    Map.of(
+                        "plannedStartAt", start,
+                        "plannedEndAt", end,
+                        "inspectorId", inspectorUserId,
+                        "droneId", droneId))));
   }
 
   private void acceptReport(UUID requestId, UUID occurrenceId) throws Exception {

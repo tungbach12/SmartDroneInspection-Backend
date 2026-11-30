@@ -8,7 +8,6 @@ import org.junit.jupiter.api.Test;
 
 class PaymentDocumentRendererTest {
 
-  private static final Instant ACCEPTED = Instant.parse("2026-11-10T03:00:00Z");
   private static final Instant DUE = Instant.parse("2026-11-25T03:00:00Z");
 
   @Test
@@ -22,8 +21,8 @@ class PaymentDocumentRendererTest {
     assertThat(html).contains("Payment notice");
     assertThat(html).contains("SDI-PAY-ABCD1234");
     assertThat(html).contains("25/11/2026");
-    assertThat(html).contains("VAT amount");
-    assertThat(html).contains("not an electronic VAT invoice");
+    assertThat(html).contains("Amount due", "Remaining balance", "693.000 VND");
+    assertThat(html).contains("not a tax invoice").doesNotContain("VAT rate", "VAT amount");
     assertThat(html).doesNotContain("Transaction reference");
   }
 
@@ -47,9 +46,8 @@ class PaymentDocumentRendererTest {
             details(PaymentDocumentRenderer.Kind.RECEIPT, "PAID", "SEPAY #998877", DUE, false));
 
     assertThat(html).contains("Payment receipt");
-    assertThat(html).contains("SEPAY #998877");
-    assertThat(html).contains("not an electronic VAT invoice");
-    assertThat(html).doesNotContain("Payment due by");
+    assertThat(html).contains("SEPAY #998877", "990.000 VND");
+    assertThat(html).doesNotContain("VAT rate", "VAT amount", "Payment due by");
   }
 
   @Test
@@ -60,11 +58,20 @@ class PaymentDocumentRendererTest {
         renderer.render(
             details(PaymentDocumentRenderer.Kind.RECEIPT, "PAID", "SEPAY #1", DUE, false));
 
-    assertThat(pdf).isNotEmpty();
-    assertThat(
-            new String(
-                pdf, 0, Math.min(pdf.length, 5), java.nio.charset.StandardCharsets.ISO_8859_1))
-        .isEqualTo("%PDF-");
+    try (var document = org.apache.pdfbox.pdmodel.PDDocument.load(pdf)) {
+      assertThat(document.getNumberOfPages()).isEqualTo(1);
+      String text = new org.apache.pdfbox.text.PDFTextStripper().getText(document);
+      assertThat(text)
+          .contains(
+              "Tòa tháp văn phòng Sunrise Tower",
+              "Total paid",
+              "990.000 VND",
+              "Deposit paid",
+              "297.000 VND",
+              "Final payment",
+              "693.000 VND")
+          .doesNotContain("VAT rate", "VAT amount");
+    }
   }
 
   @Test
@@ -80,14 +87,12 @@ class PaymentDocumentRendererTest {
                 "Asset <script>",
                 "Org & Co",
                 new BigDecimal("1000000"),
-                new BigDecimal("10"),
-                new BigDecimal("100000"),
-                new BigDecimal("1000000"),
+                null,
+                null,
                 "PAYMENT_DUE",
                 null,
                 null,
                 null,
-                ACCEPTED,
                 DUE,
                 false));
 
@@ -106,17 +111,15 @@ class PaymentDocumentRendererTest {
         kind,
         "SDI-PAY-ABCD1234",
         "SDI-RPT-EFGH5678-V1",
-        "AST-001 · Riverside Tower",
+        "AST-001 · Tòa tháp văn phòng Sunrise Tower",
         "Acme Inspection Client",
-        new BigDecimal("900000"),
-        new BigDecimal("10"),
-        new BigDecimal("90000"),
         new BigDecimal("990000"),
+        new BigDecimal("297000"),
+        new BigDecimal("693000"),
         status,
         "SEPAY",
         reference,
         kind == PaymentDocumentRenderer.Kind.RECEIPT ? Instant.parse("2026-11-12T02:00:00Z") : null,
-        ACCEPTED,
         dueAt,
         overdue);
   }

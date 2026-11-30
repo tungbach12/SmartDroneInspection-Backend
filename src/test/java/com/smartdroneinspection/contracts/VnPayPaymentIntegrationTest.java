@@ -226,6 +226,7 @@ class VnPayPaymentIntegrationTest {
     UUID inspectionId = prepared.inspectionId();
     UUID reportVersionId = prepared.reportVersionId();
     long agreedPrice = 5000000L;
+    long finalBalance = 3500000L; // The confirmed deposit covers the other 30%.
 
     // 1. Deliverable PDF export is available immediately upon report publication
     mockMvc
@@ -255,7 +256,7 @@ class VnPayPaymentIntegrationTest {
                     .with(principal(customerUserId, "CUSTOMER")))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.data.orderCode").isNumber())
-            .andExpect(jsonPath("$.data.amount").value(agreedPrice))
+            .andExpect(jsonPath("$.data.amount").value(finalBalance))
             .andExpect(
                 jsonPath("$.data.checkoutUrl")
                     .value(
@@ -278,7 +279,7 @@ class VnPayPaymentIntegrationTest {
         .perform(
             get("/api/v1/webhooks/vnpay/ipn")
                 .param("vnp_TxnRef", String.valueOf(allocatedOrderCode))
-                .param("vnp_Amount", String.valueOf(agreedPrice * 100L))
+                .param("vnp_Amount", String.valueOf(finalBalance * 100L))
                 .param("vnp_ResponseCode", "00")
                 .param("vnp_TransactionStatus", "00")
                 .param("vnp_TransactionNo", "14226112")
@@ -292,7 +293,7 @@ class VnPayPaymentIntegrationTest {
     // 5. IPN rejects amount mismatch with RspCode 04
     Map<String, String> mismatchParams = new LinkedHashMap<>();
     mismatchParams.put("vnp_TxnRef", String.valueOf(allocatedOrderCode));
-    mismatchParams.put("vnp_Amount", String.valueOf(1000000L * 100L));
+    mismatchParams.put("vnp_Amount", String.valueOf(agreedPrice * 100L));
     mismatchParams.put("vnp_ResponseCode", "00");
     mismatchParams.put("vnp_TransactionStatus", "00");
     mismatchParams.put("vnp_TransactionNo", "14226112");
@@ -303,7 +304,7 @@ class VnPayPaymentIntegrationTest {
         .perform(
             get("/api/v1/webhooks/vnpay/ipn")
                 .param("vnp_TxnRef", String.valueOf(allocatedOrderCode))
-                .param("vnp_Amount", String.valueOf(1000000L * 100L))
+                .param("vnp_Amount", String.valueOf(agreedPrice * 100L))
                 .param("vnp_ResponseCode", "00")
                 .param("vnp_TransactionStatus", "00")
                 .param("vnp_TransactionNo", "14226112")
@@ -314,7 +315,7 @@ class VnPayPaymentIntegrationTest {
     // 6. Browser Return URL with valid HMAC-SHA512 settles payment and redirects 302 to Frontend
     Map<String, String> validParams = new LinkedHashMap<>();
     validParams.put("vnp_TxnRef", String.valueOf(allocatedOrderCode));
-    validParams.put("vnp_Amount", String.valueOf(agreedPrice * 100L));
+    validParams.put("vnp_Amount", String.valueOf(finalBalance * 100L));
     validParams.put("vnp_ResponseCode", "00");
     validParams.put("vnp_TransactionStatus", "00");
     validParams.put("vnp_TransactionNo", "14226112");
@@ -326,7 +327,7 @@ class VnPayPaymentIntegrationTest {
         .perform(
             get("/api/v1/webhooks/vnpay/return")
                 .param("vnp_TxnRef", String.valueOf(allocatedOrderCode))
-                .param("vnp_Amount", String.valueOf(agreedPrice * 100L))
+                .param("vnp_Amount", String.valueOf(finalBalance * 100L))
                 .param("vnp_ResponseCode", "00")
                 .param("vnp_TransactionStatus", "00")
                 .param("vnp_TransactionNo", "14226112")
@@ -354,7 +355,7 @@ class VnPayPaymentIntegrationTest {
         .perform(
             get("/api/v1/webhooks/vnpay/ipn")
                 .param("vnp_TxnRef", String.valueOf(allocatedOrderCode))
-                .param("vnp_Amount", String.valueOf(agreedPrice * 100L))
+                .param("vnp_Amount", String.valueOf(finalBalance * 100L))
                 .param("vnp_ResponseCode", "00")
                 .param("vnp_TransactionStatus", "00")
                 .param("vnp_TransactionNo", "14226112")

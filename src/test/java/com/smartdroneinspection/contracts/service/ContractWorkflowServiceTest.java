@@ -3834,6 +3834,28 @@ class ContractWorkflowServiceTest {
   }
 
   @Test
+  void settledSepayPaymentStatusDoesNotRequireAWorkingCheckoutGateway() {
+    UUID inspectionId = UUID.randomUUID();
+    var occurrence =
+        new ServiceRequestOccurrence(
+            UUID.randomUUID(), 1, Instant.now(), Instant.now().plusSeconds(3600));
+    var total = new BigDecimal("5000000");
+    occurrence.snapshotFinance(total, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO);
+    occurrence.confirmDeposit("DEP-1", "SEPAY", Instant.now());
+    occurrence.acceptReport();
+    occurrence.assignSepayOrder(12345L);
+    occurrence.confirmOnlinePayment("SEPAY-1", new BigDecimal("3500000"), "SEPAY");
+    when(occurrences.findByInspectionId(inspectionId)).thenReturn(Optional.of(occurrence));
+
+    var details = service.getPaymentStatus(null, inspectionId);
+
+    assertThat(details.paid()).isTrue();
+    assertThat(details.amount()).isEqualTo(5_000_000L);
+    assertThat(details.checkoutUrl()).isNull();
+    verifyNoInteractions(sepayGateway);
+  }
+
+  @Test
   @DisplayName(
       "MF4/FE-20: disabled Sepay and VNPay gateways fail closed with 503 PAYMENT_GATEWAY_DISABLED")
   void disabledPaymentGatewaysFailClosedWithServiceUnavailable() {
