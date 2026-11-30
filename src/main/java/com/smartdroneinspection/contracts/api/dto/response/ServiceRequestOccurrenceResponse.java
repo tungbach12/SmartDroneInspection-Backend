@@ -337,6 +337,7 @@ public record ServiceRequestOccurrenceResponse(
         contractUploadedAt,
         currency,
         totalPrice,
+        depositAllocatedAmount,
         serviceBaseAmount,
         vatRate,
         vatAmount,
