@@ -126,14 +126,29 @@ public class ServiceRequestOccurrence {
   }
 
   public boolean isDepositPaid() {
-    return payment != null && payment.isDepositPaid();
+    return hasPaidContractDepositAllocation() || (payment != null && payment.isDepositPaid());
+  }
+
+  private boolean hasPaidContractDepositAllocation() {
+    // Allocations are persisted only once contract deposit settlement is confirmed.
+    return depositAllocatedAmount != null && depositAllocatedAmount.signum() > 0;
   }
 
   public BigDecimal getDepositRate() {
+    if (hasPaidContractDepositAllocation()
+        && getTotalPrice() != null
+        && getTotalPrice().signum() > 0) {
+      return depositAllocatedAmount
+          .multiply(BigDecimal.valueOf(100))
+          .divide(getTotalPrice(), 2, java.math.RoundingMode.HALF_UP);
+    }
     return payment != null ? payment.getDepositRate() : ServicePayment.DEFAULT_DEPOSIT_RATE;
   }
 
   public BigDecimal getDepositAmount() {
+    if (hasPaidContractDepositAllocation()) {
+      return depositAllocatedAmount;
+    }
     if (payment != null && payment.getDepositAmount() != null) {
       return payment.getDepositAmount();
     }
@@ -147,6 +162,9 @@ public class ServiceRequestOccurrence {
   }
 
   public BigDecimal getBalanceAmount() {
+    if (hasPaidContractDepositAllocation() && getTotalPrice() != null) {
+      return getTotalPrice().subtract(depositAllocatedAmount).max(BigDecimal.ZERO);
+    }
     if (payment != null && payment.getBalanceAmount() != null) {
       return payment.getBalanceAmount();
     }
@@ -167,7 +185,7 @@ public class ServiceRequestOccurrence {
   }
 
   public String getDepositStatus() {
-    return payment != null ? payment.getDepositStatus() : "UNPAID";
+    return isDepositPaid() ? "PAID" : (payment != null ? payment.getDepositStatus() : "UNPAID");
   }
 
   public Long getDepositOrderCode() {
@@ -187,6 +205,9 @@ public class ServiceRequestOccurrence {
   }
 
   public void confirmDeposit(String reference, String method, Instant paidAt) {
+    if (hasPaidContractDepositAllocation()) {
+      return;
+    }
     if (payment.getDepositAmount() == null && getTotalPrice() != null) {
       payment.initializeDepositSchedule(getTotalPrice());
     }
@@ -719,9 +740,10 @@ public class ServiceRequestOccurrence {
       throw new IllegalStateException(
           "Customer must accept the report before payment can be confirmed");
     }
-    if (getTotalPrice() != null && amount.compareTo(getTotalPrice()) != 0) {
+    BigDecimal expectedAmount = getRemainingBalanceDue();
+    if (expectedAmount != null && amount.compareTo(expectedAmount) != 0) {
       throw new IllegalArgumentException(
-          "Payment amount must match agreed total: " + getTotalPrice());
+          "Payment amount must match the amount due: " + expectedAmount);
     }
   }
 

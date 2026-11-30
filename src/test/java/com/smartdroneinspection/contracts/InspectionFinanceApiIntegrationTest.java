@@ -553,8 +553,7 @@ class InspectionFinanceApiIntegrationTest {
                     objectMapper.writeValueAsString(Map.of("payoutReference", "PREMATURE-PAYOUT"))))
         .andExpect(status().isConflict());
 
-    // Manager approves report -> enters APPROVED, unlocks Inspector payout (ELIGIBLE), remains
-    // hidden from Customer
+    // Manager approval publishes the report without unlocking Inspector payout.
     mockMvc
         .perform(
             post(
@@ -564,43 +563,13 @@ class InspectionFinanceApiIntegrationTest {
                 .with(principal(managerUserId, "MANAGER"))
                 .param("approve", "true"))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.data.status").value("APPROVED"));
+        .andExpect(jsonPath("$.data.status").value("PUBLISHED"));
 
     ServiceRequestOccurrence updatedOcc = occurrences.findById(occurrenceId).orElseThrow();
-    assertThat(updatedOcc.getPayoutStatus()).isEqualTo(OccurrencePayoutStatus.ELIGIBLE);
+    assertThat(updatedOcc.getPayoutStatus()).isEqualTo(OccurrencePayoutStatus.PENDING);
     assertThat(updatedOcc.getPaymentStatus()).isEqualTo(OccurrencePaymentStatus.PENDING);
 
-    // Customer cannot view APPROVED report before Manager settles Inspector payout & publishes
-    mockMvc
-        .perform(
-            get("/api/v1/inspections/{id}/report/versions/{vId}", inspectionId, reportVersionId)
-                .with(principal(customerUserId, "CUSTOMER")))
-        .andExpect(status().isForbidden());
-
-    // Publishing to Customer is blocked until Inspector payout is settled
-    mockMvc
-        .perform(
-            post(
-                    "/api/v1/inspections/{id}/report/versions/{vId}/publish",
-                    inspectionId,
-                    reportVersionId)
-                .with(principal(managerUserId, "MANAGER")))
-        .andExpect(status().isConflict())
-        .andExpect(jsonPath("$.code").value("INSPECTOR_PAYOUT_REQUIRED"));
-
-    // Manager payout queue includes eligible occurrence before customer payment
-    mockMvc
-        .perform(
-            get("/api/v1/contracts/requests/finance-history/manager")
-                .param("scope", "PAYOUTS")
-                .with(principal(managerUserId, "MANAGER")))
-        .andExpect(status().isOk())
-        .andExpect(jsonPath("$.data.summary.transactionCount").value(0))
-        .andExpect(jsonPath("$.data.summary.pendingInspectorPayout").value(7650000.00))
-        .andExpect(jsonPath("$.data.content[0].occurrenceId").value(occurrenceId.toString()))
-        .andExpect(jsonPath("$.data.content[0].payoutStatus").value("ELIGIBLE"));
-
-    // Manager payout recording is blocked if Inspector hasn't configured payout bank details yet
+    // Payout recording is blocked before final Customer payment.
     mockMvc
         .perform(
             post(
@@ -612,88 +581,7 @@ class InspectionFinanceApiIntegrationTest {
                 .content(
                     objectMapper.writeValueAsString(Map.of("payoutReference", "PAYOUT-BANK-8888"))))
         .andExpect(status().isConflict())
-        .andExpect(jsonPath("$.code").value("INSPECTOR_PAYOUT_BANK_INFO_REQUIRED"));
-
-    // Inspector sets payout bank account details
-    mockMvc
-        .perform(
-            put("/api/v1/users/me/payout-bank-details")
-                .with(principal(inspectorUserId, "INSPECTOR"))
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(
-                    objectMapper.writeValueAsString(
-                        Map.of(
-                            "bankName",
-                            "Vietcombank",
-                            "accountNumber",
-                            "0071001234567",
-                            "accountHolder",
-                            "PARTNER PILOT",
-                            "bankBranch",
-                            "Ho Chi Minh"))))
-        .andExpect(status().isOk())
-        .andExpect(jsonPath("$.data.payoutBankName").value("Vietcombank"))
-        .andExpect(jsonPath("$.data.payoutBankAccountNumber").value("0071001234567"));
-
-    // Payment status exposes Inspector bank details to Manager, masked from Customer
-    mockMvc
-        .perform(
-            get("/api/v1/inspections/{id}/report/payment-status", inspectionId)
-                .with(principal(managerUserId, "MANAGER")))
-        .andExpect(status().isOk())
-        .andExpect(jsonPath("$.data.inspectorBankName").value("Vietcombank"))
-        .andExpect(jsonPath("$.data.inspectorBankAccountNumber").value("0071001234567"))
-        .andExpect(jsonPath("$.data.inspectorBankAccountHolder").value("PARTNER PILOT"));
-    mockMvc
-        .perform(
-            get("/api/v1/inspections/{id}/report/payment-status", inspectionId)
-                .with(principal(customerUserId, "CUSTOMER")))
-        .andExpect(status().isOk())
-        .andExpect(jsonPath("$.data.inspectorBankName").doesNotExist())
-        .andExpect(jsonPath("$.data.inspectorBankAccountNumber").doesNotExist());
-
-    // Manager settles Inspector payout right after approving report
-    mockMvc
-        .perform(
-            post(
-                    "/api/v1/contracts/requests/{requestId}/occurrences/{occurrenceId}/record-payout",
-                    requestId,
-                    occurrenceId)
-                .with(principal(managerUserId, "MANAGER"))
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(
-                    objectMapper.writeValueAsString(Map.of("payoutReference", "PAYOUT-BANK-8888"))))
-        .andExpect(status().isOk());
-
-    updatedOcc = occurrences.findById(occurrenceId).orElseThrow();
-    assertThat(updatedOcc.getPayoutStatus()).isEqualTo(OccurrencePayoutStatus.PAID);
-    assertThat(updatedOcc.getPayoutReference()).isEqualTo("PAYOUT-BANK-8888");
-    assertThat(updatedOcc.getPayout().getPayoutRecordedByUserId()).isEqualTo(managerUserId);
-    assertThat(updatedOcc.getPayoutRecordedAt()).isNotNull();
-
-    // Duplicate payout recording is idempotent
-    mockMvc
-        .perform(
-            post(
-                    "/api/v1/contracts/requests/{requestId}/occurrences/{occurrenceId}/record-payout",
-                    requestId,
-                    occurrenceId)
-                .with(principal(managerUserId, "MANAGER"))
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(
-                    objectMapper.writeValueAsString(Map.of("payoutReference", "PAYOUT-BANK-8888"))))
-        .andExpect(status().isOk());
-
-    // Now that Inspector payout is PAID, Manager publishes the report to Customer
-    mockMvc
-        .perform(
-            post(
-                    "/api/v1/inspections/{id}/report/versions/{vId}/publish",
-                    inspectionId,
-                    reportVersionId)
-                .with(principal(managerUserId, "MANAGER")))
-        .andExpect(status().isOk())
-        .andExpect(jsonPath("$.data.status").value("PUBLISHED"));
+        .andExpect(jsonPath("$.code").value("CUSTOMER_PAYMENT_REQUIRED"));
 
     // -------------------------------------------------------------------------
     // Phase 4: Deliverable Gating, Customer Acceptance & Payment Confirmation
@@ -752,7 +640,7 @@ class InspectionFinanceApiIntegrationTest {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(
                     objectMapper.writeValueAsString(
-                        Map.of("paymentReference", "TXN-1", "amount", 11000000.00))))
+                        Map.of("paymentReference", "TXN-1", "amount", 7700000.00))))
         .andExpect(status().isForbidden());
 
     // 4.6 Mismatched payment amount is rejected
@@ -766,10 +654,10 @@ class InspectionFinanceApiIntegrationTest {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(
                     objectMapper.writeValueAsString(
-                        Map.of("paymentReference", "TXN-1", "amount", 10000000.00))))
+                        Map.of("paymentReference", "TXN-1", "amount", 11000000.00))))
         .andExpect(status().isBadRequest());
 
-    // 4.7 Manager confirms exact manual bank transfer (11,000,000 VND)
+    // 4.7 Manager confirms exact remaining balance (7,700,000 VND)
     mockMvc
         .perform(
             post(
@@ -780,15 +668,111 @@ class InspectionFinanceApiIntegrationTest {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(
                     objectMapper.writeValueAsString(
-                        Map.of("paymentReference", "BANK-TRANSFER-5555", "amount", 11000000.00))))
+                        Map.of("paymentReference", "BANK-TRANSFER-5555", "amount", 7700000.00))))
         .andExpect(status().isOk());
 
     updatedOcc = occurrences.findById(occurrenceId).orElseThrow();
     assertThat(updatedOcc.getPaymentStatus()).isEqualTo(OccurrencePaymentStatus.PAID);
-    assertThat(updatedOcc.getPayoutStatus()).isEqualTo(OccurrencePayoutStatus.PAID);
-    assertThat(updatedOcc.getPayoutReference()).isEqualTo("PAYOUT-BANK-8888");
+    assertThat(updatedOcc.getPayoutStatus()).isEqualTo(OccurrencePayoutStatus.ELIGIBLE);
     assertThat(updatedOcc.getPaymentReference()).isEqualTo("BANK-TRANSFER-5555");
     assertThat(updatedOcc.getPaymentConfirmedAt()).isNotNull();
+
+    // Manager payout queue includes eligible occurrence after Customer payment
+    mockMvc
+        .perform(
+            get("/api/v1/contracts/requests/finance-history/manager")
+                .param("scope", "PAYOUTS")
+                .with(principal(managerUserId, "MANAGER")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.summary.transactionCount").value(1))
+        .andExpect(jsonPath("$.data.summary.pendingInspectorPayout").value(7650000.00))
+        .andExpect(jsonPath("$.data.content[0].occurrenceId").value(occurrenceId.toString()))
+        .andExpect(jsonPath("$.data.content[0].payoutStatus").value("ELIGIBLE"));
+
+    // Manager payout recording is blocked if Inspector hasn't configured payout bank details yet
+    mockMvc
+        .perform(
+            post(
+                    "/api/v1/contracts/requests/{requestId}/occurrences/{occurrenceId}/record-payout",
+                    requestId,
+                    occurrenceId)
+                .with(principal(managerUserId, "MANAGER"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(Map.of("payoutReference", "PAYOUT-BANK-8888"))))
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("INSPECTOR_PAYOUT_BANK_INFO_REQUIRED"));
+
+    // Inspector sets payout bank account details
+    mockMvc
+        .perform(
+            put("/api/v1/users/me/payout-bank-details")
+                .with(principal(inspectorUserId, "INSPECTOR"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        Map.of(
+                            "bankName",
+                            "Vietcombank",
+                            "accountNumber",
+                            "0071001234567",
+                            "accountHolder",
+                            "PARTNER PILOT",
+                            "bankBranch",
+                            "Ho Chi Minh"))))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.payoutBankName").value("Vietcombank"))
+        .andExpect(jsonPath("$.data.payoutBankAccountNumber").value("0071001234567"));
+
+    // Payment status exposes Inspector bank details to Manager, masked from Customer
+    mockMvc
+        .perform(
+            get("/api/v1/inspections/{id}/report/payment-status", inspectionId)
+                .with(principal(managerUserId, "MANAGER")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.inspectorBankName").value("Vietcombank"))
+        .andExpect(jsonPath("$.data.inspectorBankAccountNumber").value("0071001234567"))
+        .andExpect(jsonPath("$.data.inspectorBankAccountHolder").value("PARTNER PILOT"));
+    mockMvc
+        .perform(
+            get("/api/v1/inspections/{id}/report/payment-status", inspectionId)
+                .with(principal(customerUserId, "CUSTOMER")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.inspectorBankName").doesNotExist())
+        .andExpect(jsonPath("$.data.inspectorBankAccountNumber").doesNotExist());
+
+    // Manager settles Inspector payout after Customer payment and bank-detail setup.
+    mockMvc
+        .perform(
+            post(
+                    "/api/v1/contracts/requests/{requestId}/occurrences/{occurrenceId}/record-payout",
+                    requestId,
+                    occurrenceId)
+                .with(principal(managerUserId, "MANAGER"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(Map.of("payoutReference", "PAYOUT-BANK-8888"))))
+        .andExpect(status().isOk());
+
+    updatedOcc = occurrences.findById(occurrenceId).orElseThrow();
+    assertThat(updatedOcc.getPayoutStatus()).isEqualTo(OccurrencePayoutStatus.PAID);
+    assertThat(updatedOcc.getPayoutReference()).isEqualTo("PAYOUT-BANK-8888");
+    assertThat(updatedOcc.getPayout().getPayoutRecordedByUserId()).isEqualTo(managerUserId);
+    assertThat(updatedOcc.getPayoutRecordedAt()).isNotNull();
+
+    // Duplicate payout recording is idempotent
+    mockMvc
+        .perform(
+            post(
+                    "/api/v1/contracts/requests/{requestId}/occurrences/{occurrenceId}/record-payout",
+                    requestId,
+                    occurrenceId)
+                .with(principal(managerUserId, "MANAGER"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(Map.of("payoutReference", "PAYOUT-BANK-8888"))))
+        .andExpect(status().isOk());
+
     assertThat(updatedOcc.getPayout().getInspectorId()).isEqualTo(inspectorUserId);
 
     // 4.8 Final deliverable document remains available for Customer!

@@ -202,7 +202,7 @@ class ServiceRequestOccurrenceTest {
     assertThatThrownBy(
             () -> occurrence.confirmPayment("REF", new BigDecimal("999999.00"), UUID.randomUUID()))
         .isInstanceOf(IllegalArgumentException.class)
-        .hasMessageContaining("must match agreed total");
+        .hasMessageContaining("must match the amount due");
 
     occurrence.confirmPayment(" REF ", TOTAL, UUID.randomUUID());
     assertThat(occurrence.getPaymentStatus())
@@ -223,6 +223,50 @@ class ServiceRequestOccurrenceTest {
 
     assertThat(occurrence.getPaymentMethod()).isEqualTo("SEPAY");
     assertThat(occurrence.getGatewayOrderCode()).isEqualTo(12345L);
+    assertThat(occurrence.getPaymentStatus())
+        .isEqualTo(ServiceRequestOccurrence.OccurrencePaymentStatus.PAID);
+  }
+
+  @Test
+  void onlinePaymentRequiresExactRemainingBalanceAfterDeposit() {
+    ServiceRequestOccurrence occurrence = occurrence();
+    occurrence.confirmDeposit("DEP-1", "SEPAY", START);
+    occurrence.acceptReport();
+    occurrence.assignSepayOrder(12345L);
+
+    assertThatThrownBy(() -> occurrence.confirmOnlinePayment("SEPAY-1", TOTAL, "SEPAY"))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThat(occurrence.getPaymentStatus())
+        .isEqualTo(ServiceRequestOccurrence.OccurrencePaymentStatus.PAYMENT_DUE);
+
+    occurrence.confirmOnlinePayment("SEPAY-1", new BigDecimal("700000.00"), "SEPAY");
+
+    assertThat(occurrence.getPaymentStatus())
+        .isEqualTo(ServiceRequestOccurrence.OccurrencePaymentStatus.PAID);
+    assertThat(occurrence.getPayoutStatus())
+        .isEqualTo(ServiceRequestOccurrence.OccurrencePayoutStatus.ELIGIBLE);
+    assertThat(occurrence.getTotalPrice()).isEqualByComparingTo(TOTAL);
+    assertThat(occurrence.getDepositAmount()).isEqualByComparingTo("300000.00");
+  }
+
+  @Test
+  void allocatedContractDepositOverridesTheLegacySchedule() {
+    ServiceRequestOccurrence occurrence = occurrence();
+    occurrence.allocateDeposit(BigDecimal.ZERO);
+    assertThat(occurrence.isDepositPaid()).isFalse();
+    assertThat(occurrence.getRemainingBalanceDue()).isEqualByComparingTo(TOTAL);
+
+    occurrence.allocateDeposit(new BigDecimal("250000.00"));
+    assertThat(occurrence.getDepositStatus()).isEqualTo("PAID");
+    assertThat(occurrence.getDepositRate()).isEqualByComparingTo("25.00");
+    assertThat(occurrence.getDepositAmount()).isEqualByComparingTo("250000.00");
+    assertThat(occurrence.getBalanceAmount()).isEqualByComparingTo("750000.00");
+    assertThat(occurrence.getRemainingBalanceDue()).isEqualByComparingTo("750000.00");
+    occurrence.acceptReport();
+    occurrence.assignSepayOrder(12345L);
+    assertThatThrownBy(() -> occurrence.confirmOnlinePayment("SEPAY-1", TOTAL, "SEPAY"))
+        .isInstanceOf(IllegalArgumentException.class);
+    occurrence.confirmOnlinePayment("SEPAY-1", new BigDecimal("750000.00"), "SEPAY");
     assertThat(occurrence.getPaymentStatus())
         .isEqualTo(ServiceRequestOccurrence.OccurrencePaymentStatus.PAID);
   }

@@ -3881,13 +3881,14 @@ public class ContractWorkflowService
     Long amount =
         occurrence.getTotalPrice() != null ? occurrence.getTotalPrice().longValue() : null;
     String checkoutUrl = null;
-    if (orderCode != null
+    if (!isPaid
+        && orderCode != null
         && orderCode > 0
         && "SEPAY".equalsIgnoreCase(occurrence.getPaymentMethod())) {
       SepayGateway.SepayPaymentLink link =
           sepayGateway.createPaymentLink(
               orderCode,
-              amount != null ? amount : 0L,
+              toGatewayAmountVnd(occurrence.getRemainingBalanceDue()),
               "SDI OCC " + occurrence.getOccurrenceIndex(),
               null,
               null,

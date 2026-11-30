@@ -284,7 +284,33 @@ class PaymentDocumentServiceTest {
 
     service.render(OWNER_CUSTOMER_ID, INSPECTION_ID);
 
-    assertThat(captureDetails().paymentReference()).isNull();
+    var details = captureDetails();
+    assertThat(details.paymentReference()).isNull();
+    assertThat(details.paidAt()).isNull();
+    assertThat(details.paidDeposit()).isNull();
+    assertThat(details.balanceAmount()).isNull();
+  }
+
+  @Test
+  void noticeUsesTheStoredContractTotalAndConfirmedDeposit() throws Exception {
+    stubRenderedPdf();
+    stubOwningCustomer();
+    var status =
+        org.mockito.Mockito.mock(InspectionReportAcceptancePort.PaymentStatusDetails.class);
+    when(status.reportAccepted()).thenReturn(true);
+    when(status.paymentStatus()).thenReturn("PAYMENT_DUE");
+    when(status.amount()).thenReturn(5_000_000L);
+    when(status.depositStatus()).thenReturn("PAID");
+    when(status.depositAmount()).thenReturn(new BigDecimal("1500000"));
+    when(status.balanceAmount()).thenReturn(new BigDecimal("3500000"));
+    when(acceptancePort.getPaymentStatus(OWNER_CUSTOMER_ID, INSPECTION_ID)).thenReturn(status);
+
+    service.render(OWNER_CUSTOMER_ID, INSPECTION_ID);
+
+    var details = captureDetails();
+    assertThat(details.totalAmount()).isEqualByComparingTo("5000000");
+    assertThat(details.paidDeposit()).isEqualByComparingTo("1500000");
+    assertThat(details.balanceAmount()).isEqualByComparingTo("3500000");
   }
 
   // --- response shape and failure mapping --------------------------------------------------
