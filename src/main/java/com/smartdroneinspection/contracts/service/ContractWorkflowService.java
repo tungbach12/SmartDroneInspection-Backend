@@ -111,6 +111,8 @@ public class ContractWorkflowService
   private static final String STORAGE_UNAVAILABLE = "STORAGE_UNAVAILABLE";
   private static final String REQUEST_NOT_FOUND = "REQUEST_NOT_FOUND";
   private static final String REQUEST_NOT_FOUND_DETAIL = "Service request not found";
+  private static final String CUSTOMER_PAYMENT_REQUIRED_DETAIL =
+      "Customer must pay the outstanding balance before Inspector payout.";
   private static final Set<String> ALLOWED_CONTRACT_TYPES =
       Set.of(
           "application/pdf",
@@ -2148,9 +2150,7 @@ public class ContractWorkflowService
     }
     if (occurrence.getPaymentStatus() != OccurrencePaymentStatus.PAID) {
       throw failure(
-          HttpStatus.CONFLICT,
-          "CUSTOMER_PAYMENT_REQUIRED",
-          "Customer must complete remaining 70% payment before Inspector payout can be disbursed");
+          HttpStatus.CONFLICT, "CUSTOMER_PAYMENT_REQUIRED", CUSTOMER_PAYMENT_REQUIRED_DETAIL);
     }
     if (occurrence.getPayoutStatus() == ServiceRequestOccurrence.OccurrencePayoutStatus.PENDING) {
       occurrence.markPayoutEligible();
@@ -3489,21 +3489,20 @@ public class ContractWorkflowService
   @Override
   @Transactional(readOnly = true)
   public boolean requiresPayoutBeforePublish(UUID inspectionId) {
-    // New settlement order: Manager publishes report to Customer first, Customer pays remaining
-    // 70% balance, and only then Manager disburses Inspector payout (85%).
+    // The report is published before Customer settlement and Inspector payout.
     return false;
   }
 
   @Override
   @Transactional
   public void onReportApproved(UUID inspectionId) {
-    // Payout becomes ELIGIBLE only after Customer settles the remaining 70% balance.
+    // Payout becomes ELIGIBLE only after Customer settles the outstanding balance.
   }
 
   @Override
   @Transactional
   public void onReportPublished(UUID inspectionId) {
-    // Payout becomes ELIGIBLE only after Customer settles the remaining 70% balance.
+    // Payout becomes ELIGIBLE only after Customer settles the outstanding balance.
   }
 
   @Override
@@ -3656,9 +3655,7 @@ public class ContractWorkflowService
     }
     if (occurrence.getPaymentStatus() != OccurrencePaymentStatus.PAID) {
       throw failure(
-          HttpStatus.CONFLICT,
-          "CUSTOMER_PAYMENT_REQUIRED",
-          "Customer must complete remaining 70% payment before Inspector payout can be disbursed");
+          HttpStatus.CONFLICT, "CUSTOMER_PAYMENT_REQUIRED", CUSTOMER_PAYMENT_REQUIRED_DETAIL);
     }
     if (occurrence.getPayoutStatus() == ServiceRequestOccurrence.OccurrencePayoutStatus.PENDING) {
       occurrence.markPayoutEligible();
@@ -3749,9 +3746,7 @@ public class ContractWorkflowService
     }
     if (occurrence.getPaymentStatus() != OccurrencePaymentStatus.PAID) {
       throw failure(
-          HttpStatus.CONFLICT,
-          "CUSTOMER_PAYMENT_REQUIRED",
-          "Customer must complete remaining 70% payment before Inspector payout can be disbursed");
+          HttpStatus.CONFLICT, "CUSTOMER_PAYMENT_REQUIRED", CUSTOMER_PAYMENT_REQUIRED_DETAIL);
     }
     if (occurrence.getPayoutStatus() == ServiceRequestOccurrence.OccurrencePayoutStatus.PENDING) {
       occurrence.markPayoutEligible();

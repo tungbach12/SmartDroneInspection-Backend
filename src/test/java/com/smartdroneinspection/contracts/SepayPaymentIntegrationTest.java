@@ -518,7 +518,10 @@ class SepayPaymentIntegrationTest {
             post("/api/v1/inspections/{inspectionId}/sepay/create-payout-link", inspectionId)
                 .with(principal(managerUserId, "MANAGER")))
         .andExpect(status().isConflict())
-        .andExpect(jsonPath("$.code").value("CUSTOMER_PAYMENT_REQUIRED"));
+        .andExpect(jsonPath("$.code").value("CUSTOMER_PAYMENT_REQUIRED"))
+        .andExpect(
+            jsonPath("$.detail")
+                .value("Customer must pay the outstanding balance before Inspector payout."));
 
     // The Customer can read the published report before final payment or payout.
     mockMvc
