@@ -651,6 +651,8 @@ public class ReportService {
 
   private void requireOwningCustomer(UUID actorId, Inspection inspection) {
     UserAccess.ActiveUser actor = userAccess.findActiveUser(actorId).orElse(null);
+    UUID effectiveOwnerId =
+        actor != null && actor.ownerCustomerId() != null ? actor.ownerCustomerId() : actorId;
     boolean isOwningCustomer =
         actor != null
             && actor.hasRole(Roles.CUSTOMER)
@@ -658,7 +660,7 @@ public class ReportService {
             && !actor.hasRole(Roles.ADMIN)
             && !actor.hasRole(Roles.INSPECTOR)
             && inspection.getOwnerCustomerId() != null
-            && inspection.getOwnerCustomerId().equals(actorId);
+            && inspection.getOwnerCustomerId().equals(effectiveOwnerId);
     if (!isOwningCustomer) {
       throw new BusinessException(
           HttpStatus.FORBIDDEN,
@@ -865,6 +867,21 @@ public class ReportService {
   public ResponseEntity<byte[]> downloadArtefact(UUID actorId, UUID inspectionId, UUID versionId) {
     evidenceService.requireInspectionInScope(actorId, inspectionId);
     InspectionReport version = requireVersion(inspectionId, versionId);
+    UserAccess.ActiveUser actor = userAccess.findActiveUser(actorId).orElse(null);
+    boolean isClientOnly =
+        actor != null
+            && actor.hasRole(Roles.CUSTOMER)
+            && !actor.hasRole(Roles.MANAGER)
+            && !actor.hasRole(Roles.ADMIN)
+            && !actor.hasRole(Roles.INSPECTOR);
+    if (isClientOnly
+        && version.getStatus() != ReportStatus.PUBLISHED
+        && version.getStatus() != ReportStatus.SUPERSEDED) {
+      throw new BusinessException(
+          HttpStatus.FORBIDDEN,
+          "REPORT_NOT_PUBLISHED",
+          "Only published reports are available to customer");
+    }
     if (!version.isImmutable()) {
       throw new BusinessException(
           HttpStatus.NOT_FOUND,

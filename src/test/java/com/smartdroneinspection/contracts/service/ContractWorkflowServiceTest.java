@@ -1833,6 +1833,7 @@ class ContractWorkflowServiceTest {
             1,
             Instant.parse("2027-02-01T09:00:00Z"),
             Instant.parse("2027-02-01T10:00:00Z"));
+    occurrence.confirmDeposit("DEP-1", "SEPAY", Instant.now());
     when(requests.findWithLockById(requestId)).thenReturn(Optional.of(request));
     when(occurrences.findWithLockById(occurrenceId)).thenReturn(Optional.of(occurrence));
     when(occurrences.hasScheduleConflict(any(), any(), any(), any())).thenReturn(false);
@@ -1888,6 +1889,7 @@ class ContractWorkflowServiceTest {
             1,
             Instant.parse("2027-02-01T09:00:00Z"),
             Instant.parse("2027-02-01T10:00:00Z"));
+    occurrence.confirmDeposit("DEP-2", "SEPAY", Instant.now());
     when(requests.findWithLockById(requestId)).thenReturn(Optional.of(request));
     when(occurrences.findWithLockById(occurrenceId)).thenReturn(Optional.of(occurrence));
     when(quotes.findByRequestId(requestId)).thenReturn(Optional.of(acceptedQuote));
@@ -1936,6 +1938,7 @@ class ContractWorkflowServiceTest {
             1,
             Instant.parse("2027-02-01T09:00:00Z"),
             Instant.parse("2027-02-01T10:00:00Z"));
+    occurrence.confirmDeposit("DEP-3", "SEPAY", Instant.now());
     when(requests.findWithLockById(requestId)).thenReturn(Optional.of(request));
     when(occurrences.findWithLockById(occurrenceId)).thenReturn(Optional.of(occurrence));
     when(quotes.findByRequestId(requestId)).thenReturn(Optional.of(acceptedQuote));
@@ -1981,6 +1984,7 @@ class ContractWorkflowServiceTest {
             1,
             Instant.parse("2027-02-01T09:00:00Z"),
             Instant.parse("2027-02-01T10:00:00Z"));
+    occurrence.confirmDeposit("DEP-4", "SEPAY", Instant.now());
     when(requests.findWithLockById(requestId)).thenReturn(Optional.of(request));
     when(occurrences.findWithLockById(occurrenceId)).thenReturn(Optional.of(occurrence));
     when(quotes.findByRequestId(requestId)).thenReturn(Optional.of(acceptedQuote));
@@ -2177,6 +2181,8 @@ class ContractWorkflowServiceTest {
             2,
             Instant.parse("2027-02-08T09:00:00Z"),
             Instant.parse("2027-02-08T10:00:00Z"));
+    occ1.confirmDeposit("DEP-R1", "SEPAY", Instant.now());
+    occ2.confirmDeposit("DEP-R2", "SEPAY", Instant.now());
 
     when(requests.findWithLockById(requestId)).thenReturn(Optional.of(request));
     when(occurrences.findWithLockById(occ1Id)).thenReturn(Optional.of(occ1));
@@ -2491,7 +2497,7 @@ class ContractWorkflowServiceTest {
     assertThatThrownBy(
             () -> service.confirmOccurrencePayment(managerId, requestId, occurrenceId, wrongAmount))
         .isInstanceOf(BusinessException.class)
-        .hasMessageContaining("Payment amount must exactly match agreed total");
+        .hasMessageContaining("Payment amount must exactly match remaining balance due");
 
     // Exact matching amount confirms payment
     ConfirmOccurrencePaymentRequest matching =
@@ -2560,26 +2566,32 @@ class ContractWorkflowServiceTest {
     RecordOccurrencePayoutRequest payoutReq =
         new RecordOccurrencePayoutRequest("PAYOUT-REF-999", "Transfer completed");
 
-    // Gate: Blocked before report approval
+    // Gate: Blocked before Customer completes payment (30% deposit + 70% balance)
     assertThatThrownBy(
             () -> service.recordOccurrencePayout(managerId, requestId, occurrenceId, payoutReq))
         .isInstanceOf(BusinessException.class)
-        .hasMessageContaining("Inspector payout requires an approved inspection report");
+        .satisfies(
+            ex ->
+                assertThat(((BusinessException) ex).code()).isEqualTo("CUSTOMER_PAYMENT_REQUIRED"));
 
-    // Linked occurrence requires payout before publishing while payout != PAID
+    // Publishing is NOT blocked by Inspector payout under the new post-payment payout flow
     when(occurrences.findByInspectionId(inspectionId)).thenReturn(Optional.of(occurrence));
-    assertThat(service.requiresPayoutBeforePublish(inspectionId)).isTrue();
+    assertThat(service.requiresPayoutBeforePublish(inspectionId)).isFalse();
     assertThat(service.requiresPayoutBeforePublish(UUID.randomUUID())).isFalse();
 
-    // Manager approves report: occurrence payout immediately becomes ELIGIBLE without waiting for
-    // customer acceptance or customer payment.
-    when(occurrences.findWithLockByInspectionId(inspectionId)).thenReturn(Optional.of(occurrence));
+    // Manager publishes report first; payout remains PENDING until Customer pays remaining 70%
     service.onReportApproved(inspectionId);
     assertThat(occurrence.getPayoutStatus())
-        .isEqualTo(ServiceRequestOccurrence.OccurrencePayoutStatus.ELIGIBLE);
+        .isEqualTo(ServiceRequestOccurrence.OccurrencePayoutStatus.PENDING);
     assertThat(occurrence.getPaymentStatus())
         .isEqualTo(ServiceRequestOccurrence.OccurrencePaymentStatus.PENDING);
-    assertThat(service.requiresPayoutBeforePublish(inspectionId)).isTrue();
+
+    // Customer accepts and pays -> payout becomes ELIGIBLE
+    occurrence.acceptReport(UUID.randomUUID(), customerId);
+    occurrence.confirmPayment("WIRE-FULL", new BigDecimal("11000000.00"), managerId);
+    occurrence.markPayoutEligible();
+    assertThat(occurrence.getPayoutStatus())
+        .isEqualTo(ServiceRequestOccurrence.OccurrencePayoutStatus.ELIGIBLE);
 
     // Bank details missing -> blocked with INSPECTOR_PAYOUT_BANK_INFO_REQUIRED
     when(users.findInspectorPayoutBankDetails(inspectorId)).thenReturn(Optional.empty());
@@ -2643,6 +2655,8 @@ class ContractWorkflowServiceTest {
         new BigDecimal("10.00"),
         new BigDecimal("15.00"),
         new BigDecimal("10.00"));
+    occurrence.acceptReport(UUID.randomUUID(), customerId);
+    occurrence.confirmPayment("WIRE-PAID", occurrence.getTotalPrice(), managerId);
     occurrence.markPayoutEligible();
 
     when(requests.findById(requestId)).thenReturn(Optional.of(request));
@@ -3142,6 +3156,7 @@ class ContractWorkflowServiceTest {
             1,
             Instant.parse("2027-02-01T09:00:00Z"),
             Instant.parse("2027-02-01T10:00:00Z"));
+    occurrence.confirmDeposit("DEP-ITEMS", "SEPAY", Instant.now());
 
     when(requests.findWithLockById(requestId)).thenReturn(Optional.of(request));
     when(occurrences.findWithLockById(occurrenceId)).thenReturn(Optional.of(occurrence));
@@ -3261,5 +3276,304 @@ class ContractWorkflowServiceTest {
 
   private MockMultipartFile pdf(String fileName) {
     return new MockMultipartFile("file", fileName, "application/pdf", "%PDF-e2e".getBytes());
+  }
+
+  @Test
+  @DisplayName("MF4/DS-04b: duplicate customerAcceptReport while PAYMENT_DUE is rejected (409)")
+  void customerAcceptReportRejectsDuplicateAcceptanceWhilePaymentDue() {
+    UUID requestId = UUID.randomUUID();
+    UUID occurrenceId = UUID.randomUUID();
+    UUID inspectionId = UUID.randomUUID();
+    UUID versionId = UUID.randomUUID();
+
+    ServiceRequest request =
+        requestWithId(requestId, LocalDate.of(2027, 2, 1), LocalDate.of(2027, 2, 2));
+    ServiceRequestOccurrence occurrence =
+        new ServiceRequestOccurrence(
+            requestId,
+            1,
+            Instant.parse("2027-02-01T08:00:00Z"),
+            Instant.parse("2027-02-01T10:00:00Z"));
+    ReflectionTestUtils.setField(occurrence, "id", occurrenceId);
+    occurrence.assign(inspectorId, droneId, inspectionId, managerId);
+    occurrence.snapshotFinance(
+        new BigDecimal("1000000"),
+        new BigDecimal("10.00"),
+        new BigDecimal("15.00"),
+        new BigDecimal("10.00"));
+    occurrence.acceptReport(versionId, customerId);
+
+    when(requests.findWithLockByIdAndOwnerCustomerId(requestId, orgId))
+        .thenReturn(Optional.of(request));
+    when(occurrences.findWithLockById(occurrenceId)).thenReturn(Optional.of(occurrence));
+    when(reportAccess.isReportPublished(inspectionId, versionId)).thenReturn(true);
+
+    assertThatThrownBy(
+            () -> service.customerAcceptReport(customerId, requestId, occurrenceId, versionId))
+        .isInstanceOf(BusinessException.class)
+        .satisfies(
+            ex -> {
+              BusinessException be = (BusinessException) ex;
+              assertThat(be.status()).isEqualTo(HttpStatus.CONFLICT);
+              assertThat(be.code()).isEqualTo("REPORT_ALREADY_ACCEPTED");
+            });
+  }
+
+  @Test
+  @DisplayName(
+      "MF4/FE-22: recordOccurrencePayout blocks duplicate external payoutReference across occurrences")
+  void recordOccurrencePayoutRejectsDuplicateExternalReferenceAcrossOccurrences() {
+    UUID requestId = UUID.randomUUID();
+    UUID occurrenceId = UUID.randomUUID();
+    UUID inspectionId = UUID.randomUUID();
+
+    ServiceRequest request =
+        requestWithId(requestId, LocalDate.of(2027, 2, 1), LocalDate.of(2027, 2, 2));
+    ServiceRequestOccurrence occurrence =
+        new ServiceRequestOccurrence(
+            requestId,
+            1,
+            Instant.parse("2027-02-01T08:00:00Z"),
+            Instant.parse("2027-02-01T10:00:00Z"));
+    ReflectionTestUtils.setField(occurrence, "id", occurrenceId);
+    occurrence.assign(inspectorId, droneId, inspectionId, managerId);
+    occurrence.snapshotFinance(
+        new BigDecimal("1000000"), BigDecimal.ZERO, new BigDecimal("15.00"), BigDecimal.ZERO);
+    occurrence.acceptReport(UUID.randomUUID(), customerId);
+    occurrence.confirmPayment("WIRE-DUP-TEST", new BigDecimal("1000000"), managerId);
+    occurrence.markPayoutEligible();
+
+    when(requests.findWithLockById(requestId)).thenReturn(Optional.of(request));
+    when(occurrences.findWithLockById(occurrenceId)).thenReturn(Optional.of(occurrence));
+    when(users.findInspectorPayoutBankDetails(inspectorId))
+        .thenReturn(
+            Optional.of(new UserAccess.PayoutBankDetails("VCB", "0123456789", "INSPECTOR", null)));
+    when(occurrences.existsOtherByPayoutReferenceIgnoreCase(occurrenceId, "PAYOUT-DUP-01"))
+        .thenReturn(true);
+
+    assertThatThrownBy(
+            () ->
+                service.recordOccurrencePayout(
+                    managerId,
+                    requestId,
+                    occurrenceId,
+                    new RecordOccurrencePayoutRequest("PAYOUT-DUP-01", "Manual transfer")))
+        .isInstanceOf(BusinessException.class)
+        .satisfies(
+            ex -> {
+              BusinessException be = (BusinessException) ex;
+              assertThat(be.status()).isEqualTo(HttpStatus.CONFLICT);
+              assertThat(be.code()).isEqualTo("PAYOUT_REFERENCE_DUPLICATE");
+            });
+  }
+
+  @Test
+  @DisplayName("MF4/FE-22: recordOccurrencePayout blocks disbursement while refund hold is active")
+  void recordOccurrencePayoutRejectsWhenPayoutHeldForRefund() {
+    UUID requestId = UUID.randomUUID();
+    UUID occurrenceId = UUID.randomUUID();
+    UUID inspectionId = UUID.randomUUID();
+
+    ServiceRequest request =
+        requestWithId(requestId, LocalDate.of(2027, 2, 1), LocalDate.of(2027, 2, 2));
+    ServiceRequestOccurrence occurrence =
+        new ServiceRequestOccurrence(
+            requestId,
+            1,
+            Instant.parse("2027-02-01T08:00:00Z"),
+            Instant.parse("2027-02-01T10:00:00Z"));
+    ReflectionTestUtils.setField(occurrence, "id", occurrenceId);
+    occurrence.assign(inspectorId, droneId, inspectionId, managerId);
+    occurrence.snapshotFinance(
+        new BigDecimal("1000000"),
+        new BigDecimal("10.00"),
+        new BigDecimal("15.00"),
+        new BigDecimal("10.00"));
+    occurrence.acceptReport(UUID.randomUUID(), customerId);
+    occurrence.confirmPayment("WIRE-1", new BigDecimal("1000000"), managerId);
+    occurrence.initiateRefund(
+        new BigDecimal("100000"),
+        "REF-REQ-HOLD",
+        "Customer dispute",
+        BigDecimal.ZERO,
+        BigDecimal.ZERO,
+        managerId);
+
+    when(requests.findWithLockById(requestId)).thenReturn(Optional.of(request));
+    when(occurrences.findWithLockById(occurrenceId)).thenReturn(Optional.of(occurrence));
+
+    assertThatThrownBy(
+            () ->
+                service.recordOccurrencePayout(
+                    managerId,
+                    requestId,
+                    occurrenceId,
+                    new RecordOccurrencePayoutRequest("PAYOUT-HOLD-01", "Manual transfer")))
+        .isInstanceOf(BusinessException.class)
+        .satisfies(
+            ex -> {
+              BusinessException be = (BusinessException) ex;
+              assertThat(be.status()).isEqualTo(HttpStatus.CONFLICT);
+              assertThat(be.code()).isEqualTo("PAYOUT_HELD_FOR_REFUND");
+            });
+  }
+
+  @Test
+  @DisplayName(
+      "MF4/FE-22 & FE-23: CUSTOMER, INSPECTOR, and ADMIN are rejected on payout & refund writes")
+  void nonManagerRolesRejectedOnPayoutAndRefundWriteEndpoints() {
+    UUID requestId = UUID.randomUUID();
+    UUID occurrenceId = UUID.randomUUID();
+    UUID adminId = UUID.randomUUID();
+    when(users.findActiveUser(adminId))
+        .thenReturn(Optional.of(new UserAccess.ActiveUser(adminId, Set.of(Roles.ADMIN), "Admin")));
+
+    for (UUID actor : List.of(customerId, inspectorId, adminId)) {
+      assertThatThrownBy(
+              () ->
+                  service.recordOccurrencePayout(
+                      actor,
+                      requestId,
+                      occurrenceId,
+                      new RecordOccurrencePayoutRequest("PAYOUT-1", "Manual transfer")))
+          .isInstanceOf(BusinessException.class)
+          .satisfies(
+              ex -> assertThat(((BusinessException) ex).status()).isEqualTo(HttpStatus.FORBIDDEN));
+
+      assertThatThrownBy(
+              () ->
+                  service.cancelOccurrenceRefund(
+                      actor,
+                      requestId,
+                      occurrenceId,
+                      UUID.randomUUID(),
+                      new com.smartdroneinspection.contracts.api.dto.request
+                          .CancelOccurrenceRefundRequest("Not transferred")))
+          .isInstanceOf(BusinessException.class)
+          .satisfies(
+              ex -> assertThat(((BusinessException) ex).status()).isEqualTo(HttpStatus.FORBIDDEN));
+    }
+  }
+
+  @Test
+  @DisplayName(
+      "MF4/DS-04b/MSG49: online checkout is blocked when an unresolved manual wire order is open")
+  void createSepayPaymentLinkRejectsWhenManualWireOrderIsOpen() {
+    UUID requestId = UUID.randomUUID();
+    UUID occurrenceId = UUID.randomUUID();
+    UUID inspectionId = UUID.randomUUID();
+
+    ServiceRequest request =
+        requestWithId(requestId, LocalDate.of(2027, 2, 1), LocalDate.of(2027, 2, 2));
+    ServiceRequestOccurrence occurrence =
+        new ServiceRequestOccurrence(
+            requestId,
+            1,
+            Instant.parse("2027-02-01T08:00:00Z"),
+            Instant.parse("2027-02-01T10:00:00Z"));
+    ReflectionTestUtils.setField(occurrence, "id", occurrenceId);
+    occurrence.assign(inspectorId, droneId, inspectionId, managerId);
+    occurrence.snapshotFinance(
+        new BigDecimal("1000000"),
+        new BigDecimal("10.00"),
+        new BigDecimal("15.00"),
+        new BigDecimal("10.00"));
+    occurrence.acceptReport(UUID.randomUUID(), customerId);
+    occurrence.assignSepayOrder(999001L);
+    ReflectionTestUtils.setField(occurrence.getPayment(), "paymentMethod", "MANUAL_WIRE");
+
+    when(occurrences.findByInspectionId(inspectionId)).thenReturn(Optional.of(occurrence));
+    when(occurrences.findWithLockById(occurrenceId)).thenReturn(Optional.of(occurrence));
+    when(requests.findByIdAndOwnerCustomerId(requestId, orgId)).thenReturn(Optional.of(request));
+
+    assertThatThrownBy(() -> service.createSepayPaymentLink(customerId, requestId, occurrenceId))
+        .isInstanceOf(BusinessException.class)
+        .satisfies(
+            ex -> {
+              BusinessException be = (BusinessException) ex;
+              assertThat(be.status()).isEqualTo(HttpStatus.CONFLICT);
+              assertThat(be.code()).isEqualTo("PAYMENT_ORDER_ALREADY_OPEN");
+            });
+  }
+
+  @Test
+  @DisplayName(
+      "MF4/FE-05 & FE-22: getPaymentStatus masks internal finance for CUSTOMER and exposes payoutHeldForRefund for MANAGER")
+  void getPaymentStatusMasksInternalFinanceForCustomerAndExposesRefundHoldForManager() {
+    UUID requestId = UUID.randomUUID();
+    UUID occurrenceId = UUID.randomUUID();
+    UUID inspectionId = UUID.randomUUID();
+
+    ServiceRequestOccurrence occurrence =
+        new ServiceRequestOccurrence(
+            requestId,
+            1,
+            Instant.parse("2027-02-01T08:00:00Z"),
+            Instant.parse("2027-02-01T10:00:00Z"));
+    ReflectionTestUtils.setField(occurrence, "id", occurrenceId);
+    occurrence.assign(inspectorId, droneId, inspectionId, managerId);
+    occurrence.snapshotFinance(
+        new BigDecimal("1000000"),
+        new BigDecimal("10.00"),
+        new BigDecimal("15.00"),
+        new BigDecimal("10.00"));
+    occurrence.acceptReport(UUID.randomUUID(), customerId);
+    occurrence.confirmPayment("WIRE-2", new BigDecimal("1000000"), managerId);
+    occurrence.initiateRefund(
+        new BigDecimal("100000"),
+        "REF-REQ-MASK",
+        "Partial refund",
+        BigDecimal.ZERO,
+        BigDecimal.ZERO,
+        managerId);
+
+    when(occurrences.findByInspectionId(inspectionId)).thenReturn(Optional.of(occurrence));
+    when(users.findUser(customerId))
+        .thenReturn(
+            Optional.of(new UserAccess.ActiveUser(customerId, Set.of(Roles.CUSTOMER), "Customer")));
+    when(users.findUser(managerId))
+        .thenReturn(
+            Optional.of(new UserAccess.ActiveUser(managerId, Set.of(Roles.MANAGER), "Manager")));
+
+    var customerStatus = service.getPaymentStatus(customerId, inspectionId);
+    assertThat(customerStatus.commissionAmount()).isNull();
+    assertThat(customerStatus.tncnAmount()).isNull();
+    assertThat(customerStatus.inspectorNetPayout()).isNull();
+    assertThat(customerStatus.payoutStatus()).isNull();
+    assertThat(customerStatus.payoutHeldForRefund()).isFalse();
+
+    var managerStatus = service.getPaymentStatus(managerId, inspectionId);
+    assertThat(managerStatus.commissionAmount()).isNotNull();
+    assertThat(managerStatus.inspectorNetPayout()).isNotNull();
+    assertThat(managerStatus.payoutHeldForRefund()).isTrue();
+  }
+
+  @Test
+  @DisplayName(
+      "MF4/FE-20: disabled Sepay and VNPay gateways fail closed with 503 PAYMENT_GATEWAY_DISABLED")
+  void disabledPaymentGatewaysFailClosedWithServiceUnavailable() {
+    var disabledSepay = new com.smartdroneinspection.infrastructure.payment.DisabledSepayGateway();
+    var disabledVnPay = new com.smartdroneinspection.infrastructure.payment.DisabledVnPayGateway();
+
+    assertThatThrownBy(() -> disabledSepay.createPaymentLink(1L, 100000L, "test", null, null, null))
+        .isInstanceOf(BusinessException.class)
+        .satisfies(
+            ex -> {
+              BusinessException be = (BusinessException) ex;
+              assertThat(be.status()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+              assertThat(be.code()).isEqualTo("PAYMENT_GATEWAY_DISABLED");
+            });
+    assertThat(disabledSepay.verifyWebhookApiKey("any")).isFalse();
+
+    assertThatThrownBy(
+            () -> disabledVnPay.createPaymentUrl(1L, 100000L, "test", "127.0.0.1", "http://ret"))
+        .isInstanceOf(BusinessException.class)
+        .satisfies(
+            ex -> {
+              BusinessException be = (BusinessException) ex;
+              assertThat(be.status()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+              assertThat(be.code()).isEqualTo("PAYMENT_GATEWAY_DISABLED");
+            });
+    assertThat(disabledVnPay.verifySecureHash(Map.of("vnp_TxnRef", "1"), "fake")).isFalse();
   }
 }

@@ -94,6 +94,54 @@ public record ServiceRequestResponse(
         false);
   }
 
+  /** Returns a Customer-safe view with internal finance fields masked on all occurrences. */
+  public ServiceRequestResponse forCustomer() {
+    List<ServiceRequestOccurrenceResponse> maskedOccurrences =
+        occurrences == null
+            ? List.of()
+            : occurrences.stream().map(ServiceRequestOccurrenceResponse::forCustomer).toList();
+    return new ServiceRequestResponse(
+        id,
+        ownerCustomerId,
+        ownerCustomerName,
+        ownerCustomerAvatarUrl,
+        assetId,
+        assetName,
+        assetCode,
+        assetLocationText,
+        description,
+        requestedFrom,
+        requestedUntil,
+        timezone,
+        windowStart,
+        windowEnd,
+        requestType,
+        recurrenceUnit,
+        recurrenceInterval,
+        occurrenceCount,
+        recurrenceEndDate,
+        status,
+        acceptedQuoteId,
+        acceptedAt,
+        acceptedByUserId,
+        acceptedTermsSnapshot,
+        contractFileName,
+        contractContentType,
+        contractSizeBytes,
+        contractUploadedAt,
+        createdAt,
+        currentQuote,
+        assignedManagerId,
+        managerAssignedAt,
+        managerAssignedByUserId,
+        serviceManager,
+        maskedOccurrences,
+        messages,
+        sourceInspectionId,
+        inspectionItems,
+        canClaim);
+  }
+
   public static ServiceRequestResponse from(
       ServiceRequest request,
       String ownerCustomerName,

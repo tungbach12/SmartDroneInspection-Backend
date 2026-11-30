@@ -107,6 +107,7 @@ public class ServiceRequestOccurrence {
   public void snapshotFinance(
       BigDecimal totalPrice, BigDecimal vatRate, BigDecimal commissionRate, BigDecimal tncnRate) {
     invoice.snapshotFinance(totalPrice, vatRate, commissionRate, tncnRate);
+    payment.initializeDepositSchedule(totalPrice);
     this.updatedAt = Instant.now();
   }
 
@@ -117,6 +118,76 @@ public class ServiceRequestOccurrence {
       BigDecimal tncnRate,
       BigDecimal tncnThresholdAmount) {
     invoice.snapshotFinance(totalPrice, vatRate, commissionRate, tncnRate, tncnThresholdAmount);
+    payment.initializeDepositSchedule(totalPrice);
+    this.updatedAt = Instant.now();
+  }
+
+  public boolean isDepositPaid() {
+    return payment != null && payment.isDepositPaid();
+  }
+
+  public BigDecimal getDepositRate() {
+    return payment != null ? payment.getDepositRate() : ServicePayment.DEFAULT_DEPOSIT_RATE;
+  }
+
+  public BigDecimal getDepositAmount() {
+    if (payment != null && payment.getDepositAmount() != null) {
+      return payment.getDepositAmount();
+    }
+    BigDecimal total = getTotalPrice();
+    if (total == null || total.signum() <= 0) {
+      return null;
+    }
+    return total
+        .multiply(getDepositRate())
+        .divide(BigDecimal.valueOf(100), 2, java.math.RoundingMode.HALF_UP);
+  }
+
+  public BigDecimal getBalanceAmount() {
+    if (payment != null && payment.getBalanceAmount() != null) {
+      return payment.getBalanceAmount();
+    }
+    BigDecimal total = getTotalPrice();
+    BigDecimal deposit = getDepositAmount();
+    if (total == null) {
+      return null;
+    }
+    return deposit != null ? total.subtract(deposit) : total;
+  }
+
+  /** Amount due at final settlement (70% balance when 30% deposit is paid, else full total). */
+  public BigDecimal getRemainingBalanceDue() {
+    if (isDepositPaid() && getBalanceAmount() != null) {
+      return getBalanceAmount();
+    }
+    return getTotalPrice();
+  }
+
+  public String getDepositStatus() {
+    return payment != null ? payment.getDepositStatus() : "UNPAID";
+  }
+
+  public Long getDepositOrderCode() {
+    return payment != null ? payment.getDepositOrderCode() : null;
+  }
+
+  public Instant getDepositPaidAt() {
+    return payment != null ? payment.getDepositPaidAt() : null;
+  }
+
+  public void assignDepositSepayOrder(long orderCode) {
+    if (payment.getDepositAmount() == null && getTotalPrice() != null) {
+      payment.initializeDepositSchedule(getTotalPrice());
+    }
+    payment.assignDepositSepayOrder(orderCode);
+    this.updatedAt = Instant.now();
+  }
+
+  public void confirmDeposit(String reference, String method, Instant paidAt) {
+    if (payment.getDepositAmount() == null && getTotalPrice() != null) {
+      payment.initializeDepositSchedule(getTotalPrice());
+    }
+    payment.confirmDeposit(reference, method, paidAt);
     this.updatedAt = Instant.now();
   }
 

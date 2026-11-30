@@ -281,7 +281,12 @@ public record ServiceRequestOccurrenceResponse(
             occurrence.getGatewayOrderCode(),
             occurrence.getPaymentMethod(),
             occurrence.getPaymentReference(),
-            occurrence.getPaymentConfirmedAt()),
+            occurrence.getPaymentConfirmedAt(),
+            occurrence.getDepositRate(),
+            occurrence.getDepositAmount(),
+            occurrence.getBalanceAmount(),
+            occurrence.getDepositStatus(),
+            occurrence.getDepositPaidAt()),
         new OccurrenceFinanceResponse.InspectorPayoutSummary(
             occurrence.getPayout().getInspectorId(),
             occurrence.getPayoutStatus(),
@@ -299,5 +304,62 @@ public record ServiceRequestOccurrenceResponse(
         null,
         null,
         null);
+  }
+
+  /**
+   * Returns a Customer-safe view masking internal commission, TNCN, and Inspector payout fields
+   * (FE-05 / FE-22).
+   */
+  public ServiceRequestOccurrenceResponse forCustomer() {
+    OccurrenceFinanceResponse.ServiceInvoiceSummary maskedInvoice =
+        invoice == null
+            ? null
+            : new OccurrenceFinanceResponse.ServiceInvoiceSummary(
+                invoice.totalPrice(), invoice.vatRate(), null, null, invoice.reportAcceptedAt());
+    return new ServiceRequestOccurrenceResponse(
+        id,
+        occurrenceIndex,
+        plannedStartAt,
+        plannedEndAt,
+        status,
+        inspectorId,
+        droneId,
+        inspectionId,
+        assignedAt,
+        contractFileName,
+        contractContentType,
+        contractSizeBytes,
+        contractUploadedAt,
+        currency,
+        totalPrice,
+        serviceBaseAmount,
+        vatRate,
+        vatAmount,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        paymentStatus,
+        paymentConfirmedAt,
+        refundedAmount,
+        refundStatus,
+        null,
+        null,
+        reportAcceptedAt,
+        maskedInvoice,
+        payment,
+        null,
+        assignmentStatus,
+        reassignmentRequired,
+        declineReason,
+        acceptanceDeadlineAt,
+        lastTimeoutCancelledAt,
+        lastTimeoutInspectorId,
+        lastTimeoutInspectorName,
+        inspectorName,
+        droneLabel);
   }
 }
