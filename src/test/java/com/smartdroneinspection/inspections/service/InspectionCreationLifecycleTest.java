@@ -14,9 +14,12 @@ import com.smartdroneinspection.assets.repository.AssetRepository;
 import com.smartdroneinspection.assets.repository.DroneRepository;
 import com.smartdroneinspection.inspections.domain.FieldSession;
 import com.smartdroneinspection.inspections.domain.Inspection;
+import com.smartdroneinspection.inspections.domain.InspectionReport;
 import com.smartdroneinspection.inspections.domain.enums.InspectionStatus;
+import com.smartdroneinspection.inspections.domain.enums.ReportStatus;
 import com.smartdroneinspection.inspections.events.InspectionDeclinedEvent;
 import com.smartdroneinspection.inspections.repository.FieldSessionRepository;
+import com.smartdroneinspection.inspections.repository.InspectionReportRepository;
 import com.smartdroneinspection.inspections.repository.InspectionRepository;
 import com.smartdroneinspection.shared.auth.Roles;
 import com.smartdroneinspection.shared.exception.BusinessException;
@@ -231,6 +234,58 @@ class InspectionCreationLifecycleTest {
         () -> service.reassign(MANAGER_ID, INSPECTION_ID, newInspectorId, null),
         "SCHEDULE_WINDOW_EXPIRED");
     verify(inspections, never()).saveAndFlush(expiredInspection);
+  }
+
+  @Test
+  void fieldCompletedAcceptAndRecoveryRejectOpenSessionsOrSubmittedReports() {
+    InspectionReportRepository reportRepo = mock(InspectionReportRepository.class);
+    InspectionCreationService recoveryService =
+        new InspectionCreationService(
+            inspections,
+            assets,
+            mock(DroneRepository.class),
+            userAccess,
+            Optional.empty(),
+            events,
+            new StaticListableBeanFactory(Map.of("fieldSessions", sessions))
+                .getBeanProvider(FieldSessionRepository.class),
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            new StaticListableBeanFactory(Map.of("inspectionReports", reportRepo))
+                .getBeanProvider(InspectionReportRepository.class));
+
+    ReflectionTestUtils.setField(inspection, "status", InspectionStatus.FIELD_COMPLETED);
+    inspection.markPendingAcceptance();
+
+    var accepted = recoveryService.acceptAssignment(INSPECTOR_ID, INSPECTION_ID);
+    assertThat(accepted.status()).isEqualTo("FIELD_COMPLETED");
+    assertThat(accepted.assignmentStatus()).isEqualTo("ACCEPTED");
+
+    when(inspections.findById(INSPECTION_ID)).thenReturn(Optional.of(inspection));
+    when(sessions.findByInspectionIdOrderByCreatedAtAsc(INSPECTION_ID))
+        .thenReturn(
+            List.of(new FieldSession(INSPECTION_ID, FieldSession.IN_PROGRESS, Instant.now())));
+    assertBusinessCode(
+        () ->
+            recoveryService.reschedule(
+                MANAGER_ID,
+                INSPECTION_ID,
+                Instant.parse("2027-02-01T08:00:00Z"),
+                Instant.parse("2027-02-01T10:00:00Z")),
+        "SESSION_ALREADY_IN_PROGRESS");
+
+    when(sessions.findByInspectionIdOrderByCreatedAtAsc(INSPECTION_ID)).thenReturn(List.of());
+    InspectionReport submittedReport = mock(InspectionReport.class);
+    when(submittedReport.getStatus()).thenReturn(ReportStatus.SUBMITTED);
+    when(reportRepo.findByInspectionIdOrderByVersionNoDesc(INSPECTION_ID))
+        .thenReturn(List.of(submittedReport));
+    assertBusinessCode(
+        () -> recoveryService.reassign(MANAGER_ID, INSPECTION_ID, UUID.randomUUID(), null),
+        "INVALID_STATE");
   }
 
   private static void assertBusinessCode(

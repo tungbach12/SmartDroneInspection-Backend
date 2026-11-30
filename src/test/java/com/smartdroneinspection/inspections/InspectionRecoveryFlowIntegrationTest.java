@@ -20,6 +20,7 @@ import com.smartdroneinspection.assets.repository.DroneRepository;
 import com.smartdroneinspection.inspections.domain.FieldSession;
 import com.smartdroneinspection.inspections.domain.Inspection;
 import com.smartdroneinspection.inspections.domain.InspectorReliabilityEvent.EventType;
+import com.smartdroneinspection.inspections.domain.enums.InspectionStatus;
 import com.smartdroneinspection.inspections.repository.FieldSessionRepository;
 import com.smartdroneinspection.inspections.repository.InspectionRepository;
 import com.smartdroneinspection.inspections.repository.InspectorReliabilityEventRepository;
@@ -552,6 +553,92 @@ class InspectionRecoveryFlowIntegrationTest {
             reliabilityEvents.existsByInspectionIdAndInspectorIdAndEventType(
                 abortedOverdueId, inspector1Id, EventType.NO_SHOW))
         .isFalse();
+  }
+
+  @Test
+  void fieldCompletedAfterSecondSessionAbortAllowsRescheduleReassignContinueAndCancel()
+      throws Exception {
+    UUID backupDroneId = createPartnerDrone(inspector2Id, "DRN-REC2", new BigDecimal("2.5"));
+    Instant initialStart = Instant.now().plus(1, ChronoUnit.DAYS);
+    Instant initialEnd = initialStart.plus(2, ChronoUnit.HOURS);
+    UUID inspectionId = createInspection(inspector1Id, drone1Id, initialStart, initialEnd, true);
+
+    Inspection inspection = inspections.findById(inspectionId).orElseThrow();
+    inspection.acceptAssignment(inspector1Id);
+    inspection.moveTo(InspectionStatus.FIELD_COMPLETED);
+    inspections.saveAndFlush(inspection);
+
+    FieldSession session1 =
+        new FieldSession(inspectionId, FieldSession.IN_PROGRESS, Instant.now().minusSeconds(600));
+    session1.complete("Flight 1 completed roof scan");
+    sessions.saveAndFlush(session1);
+
+    FieldSession session2 =
+        new FieldSession(inspectionId, FieldSession.IN_PROGRESS, Instant.now().minusSeconds(60));
+    session2.abort("Battery fault on flight 2", inspector1Id);
+    sessions.saveAndFlush(session2);
+
+    Instant nextStart = Instant.now().plus(2, ChronoUnit.DAYS);
+    Instant nextEnd = nextStart.plus(3, ChronoUnit.HOURS);
+    mockMvc
+        .perform(
+            put("/api/v1/inspections/{id}/schedule", inspectionId)
+                .with(principal(managerId, "MANAGER"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        Map.of(
+                            "plannedStartAt",
+                            nextStart.toString(),
+                            "plannedEndAt",
+                            nextEnd.toString()))))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.status").value("FIELD_COMPLETED"));
+
+    mockMvc
+        .perform(
+            put("/api/v1/inspections/{id}/assignment", inspectionId)
+                .with(principal(managerId, "MANAGER"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        Map.of(
+                            "inspectorId",
+                            inspector2Id.toString(),
+                            "droneId",
+                            backupDroneId.toString()))))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.status").value("FIELD_COMPLETED"))
+        .andExpect(jsonPath("$.data.inspectorId").value(inspector2Id.toString()))
+        .andExpect(jsonPath("$.data.assignmentStatus").value("PENDING_ACCEPTANCE"));
+
+    mockMvc
+        .perform(
+            post("/api/v1/inspections/{id}/accept", inspectionId)
+                .with(principal(inspector2Id, "INSPECTOR")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.status").value("FIELD_COMPLETED"))
+        .andExpect(jsonPath("$.data.assignmentStatus").value("ACCEPTED"));
+
+    mockMvc
+        .perform(
+            get("/api/v1/inspections/{id}/field-sessions", inspectionId)
+                .with(principal(inspector2Id, "INSPECTOR")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.length()").value(2))
+        .andExpect(jsonPath("$.data[0].status").value("FIELD_COMPLETED"))
+        .andExpect(jsonPath("$.data[1].status").value("ABORTED"));
+
+    mockMvc
+        .perform(
+            post("/api/v1/inspections/{id}/cancellation", inspectionId)
+                .with(principal(managerId, "MANAGER"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        Map.of("reason", "Stopped after partial flight failure"))))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.status").value("CANCELLED"));
   }
 
   private UUID createUser(UserRole role, String label) {
