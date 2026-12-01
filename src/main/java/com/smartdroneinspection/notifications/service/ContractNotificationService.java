@@ -50,8 +50,7 @@ public class ContractNotificationService {
       return;
     }
     long epoch = epochOf(event.occurredAt());
-    String desc =
-        NotificationText.safeOrFallback(event.requestDescription(), event.requestId().toString());
+    String desc = NotificationText.safeOrFallback(event.requestDescription(), "Service request");
     if (event.newManagerId() != null) {
       String key =
           "SR_MANAGER_ASSIGNED:" + event.requestId() + ":" + event.newManagerId() + ":" + epoch;
@@ -93,8 +92,7 @@ public class ContractNotificationService {
       return;
     }
     long epoch = epochOf(event.occurredAt());
-    String desc =
-        NotificationText.safeOrFallback(event.description(), event.requestId().toString());
+    String desc = NotificationText.safeOrFallback(event.description(), "Service request");
     String priceLabel = formatAmount(event.pricePerOccurrenceVnd(), event.currency());
     String eventType = event.revised() ? "QUOTE_UPDATED" : "QUOTE_ISSUED";
     String title =
@@ -140,8 +138,7 @@ public class ContractNotificationService {
       return;
     }
     long epoch = epochOf(event.occurredAt());
-    String desc =
-        NotificationText.safeOrFallback(event.description(), event.requestId().toString());
+    String desc = NotificationText.safeOrFallback(event.description(), "Service request");
     String title =
         NotificationText.bilingual(
             "Khách hàng đã chấp nhận báo giá", "Customer accepted quotation");
@@ -168,8 +165,7 @@ public class ContractNotificationService {
       return;
     }
     long epoch = epochOf(event.occurredAt());
-    String desc =
-        NotificationText.safeOrFallback(event.description(), event.requestId().toString());
+    String desc = NotificationText.safeOrFallback(event.description(), "Service request");
     save(
         event.ownerCustomerId(),
         "SIGNED_CONTRACT_UPLOADED",
@@ -196,8 +192,7 @@ public class ContractNotificationService {
       return;
     }
     long epoch = epochOf(event.occurredAt());
-    String desc =
-        NotificationText.safeOrFallback(event.description(), event.requestId().toString());
+    String desc = NotificationText.safeOrFallback(event.description(), "Service request");
     String amountLabel = formatAmount(event.depositAmount(), "VND");
     String rateLabel =
         event.depositRate() != null
@@ -517,8 +512,7 @@ public class ContractNotificationService {
       return;
     }
     long epoch = epochOf(event.occurredAt());
-    String desc =
-        NotificationText.safeOrFallback(event.description(), event.requestId().toString());
+    String desc = NotificationText.safeOrFallback(event.description(), "Service request");
     String reasonLabel = NotificationText.safeOrFallback(event.reason(), "");
     save(
         event.ownerCustomerId(),
@@ -549,8 +543,7 @@ public class ContractNotificationService {
     }
     long epoch = epochOf(event.occurredAt());
     String inspectorLabel = NotificationText.safeOrFallback(event.inspectorName(), "Inspector");
-    String requestLabel =
-        NotificationText.safeOrFallback(event.requestLabel(), event.requestId().toString());
+    String requestLabel = NotificationText.safeOrFallback(event.requestLabel(), "Service request");
     ParsedNeedHelp parsed = parseNeedHelp(event.rawBody());
 
     String title =
@@ -686,10 +679,6 @@ public class ContractNotificationService {
   }
 
   private static String formatAmount(BigDecimal amount, String currency) {
-    if (amount == null) {
-      return "0 " + (currency != null ? currency : "VND");
-    }
-    String unit = currency != null && !currency.isBlank() ? currency : "VND";
-    return amount.stripTrailingZeros().toPlainString() + " " + unit;
+    return NotificationText.formatAmount(amount, currency);
   }
 }
