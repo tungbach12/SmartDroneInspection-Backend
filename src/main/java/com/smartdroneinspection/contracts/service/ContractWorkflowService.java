@@ -1269,7 +1269,7 @@ public class ContractWorkflowService
     return toResponse(request);
   }
 
-  /** Upload signed contract via occurrence endpoint (attaches to parent service request). */
+  /** Upload or replace signed contract via occurrence endpoint (attaches to parent request). */
   @Transactional
   public ServiceRequestResponse uploadOccurrenceSignedContract(
       UUID actorId, UUID requestId, UUID occurrenceId, MultipartFile file) {
@@ -1280,43 +1280,7 @@ public class ContractWorkflowService
         .filter(value -> requestId.equals(value.getRequestId()))
         .orElseThrow(
             () -> failure(HttpStatus.NOT_FOUND, "OCCURRENCE_NOT_FOUND", "Occurrence not found"));
-
-    byte[] content = validateAndExtractFile(file);
-    String contentType = file.getContentType().toLowerCase(java.util.Locale.ROOT);
-    String fileName = sanitizeFileName(file.getOriginalFilename());
-    String objectKey = "contracts/requests/" + requestId + "/" + UUID.randomUUID() + "/" + fileName;
-
-    EvidenceObjectStore store = requireStore();
-    try {
-      store.put(objectKey, contentType, content.length, new ByteArrayInputStream(content));
-    } catch (IOException exception) {
-      throw failure(HttpStatus.BAD_GATEWAY, "STORAGE_FAILED", "Failed to store signed contract");
-    }
-
-    try {
-      request.recordSignedContract(objectKey);
-      ServiceRequestQuote acceptedQuote = quotes.findByRequestId(request.getId()).orElse(null);
-      if (request.getDepositAmount() == null && acceptedQuote != null) {
-        initializeRequestDepositTerms(request, acceptedQuote);
-      }
-      requests.saveAndFlush(request);
-    } catch (RuntimeException exception) {
-      try {
-        store.delete(objectKey);
-      } catch (IOException ignored) {
-      }
-      throw exception;
-    }
-
-    if (events != null) {
-      events.publishEvent(
-          new SignedContractUploadedEvent(
-              request.getId(),
-              request.getOwnerCustomerId(),
-              request.getDescription(),
-              Instant.now()));
-    }
-    return toResponse(request);
+    return storeAndRecordSignedContract(request, file, false);
   }
 
   /** Scoped download of a signed contract file via occurrence endpoint. */
@@ -1356,22 +1320,59 @@ public class ContractWorkflowService
     }
   }
 
-  /** Parent request signed contract upload. */
+  /** Parent request signed contract upload and pre-dispatch replacement. */
   @Transactional
   public ServiceRequestResponse uploadSignedContract(
       UUID actorId, UUID requestId, MultipartFile file) {
     UserAccess.ActiveUser manager = requireActor(actorId, Mf2ActorPolicy.ActorKind.MANAGER);
     ServiceRequest request = requireRequestForManagerLocked(manager, requestId);
-    if (request.getStatus() != ServiceRequest.ServiceRequestStatus.ACCEPTED) {
+    return storeAndRecordSignedContract(request, file, true);
+  }
+
+  private ServiceRequestResponse storeAndRecordSignedContract(
+      ServiceRequest request, MultipartFile file, boolean ensureMaterialized) {
+    ServiceRequest.ServiceRequestStatus status = request.getStatus();
+    if (status == ServiceRequest.ServiceRequestStatus.OPEN
+        || status == ServiceRequest.ServiceRequestStatus.QUOTED) {
       throw failure(
           HttpStatus.CONFLICT,
           "CONTRACT_UPLOAD_INVALID",
           "Customer must accept a quote before the signed contract is uploaded");
     }
+    if (status == ServiceRequest.ServiceRequestStatus.CANCELLED) {
+      throw failure(
+          HttpStatus.CONFLICT,
+          "CONTRACT_UPLOAD_INVALID",
+          "Cancelled service requests cannot accept signed contract uploads");
+    }
+    if (status != ServiceRequest.ServiceRequestStatus.ACCEPTED
+        && status != ServiceRequest.ServiceRequestStatus.CONTRACT_SIGNED) {
+      throw failure(
+          HttpStatus.CONFLICT,
+          "CONTRACT_REPLACE_LOCKED",
+          "Signed contract cannot be replaced after dispatch has started");
+    }
+    if (status == ServiceRequest.ServiceRequestStatus.CONTRACT_SIGNED) {
+      boolean hasDispatchedOccurrence =
+          occurrences.findByRequestIdOrderByOccurrenceIndexAsc(request.getId()).stream()
+              .anyMatch(
+                  occ ->
+                      occ.getInspectionId() != null
+                          || occ.getStatus() == ServiceRequestOccurrence.OccurrenceStatus.ASSIGNED);
+      if (hasDispatchedOccurrence) {
+        throw failure(
+            HttpStatus.CONFLICT,
+            "CONTRACT_REPLACE_LOCKED",
+            "Signed contract cannot be replaced after dispatch has started");
+      }
+    }
+
     byte[] content = validateAndExtractFile(file);
     String contentType = file.getContentType().toLowerCase(java.util.Locale.ROOT);
     String fileName = sanitizeFileName(file.getOriginalFilename());
-    String objectKey = "contracts/requests/" + requestId + "/" + UUID.randomUUID() + "/" + fileName;
+    String objectKey =
+        "contracts/requests/" + request.getId() + "/" + UUID.randomUUID() + "/" + fileName;
+    String previousObjectKey = request.getContractObjectKey();
 
     EvidenceObjectStore store = requireStore();
     try {
@@ -1383,7 +1384,9 @@ public class ContractWorkflowService
     try {
       request.recordSignedContract(objectKey);
       ServiceRequestQuote acceptedQuote = quotes.findByRequestId(request.getId()).orElse(null);
-      materializeOccurrences(request, acceptedQuote);
+      if (ensureMaterialized) {
+        materializeOccurrences(request, acceptedQuote);
+      }
       if (request.getDepositAmount() == null && acceptedQuote != null) {
         initializeRequestDepositTerms(request, acceptedQuote);
       }
@@ -1395,6 +1398,16 @@ public class ContractWorkflowService
       }
       throw exception;
     }
+
+    if (previousObjectKey != null
+        && !previousObjectKey.isBlank()
+        && !previousObjectKey.equals(objectKey)) {
+      try {
+        store.delete(previousObjectKey);
+      } catch (IOException ignored) {
+      }
+    }
+
     if (events != null) {
       events.publishEvent(
           new SignedContractUploadedEvent(
@@ -4469,14 +4482,16 @@ public class ContractWorkflowService
                           occ, request, droneLabels, inspectorNames, managerActor != null))
               .toList();
     }
+    boolean assignedManagerViewing =
+        ownerCustomer != null
+            && managerActor != null
+            && managerActor.id().equals(request.getAssignedManagerId());
     return ServiceRequestResponse.from(
         request,
         ownerCustomer == null ? null : ownerCustomer.fullName(),
-        ownerCustomer != null
-                && managerActor != null
-                && managerActor.id().equals(request.getAssignedManagerId())
-            ? ownerCustomer.avatarUrl()
-            : null,
+        assignedManagerViewing ? ownerCustomer.avatarUrl() : null,
+        assignedManagerViewing ? ownerCustomer.email() : null,
+        assignedManagerViewing ? ownerCustomer.phoneNumber() : null,
         asset != null ? asset.getName() : null,
         asset != null ? asset.getCode() : null,
         asset != null ? asset.getLocationText() : null,
@@ -4714,6 +4729,8 @@ public class ContractWorkflowService
         response.ownerCustomerId(),
         response.ownerCustomerName(),
         response.ownerCustomerAvatarUrl(),
+        response.ownerCustomerEmail(),
+        response.ownerCustomerPhone(),
         response.assetId(),
         response.assetName(),
         response.assetCode(),

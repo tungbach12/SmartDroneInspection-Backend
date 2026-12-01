@@ -1090,13 +1090,19 @@ class ContractWorkflowServiceTest {
                     null,
                     null,
                     null,
-                    "https://cdn.test/customer.png")));
+                    "https://cdn.test/customer.png",
+                    "0901234567")));
 
     var response = service.get(managerId, requestId);
 
     assertThat(response.ownerCustomerName()).isEqualTo("Customer Representative");
     assertThat(response.ownerCustomerAvatarUrl()).isEqualTo("https://cdn.test/customer.png");
-    assertThat(service.get(managerId, unclaimedId).ownerCustomerAvatarUrl()).isNull();
+    assertThat(response.ownerCustomerEmail()).isEqualTo("customer@example.test");
+    assertThat(response.ownerCustomerPhone()).isEqualTo("0901234567");
+    var unclaimedResponse = service.get(managerId, unclaimedId);
+    assertThat(unclaimedResponse.ownerCustomerAvatarUrl()).isNull();
+    assertThat(unclaimedResponse.ownerCustomerEmail()).isNull();
+    assertThat(unclaimedResponse.ownerCustomerPhone()).isNull();
     assertThat(service.list(managerId))
         .extracting(ServiceRequestResponse::ownerCustomerAvatarUrl)
         .containsExactly("https://cdn.test/customer.png", null);
@@ -1873,6 +1879,71 @@ class ContractWorkflowServiceTest {
     assertThatThrownBy(() -> service.uploadSignedContract(managerId, requestId, pdf("signed.pdf")))
         .isInstanceOf(IllegalStateException.class);
     verify(objectStore).delete(any(String.class));
+  }
+
+  @Test
+  void replacesSignedContractBeforeDispatchAndDeletesPreviousObject() throws IOException {
+    UUID requestId = UUID.randomUUID();
+    ServiceRequest request =
+        requestWithId(requestId, LocalDate.of(2027, 2, 1), LocalDate.of(2027, 2, 1));
+    request.markQuoted();
+    ServiceRequestQuote quote =
+        quoteEntity(
+            requestId,
+            Instant.parse("2027-02-01T09:00:00Z"),
+            Instant.parse("2027-02-01T10:00:00Z"));
+    request.acceptQuote(quote, customerId);
+    String oldKey = "contracts/requests/" + requestId + "/old/initial.pdf";
+    request.recordSignedContract(oldKey);
+    ServiceRequestOccurrence pendingOcc =
+        new ServiceRequestOccurrence(
+            requestId,
+            1,
+            Instant.parse("2027-02-01T09:00:00Z"),
+            Instant.parse("2027-02-01T10:00:00Z"));
+    when(requests.findWithLockById(requestId)).thenReturn(Optional.of(request));
+    when(occurrences.findByRequestIdOrderByOccurrenceIndexAsc(requestId))
+        .thenReturn(List.of(pendingOcc));
+    when(quotes.findByRequestId(requestId)).thenReturn(Optional.of(quote));
+    when(messages.findByRequestIdOrderByCreatedAtAscIdAsc(requestId)).thenReturn(List.of());
+
+    var response = service.uploadSignedContract(managerId, requestId, pdf("revised-contract.pdf"));
+
+    assertThat(response.contractFileName()).isEqualTo("revised-contract.pdf");
+    assertThat(request.getContractFileName()).isEqualTo("revised-contract.pdf");
+    verify(objectStore).put(any(String.class), eq("application/pdf"), eq(8L), any());
+    verify(objectStore).delete(oldKey);
+    verify(occurrences, never()).save(any(ServiceRequestOccurrence.class));
+  }
+
+  @Test
+  void blocksReplacingSignedContractAfterDispatchStarted() throws IOException {
+    UUID requestId = UUID.randomUUID();
+    ServiceRequest request =
+        requestWithId(requestId, LocalDate.of(2027, 2, 1), LocalDate.of(2027, 2, 1));
+    request.markQuoted();
+    ServiceRequestQuote quote =
+        quoteEntity(
+            requestId,
+            Instant.parse("2027-02-01T09:00:00Z"),
+            Instant.parse("2027-02-01T10:00:00Z"));
+    request.acceptQuote(quote, customerId);
+    request.recordSignedContract("contracts/requests/" + requestId + "/old/initial.pdf");
+    ServiceRequestOccurrence assignedOcc =
+        new ServiceRequestOccurrence(
+            requestId,
+            1,
+            Instant.parse("2027-02-01T09:00:00Z"),
+            Instant.parse("2027-02-01T10:00:00Z"));
+    assignedOcc.assign(inspectorId, droneId, UUID.randomUUID(), managerId);
+    when(requests.findWithLockById(requestId)).thenReturn(Optional.of(request));
+    when(occurrences.findByRequestIdOrderByOccurrenceIndexAsc(requestId))
+        .thenReturn(List.of(assignedOcc));
+
+    assertThatThrownBy(() -> service.uploadSignedContract(managerId, requestId, pdf("late.pdf")))
+        .isInstanceOf(BusinessException.class)
+        .hasMessageContaining("after dispatch has started");
+    verify(objectStore, never()).put(any(), any(), anyLong(), any());
   }
 
   @Test
@@ -3577,6 +3648,78 @@ class ContractWorkflowServiceTest {
 
     var afterLastCancel = service.cancelOccurrence(managerId, requestId, occ2Id, "Scope ended");
     assertThat(afterLastCancel.status()).isEqualTo(ServiceRequest.ServiceRequestStatus.CANCELLED);
+  }
+
+  @Test
+  void cancelRemainingPendingOccurrencesPromotesContractSignedToAssigned() {
+    UUID requestId = UUID.randomUUID();
+    UUID occ1Id = UUID.randomUUID();
+    UUID occ2Id = UUID.randomUUID();
+    UUID occ3Id = UUID.randomUUID();
+    UUID occ4Id = UUID.randomUUID();
+    ServiceRequest request =
+        requestWithId(requestId, LocalDate.of(2027, 1, 31), LocalDate.of(2027, 4, 30));
+    request.markQuoted();
+    ServiceRequestQuote acceptedQuote =
+        new ServiceRequestQuote(
+            requestId,
+            "Four-flight recurring",
+            Instant.parse("2027-01-31T08:00:00Z"),
+            Instant.parse("2027-01-31T10:00:00Z"),
+            new BigDecimal("10000000"),
+            managerId);
+    ReflectionTestUtils.setField(acceptedQuote, "id", UUID.randomUUID());
+    request.acceptQuote(acceptedQuote, customerId);
+    request.recordSignedContract("contracts/requests/" + requestId + "/signed.pdf");
+
+    ServiceRequestOccurrence occ1 =
+        new ServiceRequestOccurrence(
+            requestId,
+            1,
+            Instant.parse("2027-01-31T08:00:00Z"),
+            Instant.parse("2027-01-31T10:00:00Z"));
+    ReflectionTestUtils.setField(occ1, "id", occ1Id);
+    ReflectionTestUtils.setField(
+        occ1, "status", ServiceRequestOccurrence.OccurrenceStatus.ASSIGNED);
+
+    ServiceRequestOccurrence occ2 =
+        new ServiceRequestOccurrence(
+            requestId,
+            2,
+            Instant.parse("2027-02-28T08:00:00Z"),
+            Instant.parse("2027-02-28T10:00:00Z"));
+    ReflectionTestUtils.setField(occ2, "id", occ2Id);
+    ReflectionTestUtils.setField(
+        occ2, "status", ServiceRequestOccurrence.OccurrenceStatus.ASSIGNED);
+
+    ServiceRequestOccurrence occ3 =
+        new ServiceRequestOccurrence(
+            requestId,
+            3,
+            Instant.parse("2027-03-31T08:00:00Z"),
+            Instant.parse("2027-03-31T10:00:00Z"));
+    ReflectionTestUtils.setField(occ3, "id", occ3Id);
+
+    ServiceRequestOccurrence occ4 =
+        new ServiceRequestOccurrence(
+            requestId,
+            4,
+            Instant.parse("2027-04-30T08:00:00Z"),
+            Instant.parse("2027-04-30T10:00:00Z"));
+    ReflectionTestUtils.setField(occ4, "id", occ4Id);
+
+    when(requests.findWithLockById(requestId)).thenReturn(Optional.of(request));
+    when(occurrences.findWithLockById(occ3Id)).thenReturn(Optional.of(occ3));
+    when(occurrences.findWithLockById(occ4Id)).thenReturn(Optional.of(occ4));
+    when(occurrences.findByRequestIdOrderByOccurrenceIndexAsc(requestId))
+        .thenReturn(List.of(occ1, occ2, occ3, occ4));
+
+    var afterThirdCancel = service.cancelOccurrence(managerId, requestId, occ3Id, "Reduced scope");
+    assertThat(afterThirdCancel.status())
+        .isEqualTo(ServiceRequest.ServiceRequestStatus.CONTRACT_SIGNED);
+
+    var afterFourthCancel = service.cancelOccurrence(managerId, requestId, occ4Id, "Reduced scope");
+    assertThat(afterFourthCancel.status()).isEqualTo(ServiceRequest.ServiceRequestStatus.ASSIGNED);
   }
 
   private static void markDepositPaid(ServiceRequest request) {

@@ -817,8 +817,9 @@ public class ServiceRequest {
 
   /**
    * Reconciles request lifecycle state after an occurrence is cancelled: transitions to {@code
-   * CANCELLED} once every occurrence is cancelled, or reopens {@code ASSIGNED -> CONTRACT_SIGNED}
-   * if non-cancelled occurrences remain unassigned.
+   * CANCELLED} once every occurrence is cancelled, reopens {@code ASSIGNED -> CONTRACT_SIGNED} if
+   * non-cancelled occurrences remain unassigned, or completes {@code CONTRACT_SIGNED -> ASSIGNED}
+   * once every remaining non-cancelled occurrence is assigned.
    */
   public boolean syncStatusAfterOccurrenceCancellation(
       List<ServiceRequestOccurrence> allOccurrences) {
@@ -840,8 +841,19 @@ public class ServiceRequest {
     boolean anyAssigned =
         allOccurrences.stream()
             .anyMatch(occ -> occ.getStatus() == ServiceRequestOccurrence.OccurrenceStatus.ASSIGNED);
+    boolean anyPending =
+        allOccurrences.stream()
+            .anyMatch(
+                occ ->
+                    occ.getStatus()
+                        == ServiceRequestOccurrence.OccurrenceStatus.PENDING_ASSIGNMENT);
     if (!anyAssigned && status == ServiceRequestStatus.ASSIGNED) {
       status = ServiceRequestStatus.CONTRACT_SIGNED;
+      updatedAt = Instant.now();
+      return true;
+    }
+    if (anyAssigned && !anyPending && status == ServiceRequestStatus.CONTRACT_SIGNED) {
+      status = ServiceRequestStatus.ASSIGNED;
       updatedAt = Instant.now();
       return true;
     }
