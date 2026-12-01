@@ -743,6 +743,57 @@ class InspectionRecoveryFlowIntegrationTest {
     }
   }
 
+  @Test
+  void unifiedDispatchUpdatesExpiredWindowAndSwitchesCrewAtomicallyInOneRequest() throws Exception {
+    UUID expiredId =
+        createInspection(
+            inspector1Id,
+            drone1Id,
+            Instant.now().minus(5, ChronoUnit.HOURS),
+            Instant.now().minus(2, ChronoUnit.HOURS),
+            true);
+
+    Instant newStart = Instant.now().plus(5, ChronoUnit.DAYS).truncatedTo(ChronoUnit.HOURS);
+    Instant newEnd = newStart.plus(3, ChronoUnit.HOURS);
+
+    // Block inspector1 in the new window so only inspector2 + drone2 are free in newStart..newEnd
+    createInspection(inspector1Id, drone1Id, newStart, newEnd, true);
+
+    mockMvc
+        .perform(
+            post("/api/v1/inspections/{id}/reassign-candidates", expiredId)
+                .with(principal(managerId, "MANAGER"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        Map.of(
+                            "plannedStartAt", newStart.toString(),
+                            "plannedEndAt", newEnd.toString()))))
+        .andExpect(status().isOk())
+        .andExpect(
+            jsonPath(
+                    "$['data'][?(@.inspectorId=='%s' && @.droneId=='%s')].eligibility"
+                        .formatted(inspector2Id, drone2Id))
+                .value("PASS"));
+
+    mockMvc
+        .perform(
+            put("/api/v1/inspections/{id}/dispatch", expiredId)
+                .with(principal(managerId, "MANAGER"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        Map.of(
+                            "plannedStartAt", newStart.toString(),
+                            "plannedEndAt", newEnd.toString(),
+                            "inspectorId", inspector2Id.toString(),
+                            "droneId", drone2Id.toString()))))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.inspectorId").value(inspector2Id.toString()))
+        .andExpect(jsonPath("$.data.droneId").value(drone2Id.toString()))
+        .andExpect(jsonPath("$.data.assignmentStatus").value("PENDING_ACCEPTANCE"));
+  }
+
   private UUID createUser(UserRole role, String label) {
     User user =
         new User(label + "-" + UUID.randomUUID() + "@test.org", label, null, UserStatus.ACTIVE);

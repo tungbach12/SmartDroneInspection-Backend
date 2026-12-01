@@ -1121,56 +1121,20 @@ public class InspectionCreationService {
     }
 
     UserAccess.ActiveUser assignedInspector =
-        userAccess
-            .findActiveUser(inspection.getInspectorId())
-            .filter(user -> user.hasRole(Roles.INSPECTOR))
-            .orElseThrow(
-                () ->
-                    new BusinessException(
-                        HttpStatus.BAD_REQUEST,
-                        "INVALID_INSPECTOR",
-                        "Assigned inspector must be active."));
-    if (assignedInspector.pilotLicenseExpiresAt() != null
-        && !assignedInspector.pilotLicenseExpiresAt().isAfter(plannedStartAt)) {
-      throw new BusinessException(
-          HttpStatus.BAD_REQUEST,
-          "PILOT_LICENSE_EXPIRED",
-          "Assigned inspector's pilot license expires before the rescheduled inspection start time.");
-    }
-    if (!assignedInspector.hasValidPilotLicense(plannedStartAt)) {
-      throw new BusinessException(
-          HttpStatus.BAD_REQUEST,
-          "PILOT_LICENSE_INVALID",
-          "Assigned inspector must have a current license and uploaded scan at the planned start time.");
-    }
-    if (inspection.getDroneId() != null) {
-      Drone assignedDrone = drones.findById(inspection.getDroneId()).orElse(null);
-      if (assignedDrone == null
-          || assignedDrone.getServiceability() != DroneServiceability.ACTIVE) {
-        throw new BusinessException(
-            HttpStatus.BAD_REQUEST, "INVALID_DRONE", "Assigned drone must be active.");
-      }
-      if (assignedDrone.getRegistrationExpiresAt() != null
-          && !assignedDrone.getRegistrationExpiresAt().isAfter(plannedStartAt)) {
-        throw new BusinessException(
-            HttpStatus.BAD_REQUEST,
-            "DRONE_REGISTRATION_EXPIRED",
-            "Assigned drone registration expires before the rescheduled inspection start time.");
-      }
-      if (!assignedDrone.hasCurrentRegistration(plannedStartAt) || !assignedDrone.hasKnownMtow()) {
-        throw new BusinessException(
-            HttpStatus.BAD_REQUEST,
-            "DRONE_REGISTRATION_INVALID",
-            "Assigned drone must have a current registration and known MTOW.");
-      }
-      if (!assignedInspector.isLicenseClassQualifiedForDrone(
-          assignedDrone.hasKnownMtow(), assignedDrone.requiresClassBForSafety())) {
-        throw new BusinessException(
-            HttpStatus.BAD_REQUEST,
-            "PILOT_LICENSE_CLASS_INSUFFICIENT",
-            "Assigned inspector must have a recognized license class matching drone MTOW.");
-      }
-    }
+        validateInspectorForDispatch(
+            inspection.getInspectorId(),
+            plannedStartAt,
+            "Assigned inspector must be active.",
+            "Assigned inspector's pilot license expires before the rescheduled inspection start time.",
+            "PILOT_LICENSE_INVALID",
+            "Assigned inspector must have a current license and uploaded scan at the planned start time.");
+    validateDroneForDispatch(
+        inspection,
+        assignedInspector,
+        inspection.getDroneId(),
+        plannedStartAt,
+        false,
+        "before the rescheduled inspection start time.");
 
     if (!inspection.isReassignmentRequired()
         && hasScheduleConflictExcluding(
@@ -1200,6 +1164,235 @@ public class InspectionCreationService {
             saved.getPlannedEndAt()));
     Asset asset = assets.findById(saved.getAssetId()).orElse(null);
     return toResponse(saved, asset);
+  }
+
+  @Transactional
+  public InspectionResponse updateDispatch(
+      UUID actorId,
+      UUID inspectionId,
+      Instant plannedStartAt,
+      Instant plannedEndAt,
+      UUID newInspectorId,
+      UUID newDroneId) {
+    UserAccess.ActiveUser actor = requireActive(actorId);
+    if (!actor.hasRole(Roles.MANAGER)) {
+      throw new BusinessException(
+          HttpStatus.FORBIDDEN, "FORBIDDEN", "Only Managers can update inspection dispatch.");
+    }
+    Inspection inspection =
+        inspections
+            .findById(inspectionId)
+            .orElseThrow(
+                () ->
+                    new BusinessException(
+                        HttpStatus.NOT_FOUND, "NOT_FOUND", "Inspection not found"));
+
+    if (actor.ownerCustomerId() != null
+        && !actor.ownerCustomerId().equals(inspection.getOwnerCustomerId())) {
+      throw new BusinessException(HttpStatus.FORBIDDEN, "FORBIDDEN", "Access denied.");
+    }
+
+    requireRecoverableForDispatch(
+        inspection,
+        "Only a scheduled or field-completed inspection can be updated.",
+        "Cannot update dispatch after a report has been submitted, approved, or published.");
+
+    if (plannedStartAt == null || plannedEndAt == null || !plannedEndAt.isAfter(plannedStartAt)) {
+      throw new BusinessException(
+          HttpStatus.BAD_REQUEST, "INVALID_DATES", "Planned end must be after planned start.");
+    }
+    if (!plannedEndAt.isAfter(Instant.now())) {
+      throw new BusinessException(
+          HttpStatus.BAD_REQUEST,
+          "SCHEDULE_WINDOW_EXPIRED",
+          "Rescheduled end time must be in the future.");
+    }
+
+    UUID previousInspectorId = inspection.getInspectorId();
+    UUID previousDroneId = inspection.getDroneId();
+    UUID targetInspectorId = newInspectorId != null ? newInspectorId : previousInspectorId;
+    boolean inspectorChanged = !Objects.equals(previousInspectorId, targetInspectorId);
+
+    UUID effectiveDroneId = newDroneId;
+    if (effectiveDroneId == null && inspection.isPartnerAssignment() && inspectorChanged) {
+      throw new BusinessException(
+          HttpStatus.BAD_REQUEST,
+          "INVALID_DRONE",
+          "Partner inspection reassignment requires selecting a drone owned by the new Inspector.");
+    }
+    if (effectiveDroneId == null) {
+      effectiveDroneId = previousDroneId;
+    }
+
+    boolean droneChanged = !Objects.equals(previousDroneId, effectiveDroneId);
+    boolean crewChanged = inspectorChanged || droneChanged;
+    boolean windowChanged =
+        !Objects.equals(inspection.getPlannedStartAt(), plannedStartAt)
+            || !Objects.equals(inspection.getPlannedEndAt(), plannedEndAt);
+
+    UserAccess.ActiveUser targetInspector =
+        validateInspectorForDispatch(
+            targetInspectorId,
+            plannedStartAt,
+            inspectorChanged
+                ? "Assigned inspector must be active and eligible for this inspection."
+                : "Assigned inspector must be active.",
+            "Assigned inspector's pilot license expires before the planned inspection start time.",
+            inspectorChanged ? "PILOT_LICENSE_REQUIRED" : "PILOT_LICENSE_INVALID",
+            "Assigned inspector must hold a current pilot license with uploaded evidence.");
+
+    validateDroneForDispatch(
+        inspection,
+        targetInspector,
+        effectiveDroneId,
+        plannedStartAt,
+        newDroneId != null || (inspection.isPartnerAssignment() && inspectorChanged),
+        "before the planned inspection start time.");
+
+    if ((crewChanged || !inspection.isReassignmentRequired())
+        && hasScheduleConflictExcluding(
+            inspection, targetInspector.id(), effectiveDroneId, plannedStartAt, plannedEndAt)) {
+      throw new BusinessException(
+          HttpStatus.CONFLICT,
+          "SCHEDULE_CONFLICT",
+          "The selected inspector or drone has a schedule conflict during this planned window.");
+    }
+
+    if (windowChanged) {
+      inspection.updatePlannedWindow(plannedStartAt, plannedEndAt);
+    }
+    if (crewChanged) {
+      inspection.reassign(targetInspector.id(), effectiveDroneId);
+    }
+    Inspection saved = inspections.saveAndFlush(inspection);
+
+    InspectionContractSyncPort syncPort =
+        contractSyncProvider == null ? null : contractSyncProvider.getIfAvailable();
+    if (syncPort != null) {
+      if (windowChanged) {
+        syncPort.syncRescheduleFromInspection(saved.getId(), plannedStartAt, plannedEndAt);
+      }
+      if (crewChanged) {
+        syncPort.syncReassignFromInspection(saved.getId(), targetInspector.id(), effectiveDroneId);
+      }
+    }
+
+    if (crewChanged) {
+      eventPublisher.publishEvent(
+          new InspectionAssignedEvent(
+              saved.getId(),
+              saved.getOwnerCustomerId(),
+              saved.getInspectorId(),
+              saved.getPlannedStartAt(),
+              true,
+              !inspectorChanged && droneChanged));
+      if (inspectorChanged && previousInspectorId != null) {
+        eventPublisher.publishEvent(
+            new InspectionAssignmentRevokedEvent(
+                saved.getId(),
+                saved.getOwnerCustomerId(),
+                previousInspectorId,
+                saved.getInspectorId(),
+                Instant.now()));
+      }
+    }
+    if (windowChanged && !inspectorChanged) {
+      eventPublisher.publishEvent(
+          new InspectionRescheduledEvent(
+              saved.getId(),
+              saved.getOwnerCustomerId(),
+              saved.getInspectorId(),
+              saved.getPlannedStartAt(),
+              saved.getPlannedEndAt()));
+    }
+
+    Asset asset = assets.findById(saved.getAssetId()).orElse(null);
+    return toResponse(saved, asset);
+  }
+
+  private UserAccess.ActiveUser validateInspectorForDispatch(
+      UUID inspectorId,
+      Instant checkAt,
+      String inactiveMessage,
+      String expiredMessage,
+      String invalidLicenseCode,
+      String invalidLicenseMessage) {
+    UserAccess.ActiveUser inspector =
+        userAccess
+            .findActiveUser(inspectorId)
+            .filter(u -> u.hasRole(Roles.INSPECTOR))
+            .orElseThrow(
+                () ->
+                    new BusinessException(
+                        HttpStatus.BAD_REQUEST, "INVALID_INSPECTOR", inactiveMessage));
+    if (inspector.pilotLicenseExpiresAt() != null
+        && !inspector.pilotLicenseExpiresAt().isAfter(checkAt)) {
+      throw new BusinessException(HttpStatus.BAD_REQUEST, "PILOT_LICENSE_EXPIRED", expiredMessage);
+    }
+    if (!inspector.hasValidPilotLicense(checkAt)) {
+      throw new BusinessException(
+          HttpStatus.BAD_REQUEST, invalidLicenseCode, invalidLicenseMessage);
+    }
+    return inspector;
+  }
+
+  private void validateDroneForDispatch(
+      Inspection inspection,
+      UserAccess.ActiveUser targetInspector,
+      UUID droneId,
+      Instant checkAt,
+      boolean verifyPartnerOrCustomerScope,
+      String expirySuffix) {
+    if (droneId == null) {
+      return;
+    }
+    Drone drone = drones.findById(droneId).orElse(null);
+    if (drone == null || drone.getServiceability() != DroneServiceability.ACTIVE) {
+      throw new BusinessException(
+          HttpStatus.BAD_REQUEST,
+          "INVALID_DRONE",
+          verifyPartnerOrCustomerScope
+              ? "Assigned drone must be active and owned by the eligible scope."
+              : "Assigned drone must be active.");
+    }
+    if (verifyPartnerOrCustomerScope) {
+      boolean scopeOk =
+          inspection.isPartnerAssignment()
+              ? targetInspector.id().equals(drone.getInspectorOwnerId())
+              : inspection.getOwnerCustomerId().equals(drone.getOwnerCustomerId());
+      if (!scopeOk) {
+        throw new BusinessException(
+            HttpStatus.BAD_REQUEST,
+            "INVALID_DRONE",
+            "Assigned drone must be active and owned by the eligible scope.");
+      }
+    } else if (inspection.isPartnerAssignment()
+        && !targetInspector.id().equals(drone.getInspectorOwnerId())) {
+      throw new BusinessException(
+          HttpStatus.BAD_REQUEST,
+          "INVALID_DRONE",
+          "Partner inspection reassignment requires a drone owned by the new Inspector.");
+    }
+    if (drone.getRegistrationExpiresAt() != null
+        && !drone.getRegistrationExpiresAt().isAfter(checkAt)) {
+      throw new BusinessException(
+          HttpStatus.BAD_REQUEST,
+          "DRONE_REGISTRATION_EXPIRED",
+          "Assigned drone registration expires " + expirySuffix);
+    }
+    if (!drone.hasCurrentRegistration(checkAt) || !drone.hasKnownMtow()) {
+      throw new BusinessException(
+          HttpStatus.BAD_REQUEST,
+          "DRONE_REGISTRATION_INVALID",
+          "Assigned drone must have current registration evidence and known MTOW.");
+    }
+    if (!targetInspector.isLicenseClassQualifiedForDrone(
+        drone.hasKnownMtow(), drone.requiresClassBForSafety())) {
+      throw new BusinessException(
+          HttpStatus.BAD_REQUEST,
+          "PILOT_LICENSE_CLASS_INSUFFICIENT",
+          "Assigned drone has MTOW >= 2 kg (Category 3+ under Decree 288/2025/ND-CP) and requires a Class B pilot license.");
+    }
   }
 
   @Transactional
@@ -1509,10 +1702,24 @@ public class InspectionCreationService {
   @Transactional(readOnly = true)
   public List<InspectionReassignCandidatePort.ReassignCandidate> evaluateReassignCandidates(
       UUID actorId, UUID inspectionId) {
+    return evaluateReassignCandidates(actorId, inspectionId, null, null);
+  }
+
+  @Transactional(readOnly = true)
+  public List<InspectionReassignCandidatePort.ReassignCandidate> evaluateReassignCandidates(
+      UUID actorId, UUID inspectionId, Instant plannedStartAt, Instant plannedEndAt) {
     UserAccess.ActiveUser actor = requireActive(actorId);
     if (!actor.hasRole(Roles.MANAGER)) {
       throw new BusinessException(
           HttpStatus.FORBIDDEN, "FORBIDDEN", "Only Managers can evaluate reassignment candidates.");
+    }
+    if ((plannedStartAt != null) != (plannedEndAt != null)) {
+      throw new BusinessException(
+          HttpStatus.BAD_REQUEST, "INVALID_DATES", "Planned start and end are both required.");
+    }
+    if (plannedStartAt != null && !plannedEndAt.isAfter(plannedStartAt)) {
+      throw new BusinessException(
+          HttpStatus.BAD_REQUEST, "INVALID_DATES", "Planned end must be after planned start.");
     }
     Inspection inspection =
         inspections
@@ -1527,11 +1734,17 @@ public class InspectionCreationService {
       return List.of();
     }
     Instant startAt =
-        inspection.getPlannedStartAt() != null ? inspection.getPlannedStartAt() : Instant.now();
+        plannedStartAt != null
+            ? plannedStartAt
+            : (inspection.getPlannedStartAt() != null
+                ? inspection.getPlannedStartAt()
+                : Instant.now());
     Instant endAt =
-        inspection.getPlannedEndAt() != null
-            ? inspection.getPlannedEndAt()
-            : startAt.plusSeconds(3600);
+        plannedEndAt != null
+            ? plannedEndAt
+            : (inspection.getPlannedEndAt() != null
+                ? inspection.getPlannedEndAt()
+                : startAt.plusSeconds(3600));
     return port.evaluateReassignCandidates(
         actor.id(),
         inspection.getId(),

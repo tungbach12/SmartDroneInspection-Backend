@@ -13,10 +13,12 @@ import com.smartdroneinspection.inspections.api.dto.request.FindingSourceFilter;
 import com.smartdroneinspection.inspections.api.dto.request.FindingStatusFilter;
 import com.smartdroneinspection.inspections.api.dto.request.ManualFindingRequest;
 import com.smartdroneinspection.inspections.api.dto.request.PromoteVideoKeyframesRequest;
+import com.smartdroneinspection.inspections.api.dto.request.ReassignCandidatesRequest;
 import com.smartdroneinspection.inspections.api.dto.request.ReviewFindingRequest;
 import com.smartdroneinspection.inspections.api.dto.request.UpdateDefectVerificationRequest;
 import com.smartdroneinspection.inspections.api.dto.request.UpdateEvidenceLocationRequest;
 import com.smartdroneinspection.inspections.api.dto.request.UpdateFindingRequest;
+import com.smartdroneinspection.inspections.api.dto.request.UpdateInspectionDispatchRequest;
 import com.smartdroneinspection.inspections.api.dto.request.WithdrawVersionRequest;
 import com.smartdroneinspection.inspections.api.dto.response.DraftFindingNoteResponse;
 import com.smartdroneinspection.inspections.api.dto.response.EvidencePageResponse;
@@ -364,6 +366,23 @@ public class InspectionController {
             actorId(jwt), inspectionId, request.inspectorId(), request.droneId()));
   }
 
+  @PutMapping("/dispatch")
+  @PreAuthorize("hasRole('MANAGER')")
+  public ApiResponse<com.smartdroneinspection.inspections.api.dto.response.InspectionResponse>
+      updateDispatch(
+          @AuthenticationPrincipal Jwt jwt,
+          @PathVariable UUID inspectionId,
+          @Valid @RequestBody UpdateInspectionDispatchRequest request) {
+    return ApiResponse.success(
+        creationService.updateDispatch(
+            actorId(jwt),
+            inspectionId,
+            request.plannedStartAt(),
+            request.plannedEndAt(),
+            request.inspectorId(),
+            request.droneId()));
+  }
+
   @PostMapping("/cancellation")
   @PreAuthorize("hasRole('MANAGER')")
   public ApiResponse<com.smartdroneinspection.inspections.api.dto.response.InspectionResponse>
@@ -402,9 +421,25 @@ public class InspectionController {
           List<
               com.smartdroneinspection.shared.api.InspectionReassignCandidatePort
                   .ReassignCandidate>>
-      reassignCandidates(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID inspectionId) {
+      reassignCandidates(
+          @AuthenticationPrincipal Jwt jwt,
+          @PathVariable UUID inspectionId,
+          @RequestBody(required = false) ReassignCandidatesRequest request) {
+    if (request == null || (request.plannedStartAt() == null && request.plannedEndAt() == null)) {
+      return ApiResponse.success(
+          creationService.evaluateReassignCandidates(actorId(jwt), inspectionId));
+    }
     return ApiResponse.success(
-        creationService.evaluateReassignCandidates(actorId(jwt), inspectionId));
+        creationService.evaluateReassignCandidates(
+            actorId(jwt), inspectionId, request.plannedStartAt(), request.plannedEndAt()));
+  }
+
+  public ApiResponse<
+          List<
+              com.smartdroneinspection.shared.api.InspectionReassignCandidatePort
+                  .ReassignCandidate>>
+      reassignCandidates(Jwt jwt, UUID inspectionId) {
+    return reassignCandidates(jwt, inspectionId, null);
   }
 
   @PostMapping(path = "/evidence", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
