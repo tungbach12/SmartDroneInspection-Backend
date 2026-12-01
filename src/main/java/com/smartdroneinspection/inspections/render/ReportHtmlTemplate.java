@@ -448,10 +448,31 @@ public final class ReportHtmlTemplate {
   }
 
   private static String droneLabel(ReportRenderPort.ReportContext report) {
+    return formatDroneLabel(
+        report.assignedDroneManufacturer(),
+        report.assignedDroneModel(),
+        report.assignedDroneSerialNumber());
+  }
+
+  public static String formatDroneLabel(String manufacturer, String model, String serialNumber) {
+    String cleanManufacturer = manufacturer == null ? "" : manufacturer.trim();
+    String cleanModel = model == null ? "" : model.trim();
+    String cleanSerial = serialNumber == null ? "" : serialNumber.trim();
+    boolean modelHasBrand = false;
+    if (!cleanManufacturer.isEmpty() && !cleanModel.isEmpty()) {
+      String lowerModel = cleanModel.toLowerCase(Locale.ROOT);
+      String lowerBrand = cleanManufacturer.toLowerCase(Locale.ROOT);
+      String brandFirstToken = lowerBrand.split("\\s+")[0];
+      modelHasBrand =
+          lowerModel.startsWith(lowerBrand)
+              || (brandFirstToken.length() >= 3 && lowerModel.startsWith(brandFirstToken));
+    }
     StringBuilder label = new StringBuilder();
-    appendLabel(label, report.assignedDroneManufacturer());
-    appendLabel(label, report.assignedDroneModel());
-    appendLabel(label, report.assignedDroneSerialNumber());
+    if (!cleanManufacturer.isEmpty() && !modelHasBrand) {
+      appendLabel(label, cleanManufacturer);
+    }
+    appendLabel(label, cleanModel);
+    appendLabel(label, cleanSerial);
     return label.isEmpty() ? null : label.toString();
   }
 

@@ -8,9 +8,11 @@ import com.smartdroneinspection.dashboard.api.dto.DashboardAnalyticsResponse;
 import com.smartdroneinspection.dashboard.service.DashboardAnalyticsService;
 import com.smartdroneinspection.shared.api.ApiResponse;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.security.oauth2.jwt.Jwt;
 
 class DashboardControllerTest {
@@ -25,7 +27,7 @@ class DashboardControllerTest {
   }
 
   @Test
-  void getAnalyticsReturnsSuccessResponse() {
+  void getAnalyticsReturnsSuccessResponseWithResolvedLocale() {
     UUID actorId = UUID.randomUUID();
     Jwt jwt = mock(Jwt.class);
     when(jwt.getSubject()).thenReturn(actorId.toString());
@@ -42,12 +44,25 @@ class DashboardControllerTest {
             new DashboardAnalyticsResponse.QueueTableDto(
                 "Table", "Desc", List.of(), List.of(), "/link", "View"));
 
-    when(analyticsService.getAnalytics(actorId, null)).thenReturn(mockResponse);
+    when(analyticsService.getAnalytics(actorId, null, Locale.ENGLISH)).thenReturn(mockResponse);
+    when(analyticsService.getAnalytics(actorId, "MANAGER", Locale.forLanguageTag("vi")))
+        .thenReturn(mockResponse);
 
-    ApiResponse<DashboardAnalyticsResponse> result = controller.getAnalytics(jwt, null);
+    MockHttpServletRequest enRequest = new MockHttpServletRequest();
+    ApiResponse<DashboardAnalyticsResponse> enResult =
+        controller.getAnalytics(jwt, null, enRequest);
 
-    assertThat(result).isNotNull();
-    assertThat(result.success()).isTrue();
-    assertThat(result.data()).isEqualTo(mockResponse);
+    assertThat(enResult).isNotNull();
+    assertThat(enResult.success()).isTrue();
+    assertThat(enResult.data()).isEqualTo(mockResponse);
+
+    MockHttpServletRequest viRequest = new MockHttpServletRequest();
+    viRequest.addHeader("Accept-Language", "vi");
+    ApiResponse<DashboardAnalyticsResponse> viResult =
+        controller.getAnalytics(jwt, "MANAGER", viRequest);
+
+    assertThat(viResult).isNotNull();
+    assertThat(viResult.success()).isTrue();
+    assertThat(viResult.data()).isEqualTo(mockResponse);
   }
 }

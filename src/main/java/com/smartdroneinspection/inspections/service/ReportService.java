@@ -2122,9 +2122,8 @@ public class ReportService {
   }
 
   private static String droneLabel(DroneContext drone) {
-    return java.util.stream.Stream.of(drone.manufacturer(), drone.model(), drone.serialNumber())
-        .filter(value -> value != null && !value.isBlank())
-        .collect(java.util.stream.Collectors.joining(" · "));
+    return ReportHtmlTemplate.formatDroneLabel(
+        drone.manufacturer(), drone.model(), drone.serialNumber());
   }
 
   private InspectionReportContextResponse reportContextForVersion(InspectionReport version) {
