@@ -14,6 +14,7 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -456,6 +457,89 @@ class DashboardAnalyticsServiceTest {
         .thenReturn(4L);
     DashboardAnalyticsResponse inspRes = service.getAnalytics(inspectorId);
     assertThat(inspRes.queueTable().rows()).hasSize(2);
+  }
+
+  @Test
+  @DisplayName(
+      "analytics copy and month labels respect English and Vietnamese locales across all roles")
+  void analyticsRespectsEnglishAndVietnameseLocales() {
+    UUID multiRoleId = UUID.randomUUID();
+    when(userAccess.findActiveUser(multiRoleId))
+        .thenReturn(
+            Optional.of(
+                new UserAccess.ActiveUser(
+                    multiRoleId, Set.of("ADMIN", "MANAGER", "CUSTOMER", "INSPECTOR"), "Multi")));
+    when(jdbcTemplate.queryForObject(anyString(), any(Class.class), any(Object[].class)))
+        .thenAnswer(
+            inv -> inv.getArgument(1) == BigDecimal.class ? BigDecimal.valueOf(25_000_000L) : 2L);
+    when(jdbcTemplate.queryForObject(anyString(), any(Class.class)))
+        .thenAnswer(
+            inv -> inv.getArgument(1) == BigDecimal.class ? BigDecimal.valueOf(25_000_000L) : 2L);
+    when(jdbcTemplate.queryForList(anyString()))
+        .thenAnswer(
+            inv -> {
+              String sql = inv.getArgument(0);
+              if (sql.contains("FROM users u LEFT JOIN inspector_profiles")) {
+                return List.of(
+                    Map.of(
+                        "full_name",
+                        "Pilot One",
+                        "license_class",
+                        "Hạng B",
+                        "active_missions",
+                        1L,
+                        "avg_rating",
+                        4.8,
+                        "rating_count",
+                        2L));
+              }
+              return List.of();
+            });
+    when(jdbcTemplate.queryForList(anyString(), any(Object[].class))).thenReturn(List.of());
+
+    Locale vi = Locale.forLanguageTag("vi");
+
+    DashboardAnalyticsResponse adminEn = service.getAnalytics(multiRoleId, "ADMIN", Locale.ENGLISH);
+    assertThat(adminEn.summaryCards().getFirst().label()).isEqualTo("Active users");
+    assertThat(adminEn.summaryCards().get(3).value()).isEqualTo("25.0M ₫");
+    assertThat(adminEn.performanceChart().headerLabel()).startsWith("WEEKLY AI ACTIVITY");
+    assertThat(adminEn.serviceHealth().getFirst().detail()).isEqualTo("Operational");
+
+    DashboardAnalyticsResponse adminVi = service.getAnalytics(multiRoleId, "ADMIN", vi);
+    assertThat(adminVi.summaryCards().getFirst().label()).isEqualTo("Người dùng hoạt động");
+    assertThat(adminVi.summaryCards().get(3).value()).isEqualTo("25.0 tr ₫");
+    assertThat(adminVi.performanceChart().headerLabel()).startsWith("HOẠT ĐỘNG AI THEO TUẦN");
+    assertThat(adminVi.serviceHealth().getFirst().detail()).isEqualTo("Hoạt động");
+
+    DashboardAnalyticsResponse managerEn =
+        service.getAnalytics(multiRoleId, "MANAGER", Locale.ENGLISH);
+    assertThat(managerEn.summaryCards().getFirst().label()).isEqualTo("Pending quotes");
+    assertThat(managerEn.performanceChart().months())
+        .containsExactly(
+            "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec");
+    assertThat(managerEn.pipelineStages().getFirst().label()).isEqualTo("New requests");
+    assertThat(managerEn.inspectorWorkloads().getFirst().licenseClass()).isEqualTo("Class B");
+
+    DashboardAnalyticsResponse managerVi = service.getAnalytics(multiRoleId, "MANAGER", vi);
+    assertThat(managerVi.summaryCards().getFirst().label()).isEqualTo("Yêu cầu chờ báo giá");
+    assertThat(managerVi.performanceChart().months())
+        .containsExactly(
+            "Thg 1", "Thg 2", "Thg 3", "Thg 4", "Thg 5", "Thg 6", "Thg 7", "Thg 8", "Thg 9",
+            "Thg 10", "Thg 11", "Thg 12");
+    assertThat(managerVi.pipelineStages().getFirst().label()).isEqualTo("Yêu cầu mới");
+    assertThat(managerVi.inspectorWorkloads().getFirst().licenseClass()).isEqualTo("Hạng B");
+
+    DashboardAnalyticsResponse custEn =
+        service.getAnalytics(multiRoleId, "CUSTOMER", Locale.ENGLISH);
+    assertThat(custEn.summaryCards().getFirst().label()).isEqualTo("Registered assets");
+    DashboardAnalyticsResponse custVi = service.getAnalytics(multiRoleId, "CUSTOMER", vi);
+    assertThat(custVi.summaryCards().getFirst().label()).isEqualTo("Tổng số tài sản");
+
+    DashboardAnalyticsResponse inspEn =
+        service.getAnalytics(multiRoleId, "INSPECTOR", Locale.ENGLISH);
+    assertThat(inspEn.summaryCards().getFirst().label()).isEqualTo("Assigned missions");
+    DashboardAnalyticsResponse inspVi = service.getAnalytics(multiRoleId, "INSPECTOR", vi);
+    assertThat(inspVi.summaryCards().getFirst().label()).isEqualTo("Nhiệm vụ bay");
   }
 
   private void verifyNoOrganizationsQuery() {
