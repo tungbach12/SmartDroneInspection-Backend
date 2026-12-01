@@ -190,7 +190,8 @@ class PaymentDueAndDocumentApiIntegrationTest {
   @Test
   @DisplayName("A revised quote drives settlement amounts, the deadline, and notice/receipt PDFs")
   void acceptanceStampsDeadlineAndPaymentDocumentSwitchesFromNoticeToReceipt() throws Exception {
-    UUID requestId = createRequestWithAcceptedRevisedQuote();
+    configureFinance();
+    UUID requestId = createRequestWithAcceptedRevisedQuote(11_000_000);
     UUID occurrenceId =
         occurrences.findByRequestIdOrderByOccurrenceIndexAsc(requestId).getFirst().getId();
     UUID inspectionId = assignAndSeedPublishedReport(requestId, occurrenceId);
@@ -315,14 +316,119 @@ class PaymentDueAndDocumentApiIntegrationTest {
         .doesNotContain("9.000.000 VND", "Payment due by", "VAT rate", "VAT amount");
   }
 
+  @Test
+  @DisplayName(
+      "An Admin's 25% deposit stays consistent across all four roles after quote acceptance")
+  void configuredDepositStaysConsistentAcrossRoles() throws Exception {
+    updateFinance(adminUserId, "ADMIN", 25).andExpect(status().isOk());
+    updateFinance(managerUserId, "MANAGER", 30).andExpect(status().isForbidden());
+    assertConfiguredDepositRate(25);
+
+    UUID requestId = createRequestWithAcceptedRevisedQuote(8_000_000);
+    UUID occurrenceId =
+        occurrences.findByRequestIdOrderByOccurrenceIndexAsc(requestId).getFirst().getId();
+
+    // Change the default after quote acceptance but before collecting the deposit.
+    updateFinance(adminUserId, "ADMIN", 30).andExpect(status().isOk());
+    assertConfiguredDepositRate(30);
+    UUID inspectionId = assignAndSeedPublishedReport(requestId, occurrenceId);
+    acceptReport(requestId, occurrenceId);
+
+    assertSettlementAmounts(inspectionId, customerUserId, "CUSTOMER", "PAYMENT_DUE")
+        .andExpect(jsonPath("$.data.inspectorNetPayout").doesNotExist())
+        .andExpect(jsonPath("$.data.inspectorBankAccountNumber").doesNotExist());
+    assertThat(readPaymentDocument(inspectionId, customerUserId, "CUSTOMER"))
+        .contains("Payment notice", "8.000.000 VND", "2.000.000 VND", "6.000.000 VND");
+
+    recordPayout(requestId, occurrenceId)
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("CUSTOMER_PAYMENT_REQUIRED"))
+        .andExpect(
+            jsonPath("$.detail")
+                .value("Customer must pay the outstanding balance before Inspector payout."));
+    confirmSettlement(requestId, occurrenceId, 8_000_000)
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.code").value("PAYMENT_AMOUNT_MISMATCH"));
+    assertSettlementAmounts(inspectionId, managerUserId, "MANAGER", "PAYMENT_DUE");
+    confirmSettlement(requestId, occurrenceId, 6_000_000).andExpect(status().isOk());
+    assertSettlementAmounts(inspectionId, inspectorUserId, "INSPECTOR", "PAID")
+        .andExpect(jsonPath("$.data.payoutStatus").value("ELIGIBLE"));
+    recordPayout(requestId, occurrenceId).andExpect(status().isOk());
+
+    assertSettlementAmounts(inspectionId, adminUserId, "ADMIN", "PAID");
+    assertSettlementAmounts(inspectionId, customerUserId, "CUSTOMER", "PAID")
+        .andExpect(jsonPath("$.data.payoutStatus").doesNotExist())
+        .andExpect(jsonPath("$.data.payoutReference").doesNotExist());
+    assertSettlementAmounts(inspectionId, managerUserId, "MANAGER", "PAID")
+        .andExpect(jsonPath("$.data.payoutStatus").value("PAID"))
+        .andExpect(jsonPath("$.data.inspectorNetPayout").value(6_120_000));
+    assertSettlementAmounts(inspectionId, inspectorUserId, "INSPECTOR", "PAID")
+        .andExpect(jsonPath("$.data.payoutStatus").value("PAID"))
+        .andExpect(jsonPath("$.data.inspectorNetPayout").value(6_120_000));
+    assertThat(readPaymentDocument(inspectionId, customerUserId, "CUSTOMER"))
+        .contains(
+            "Payment receipt", "Total paid", "8.000.000 VND", "2.000.000 VND", "6.000.000 VND");
+  }
+
+  private ResultActions assertSettlementAmounts(
+      UUID inspectionId, UUID userId, String role, String paymentStatus) throws Exception {
+    return mockMvc
+        .perform(
+            get("/api/v1/inspections/{id}/report/payment-status", inspectionId)
+                .with(principal(userId, role)))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.paymentStatus").value(paymentStatus))
+        .andExpect(jsonPath("$.data.amount").value(8_000_000))
+        .andExpect(jsonPath("$.data.depositRate").value(25.0))
+        .andExpect(jsonPath("$.data.depositAmount").value(2_000_000))
+        .andExpect(jsonPath("$.data.depositStatus").value("PAID"))
+        .andExpect(jsonPath("$.data.balanceAmount").value(6_000_000));
+  }
+
+  private ResultActions confirmSettlement(UUID requestId, UUID occurrenceId, long amount)
+      throws Exception {
+    return mockMvc.perform(
+        post(
+                "/api/v1/contracts/requests/{requestId}/occurrences/{occurrenceId}/confirm-payment",
+                requestId,
+                occurrenceId)
+            .with(principal(managerUserId, "MANAGER"))
+            .contentType(MediaType.APPLICATION_JSON)
+            .content(
+                objectMapper.writeValueAsString(
+                    Map.of("paymentReference", "SETTLEMENT-25", "amount", amount))));
+  }
+
+  private ResultActions recordPayout(UUID requestId, UUID occurrenceId) throws Exception {
+    return mockMvc.perform(
+        post(
+                "/api/v1/contracts/requests/{requestId}/occurrences/{occurrenceId}/record-payout",
+                requestId,
+                occurrenceId)
+            .with(principal(managerUserId, "MANAGER"))
+            .contentType(MediaType.APPLICATION_JSON)
+            .content(objectMapper.writeValueAsString(Map.of("payoutReference", "PAYOUT-25"))));
+  }
+
+  private String readPaymentDocument(UUID inspectionId, UUID userId, String role) throws Exception {
+    return pdfText(
+        mockMvc
+            .perform(
+                get("/api/v1/inspections/{id}/report/payment-document", inspectionId)
+                    .with(principal(userId, role)))
+            .andExpect(status().isOk())
+            .andReturn()
+            .getResponse()
+            .getContentAsByteArray());
+  }
+
   private static String pdfText(byte[] bytes) throws Exception {
     try (var pdf = PDDocument.load(bytes)) {
       return new PDFTextStripper().getText(pdf);
     }
   }
 
-  private UUID createRequestWithAcceptedRevisedQuote() throws Exception {
-    configureFinance();
+  private UUID createRequestWithAcceptedRevisedQuote(long acceptedPrice) throws Exception {
     ZoneId utc = ZoneId.of("UTC");
     LocalDate requestDate = LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")).plusDays(20);
     Instant start = requestDate.atTime(9, 0).atZone(utc).toInstant();
@@ -385,9 +491,9 @@ class PaymentDueAndDocumentApiIntegrationTest {
                 put("/api/v1/contracts/requests/{requestId}/quote", requestId)
                     .with(principal(managerUserId, "MANAGER"))
                     .contentType(MediaType.APPLICATION_JSON)
-                    .content(quoteBody(start, end, 11_000_000)))
+                    .content(quoteBody(start, end, acceptedPrice)))
             .andExpect(status().isOk())
-            .andExpect(jsonPath("$.data.currentQuote.pricePerOccurrenceVnd").value(11_000_000))
+            .andExpect(jsonPath("$.data.currentQuote.pricePerOccurrenceVnd").value(acceptedPrice))
             .andReturn()
             .getResponse();
     long revisedVersion =
@@ -405,7 +511,7 @@ class PaymentDueAndDocumentApiIntegrationTest {
     acceptQuote(requestId, revisedVersion)
         .andExpect(status().isOk())
         .andExpect(
-            jsonPath("$.data.acceptedTermsSnapshot.pricePerOccurrenceVnd").value(11_000_000));
+            jsonPath("$.data.acceptedTermsSnapshot.pricePerOccurrenceVnd").value(acceptedPrice));
     mockMvc
         .perform(
             put("/api/v1/contracts/requests/{requestId}/quote", requestId)
@@ -533,6 +639,29 @@ class PaymentDueAndDocumentApiIntegrationTest {
                 .with(principal(customerUserId, "CUSTOMER"))
                 .param("reportVersionId", versionId.toString()))
         .andExpect(status().isOk());
+  }
+
+  private void assertConfiguredDepositRate(int depositRate) throws Exception {
+    mockMvc
+        .perform(
+            get("/api/v1/contracts/admin/finance-settings").with(principal(adminUserId, "ADMIN")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.depositRate").value((double) depositRate));
+  }
+
+  private ResultActions updateFinance(UUID userId, String role, int depositRate) throws Exception {
+    return mockMvc.perform(
+        put("/api/v1/contracts/admin/finance-settings")
+            .with(principal(userId, role))
+            .contentType(MediaType.APPLICATION_JSON)
+            .content(
+                objectMapper.writeValueAsString(
+                    Map.of(
+                        "commissionRate", 15,
+                        "vatRate", 0,
+                        "tncnRate", 10,
+                        "tncnThresholdAmount", 0,
+                        "depositRate", depositRate))));
   }
 
   private void configureFinance() throws Exception {

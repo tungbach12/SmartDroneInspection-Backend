@@ -176,7 +176,7 @@ public class ServiceRequestOccurrence {
     return deposit != null ? total.subtract(deposit) : total;
   }
 
-  /** Amount due at final settlement (70% balance when 30% deposit is paid, else full total). */
+  /** Amount due after deducting a paid deposit, or the full total if no deposit was paid. */
   public BigDecimal getRemainingBalanceDue() {
     if (isDepositPaid() && getBalanceAmount() != null) {
       return getBalanceAmount();
