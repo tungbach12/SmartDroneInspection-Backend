@@ -59,36 +59,19 @@ class InspectionFinanceSettingsServiceTest {
         .thenAnswer(inv -> inv.getArgument(0));
 
     InspectionFinanceSettingsResponse updated =
-        service.updateSettings(
-            adminId,
-            new BigDecimal("15.00"),
-            new BigDecimal("10.00"),
-            new BigDecimal("10.00"),
-            new BigDecimal("2000000.00"),
-            new BigDecimal("25.00"));
+        service.updateSettings(adminId, new BigDecimal("15.00"), new BigDecimal("25.00"));
 
+    assertThat(updated.commissionRate()).isEqualByComparingTo("15.00");
     assertThat(updated.depositRate()).isEqualByComparingTo("25.00");
 
     assertThatThrownBy(
             () ->
-                service.updateSettings(
-                    adminId,
-                    new BigDecimal("15.00"),
-                    new BigDecimal("10.00"),
-                    new BigDecimal("10.00"),
-                    new BigDecimal("2000000.00"),
-                    new BigDecimal("101.00")))
+                service.updateSettings(adminId, new BigDecimal("15.00"), new BigDecimal("101.00")))
         .isInstanceOf(IllegalArgumentException.class);
 
     assertThatThrownBy(
             () ->
-                service.updateSettings(
-                    managerId,
-                    new BigDecimal("15.00"),
-                    new BigDecimal("10.00"),
-                    new BigDecimal("10.00"),
-                    new BigDecimal("2000000.00"),
-                    new BigDecimal("20.00")))
+                service.updateSettings(managerId, new BigDecimal("15.00"), new BigDecimal("20.00")))
         .isInstanceOf(BusinessException.class);
   }
 }

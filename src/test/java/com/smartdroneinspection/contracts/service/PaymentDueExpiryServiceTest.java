@@ -78,11 +78,7 @@ class PaymentDueExpiryServiceTest {
             1,
             Instant.parse("2027-01-01T08:00:00Z"),
             Instant.parse("2027-01-01T10:00:00Z"));
-    occurrence.snapshotFinance(
-        new java.math.BigDecimal("100.00"),
-        java.math.BigDecimal.ZERO,
-        java.math.BigDecimal.ZERO,
-        java.math.BigDecimal.ZERO);
+    occurrence.snapshotFinance(new java.math.BigDecimal("100.00"), java.math.BigDecimal.ZERO);
     occurrence.acceptReport(UUID.randomUUID(), UUID.randomUUID());
     occurrence.startPaymentDueWindow(Duration.ofDays(15));
     return occurrence;

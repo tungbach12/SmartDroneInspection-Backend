@@ -57,11 +57,7 @@ class ServicePaymentTest {
             1,
             Instant.parse("2027-01-01T08:00:00Z"),
             Instant.parse("2027-01-01T10:00:00Z"));
-    occurrence.snapshotFinance(
-        new BigDecimal("100.00"),
-        new BigDecimal("0.00"),
-        new BigDecimal("0.00"),
-        new BigDecimal("0.00"));
+    occurrence.snapshotFinance(new BigDecimal("100.00"), new BigDecimal("0.00"));
     return occurrence;
   }
 }

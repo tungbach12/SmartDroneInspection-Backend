@@ -14,12 +14,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Service managing platform-wide inspection financial settlement rates.
+ * Service managing platform-wide inspection commission and contract deposit rates.
  *
- * <p><strong>MVP ASSUMPTION NOTICE FOR ACCOUNTANT REVIEW:</strong> Rates configured here
- * (commission, VAT, TNCN) are snapshotted onto inspection occurrences at acceptance time. TNCN rate
- * applies to Inspector gross compensation after platform commission. This is a simplified product
- * assumption for MVP workflow and accounting validation, NOT statutory tax advice.
+ * <p>Commission rate configured here is snapshotted onto inspection occurrences and deducted
+ * directly from the Customer order total.
  */
 @Service
 public class InspectionFinanceSettingsService {
@@ -43,38 +41,19 @@ public class InspectionFinanceSettingsService {
   }
 
   @Transactional
-  public InspectionFinanceSettingsResponse updateSettings(
-      UUID actorId, BigDecimal commissionRate, BigDecimal vatRate, BigDecimal tncnRate) {
-    return updateSettings(actorId, commissionRate, vatRate, tncnRate, null);
+  public InspectionFinanceSettingsResponse updateSettings(UUID actorId, BigDecimal commissionRate) {
+    return updateSettings(actorId, commissionRate, null);
   }
 
   @Transactional
   public InspectionFinanceSettingsResponse updateSettings(
-      UUID actorId,
-      BigDecimal commissionRate,
-      BigDecimal vatRate,
-      BigDecimal tncnRate,
-      BigDecimal tncnThresholdAmount) {
-    return updateSettings(actorId, commissionRate, vatRate, tncnRate, tncnThresholdAmount, null);
-  }
-
-  @Transactional
-  public InspectionFinanceSettingsResponse updateSettings(
-      UUID actorId,
-      BigDecimal commissionRate,
-      BigDecimal vatRate,
-      BigDecimal tncnRate,
-      BigDecimal tncnThresholdAmount,
-      BigDecimal depositRate) {
+      UUID actorId, BigDecimal commissionRate, BigDecimal depositRate) {
     requireAdmin(actorId);
     InspectionFinanceSettings settings = repository.findCurrentSettings().orElse(null);
     if (settings == null) {
-      settings =
-          new InspectionFinanceSettings(
-              commissionRate, vatRate, tncnRate, tncnThresholdAmount, depositRate, actorId);
+      settings = new InspectionFinanceSettings(commissionRate, depositRate, actorId);
     } else {
-      settings.updateRates(
-          commissionRate, vatRate, tncnRate, tncnThresholdAmount, depositRate, actorId);
+      settings.updateRates(commissionRate, depositRate, actorId);
     }
     return InspectionFinanceSettingsResponse.from(repository.saveAndFlush(settings));
   }
@@ -94,7 +73,7 @@ public class InspectionFinanceSettingsService {
       throw new BusinessException(
           HttpStatus.CONFLICT,
           "FINANCE_SETTINGS_REQUIRED",
-          "Admin must configure inspection commission, VAT, and TNCN rates before payable quotes can be issued");
+          "Admin must configure inspection commission rate before payable quotes can be issued");
     }
     return settings;
   }

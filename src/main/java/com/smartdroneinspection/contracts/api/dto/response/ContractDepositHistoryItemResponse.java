@@ -14,20 +14,26 @@ public record ContractDepositHistoryItemResponse(
     UUID customerId,
     String customerName,
     String currency,
+    BigDecimal contractTotalAmount,
+    int occurrenceCount,
     BigDecimal depositRate,
     BigDecimal amount,
     String depositMethod,
     String reference,
     String receiptFileName,
-    Instant confirmedAt,
-    String remittanceStatus,
-    String remittanceReference,
-    String remittanceFileName,
-    Instant remittanceSubmittedAt,
-    Instant remittanceReviewedAt) {
+    Instant confirmedAt) {
 
   public static ContractDepositHistoryItemResponse from(
       ServiceRequest request, String assetName, String customerName) {
+    return from(request, assetName, customerName, null, 1);
+  }
+
+  public static ContractDepositHistoryItemResponse from(
+      ServiceRequest request,
+      String assetName,
+      String customerName,
+      BigDecimal contractTotalAmount,
+      int occurrenceCount) {
     return new ContractDepositHistoryItemResponse(
         request.getId(),
         request.getDescription(),
@@ -36,17 +42,14 @@ public record ContractDepositHistoryItemResponse(
         request.getOwnerCustomerId(),
         customerName,
         "VND",
+        contractTotalAmount,
+        Math.max(1, occurrenceCount),
         request.getDepositRate(),
         request.getDepositAmount(),
         request.getDepositMethod(),
         request.getDepositReference(),
         resolveReceiptFileName(request),
-        request.getDepositConfirmedAt(),
-        request.getDepositRemittanceStatus().name(),
-        request.getDepositRemittanceReference(),
-        request.getDepositRemittanceFileName(),
-        request.getDepositRemittanceSubmittedAt(),
-        request.getDepositRemittanceReviewedAt());
+        request.getDepositConfirmedAt());
   }
 
   private static String resolveReceiptFileName(ServiceRequest request) {
