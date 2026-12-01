@@ -291,6 +291,16 @@ public class DashboardAnalyticsService {
                 + "AND NOT EXISTS ("
                 + "SELECT 1 FROM field_sessions fs_newer "
                 + "WHERE fs_newer.inspection_id = i.id AND fs_newer.created_at > fs.created_at)");
+    long overdueOrDeclinedCount =
+        queryCount(
+            "SELECT count(*) FROM inspections i "
+                + "WHERE (i.status IN ('SCHEDULED', 'FIELD_COMPLETED') AND i.assignment_status = 'DECLINED') "
+                + "OR (i.status = 'SCHEDULED' AND i.assignment_status <> 'DECLINED' "
+                + "AND (i.overdue_notified_at IS NOT NULL OR (i.planned_end_at IS NOT NULL AND i.planned_end_at < CURRENT_TIMESTAMP)) "
+                + "AND NOT EXISTS ("
+                + "SELECT 1 FROM field_sessions fs WHERE fs.inspection_id = i.id AND fs.status = 'ABORTED' "
+                + "AND NOT EXISTS (SELECT 1 FROM field_sessions fs_newer WHERE fs_newer.inspection_id = i.id AND fs_newer.created_at > fs.created_at)))");
+    long recoveryCount = abortedCount + overdueOrDeclinedCount;
 
     long submittedReports =
         queryCount("SELECT count(*) FROM inspection_reports WHERE status = 'SUBMITTED'");
@@ -324,11 +334,11 @@ public class DashboardAnalyticsService {
             new DashboardMetricDto(
                 "dispatch_queue",
                 text(vi, "Ca cần điều phối", "Dispatch queue"),
-                String.valueOf(pendingDispatch + abortedCount),
-                abortedCount > 0
-                    ? abortedCount + " " + text(vi, "bị hủy/xếp lại", "aborted / reschedule")
+                String.valueOf(pendingDispatch + recoveryCount),
+                recoveryCount > 0
+                    ? recoveryCount + " " + text(vi, "cần xử lý lại", "need recovery")
                     : text(vi, "Đúng lịch", "On track"),
-                abortedCount == 0,
+                recoveryCount == 0,
                 text(vi, "phiên bay chờ phân công", "missions awaiting assignment"),
                 "plane"),
             new DashboardMetricDto(
@@ -1176,6 +1186,44 @@ public class DashboardAnalyticsService {
                 "PENDING_ASSIGNMENT",
                 "neutral",
                 "/manager/contracts?requestId=" + r.get("req_id")));
+      }
+
+      String overdueSql =
+          "SELECT i.id, a.name AS asset_name, a.asset_code "
+              + "FROM inspections i JOIN assets a ON i.asset_id = a.id "
+              + "WHERE i.status = 'SCHEDULED' AND i.assignment_status <> 'DECLINED' "
+              + "AND (i.overdue_notified_at IS NOT NULL OR (i.planned_end_at IS NOT NULL AND i.planned_end_at < CURRENT_TIMESTAMP)) "
+              + "AND NOT EXISTS ("
+              + "SELECT 1 FROM field_sessions fs WHERE fs.inspection_id = i.id AND fs.status = 'ABORTED' "
+              + "AND NOT EXISTS (SELECT 1 FROM field_sessions fs_newer WHERE fs_newer.inspection_id = i.id AND fs_newer.created_at > fs.created_at)) "
+              + "ORDER BY i.planned_end_at ASC NULLS LAST LIMIT 4";
+      for (Map<String, Object> r : jdbcTemplate.queryForList(overdueSql)) {
+        items.add(
+            new ActionItemDto(
+                "RESCHEDULE",
+                (String) r.get("asset_name"),
+                (String) r.get("asset_code"),
+                text(vi, "Quá hạn — chưa bắt đầu", "Overdue — not started"),
+                "OVERDUE",
+                "negative",
+                "/manager/inspections/" + r.get("id")));
+      }
+
+      String declinedSql =
+          "SELECT i.id, a.name AS asset_name, a.asset_code "
+              + "FROM inspections i JOIN assets a ON i.asset_id = a.id "
+              + "WHERE i.status IN ('SCHEDULED', 'FIELD_COMPLETED') AND i.assignment_status = 'DECLINED' "
+              + "ORDER BY i.declined_at DESC NULLS LAST LIMIT 4";
+      for (Map<String, Object> r : jdbcTemplate.queryForList(declinedSql)) {
+        items.add(
+            new ActionItemDto(
+                "RESCHEDULE",
+                (String) r.get("asset_name"),
+                (String) r.get("asset_code"),
+                text(vi, "Từ chối — cần phân công lại", "Declined — reassign"),
+                "REASSIGN_REQUIRED",
+                "negative",
+                "/manager/inspections/" + r.get("id")));
       }
 
       String abortedSql =

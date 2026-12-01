@@ -276,12 +276,12 @@ public class InspectionNotificationService {
     if (inspectionId == null) {
       return;
     }
-    String title = "Inspection overdue (no flight session started)";
+    String title = NotificationText.bilingual("Đợt kiểm tra quá hạn", "Inspection overdue");
+    String when = plannedEndAt != null ? " (" + formatScheduleTime(plannedEndAt) + ")" : "";
     String body =
-        formatInspectionRef(inspectionId)
-            + " passed its scheduled window"
-            + (plannedEndAt != null ? " (" + formatScheduleTime(plannedEndAt) + ")" : "")
-            + " without a started field session. Please follow up or reassign.";
+        NotificationText.bilingual(
+            formatInspectionRef(inspectionId) + " đã quá khung giờ" + when + ".",
+            formatInspectionRef(inspectionId) + " passed window" + when + ".");
     notifyInspectionManager(
         inspectionId,
         "INSPECTION_OVERDUE",

@@ -29,14 +29,25 @@ public class NotificationController {
     this.notificationService = notificationService;
   }
 
+  public ApiResponse<NotificationPageResponse> list(
+      Jwt jwt, int page, int pageSize, boolean unreadOnly) {
+    return list(jwt, page, pageSize, unreadOnly, null);
+  }
+
   @GetMapping
   @PreAuthorize("isAuthenticated()")
   public ApiResponse<NotificationPageResponse> list(
       @AuthenticationPrincipal Jwt jwt,
       @RequestParam(defaultValue = "1") int page,
       @RequestParam(defaultValue = "20") int pageSize,
-      @RequestParam(defaultValue = "false") boolean unreadOnly) {
-    return ApiResponse.success(notificationService.list(subject(jwt), page, pageSize, unreadOnly));
+      @RequestParam(defaultValue = "false") boolean unreadOnly,
+      @RequestParam(required = false) String category) {
+    UUID userId = subject(jwt);
+    if (category == null || category.isBlank()) {
+      return ApiResponse.success(notificationService.list(userId, page, pageSize, unreadOnly));
+    }
+    return ApiResponse.success(
+        notificationService.list(userId, page, pageSize, unreadOnly, category));
   }
 
   @GetMapping("/unread-count")

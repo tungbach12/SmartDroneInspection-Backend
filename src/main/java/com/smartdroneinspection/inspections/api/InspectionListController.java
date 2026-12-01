@@ -64,9 +64,10 @@ public class InspectionListController {
   public ApiResponse<InspectionPageResponse> list(
       @AuthenticationPrincipal Jwt jwt,
       @RequestParam(defaultValue = "1") int page,
-      @RequestParam(defaultValue = "20") int pageSize) {
+      @RequestParam(defaultValue = "20") int pageSize,
+      @RequestParam(required = false) String status) {
     return ApiResponse.success(
-        inspectionList.list(UUID.fromString(jwt.getSubject()), page, pageSize));
+        inspectionList.list(UUID.fromString(jwt.getSubject()), page, pageSize, status));
   }
 
   /**

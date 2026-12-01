@@ -27,6 +27,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.http.HttpStatus;
 
 class NotificationServiceTest {
@@ -247,5 +249,40 @@ class NotificationServiceTest {
 
     assertThat(response.updatedCount()).isEqualTo(6);
     verify(notificationRepository).markAllReadByRecipientUserId(any(), any());
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void listWithCategoryQueriesSpecificationAndRejectsUnknownCategory() {
+    UUID userId = UUID.randomUUID();
+    ActiveUser user = new ActiveUser(userId, Set.of("MANAGER"), "Manager Test");
+    when(userAccess.findActiveUser(userId)).thenReturn(Optional.of(user));
+
+    Notification overdue =
+        new Notification(
+            userId,
+            "INSPECTION_OVERDUE",
+            NotificationChannel.IN_APP,
+            "Inspection overdue",
+            "Passed window",
+            "/manager/inspections/1");
+    PageRequest expectedPage = PageRequest.of(0, 20, Sort.by(Sort.Order.desc("createdAt")));
+    when(notificationRepository.findAll(
+            any(Specification.class), org.mockito.ArgumentMatchers.eq(expectedPage)))
+        .thenReturn(new PageImpl<>(List.of(overdue), expectedPage, 1));
+
+    NotificationPageResponse response = notificationService.list(userId, 1, 20, false, "WARNING");
+
+    assertThat(response.items()).hasSize(1);
+    assertThat(response.items().get(0).eventType()).isEqualTo("INSPECTION_OVERDUE");
+
+    assertThatThrownBy(() -> notificationService.list(userId, 1, 20, false, "BOGUS"))
+        .isInstanceOf(BusinessException.class)
+        .satisfies(
+            ex -> {
+              BusinessException be = (BusinessException) ex;
+              assertThat(be.status()).isEqualTo(HttpStatus.BAD_REQUEST);
+              assertThat(be.code()).isEqualTo("INVALID_NOTIFICATION_CATEGORY");
+            });
   }
 }
