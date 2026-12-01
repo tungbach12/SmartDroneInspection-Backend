@@ -227,35 +227,20 @@ class InspectionFinanceApiIntegrationTest {
             put("/api/v1/contracts/admin/finance-settings")
                 .with(principal(adminUserId, "ADMIN"))
                 .contentType(MediaType.APPLICATION_JSON)
-                .content(
-                    objectMapper.writeValueAsString(
-                        Map.of("commissionRate", 150.00, "vatRate", 10.00, "tncnRate", 10.00))))
+                .content(objectMapper.writeValueAsString(Map.of("commissionRate", 150.00))))
         .andExpect(status().isBadRequest());
 
-    // 1.4 Admin configures valid rates: 15% commission, 10% VAT, 10% TNCN
+    // 1.4 Admin configures valid rate: 15% commission (deposit rate defaults to 30%)
     mockMvc
         .perform(
             put("/api/v1/contracts/admin/finance-settings")
                 .with(principal(adminUserId, "ADMIN"))
                 .contentType(MediaType.APPLICATION_JSON)
-                .content(
-                    objectMapper.writeValueAsString(
-                        Map.of(
-                            "commissionRate",
-                            15.00,
-                            "vatRate",
-                            10.00,
-                            "tncnRate",
-                            10.00,
-                            "tncnThresholdAmount",
-                            2000000.00))))
+                .content(objectMapper.writeValueAsString(Map.of("commissionRate", 15.00))))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.data.configured").value(true))
         .andExpect(jsonPath("$.data.commissionRate").value(15.00))
-        .andExpect(jsonPath("$.data.vatRate").value(10.00))
-        .andExpect(jsonPath("$.data.tncnRate").value(10.00))
-        .andExpect(jsonPath("$.data.tncnThresholdAmount").value(2000000.00))
-        .andExpect(jsonPath("$.data.accountingDisclaimer").isNotEmpty());
+        .andExpect(jsonPath("$.data.depositRate").value(30.00));
 
     // -------------------------------------------------------------------------
     // Phase 2: Service Request, VND Quote, Acceptance, and Contract Attachment Gate
@@ -331,15 +316,11 @@ class InspectionFinanceApiIntegrationTest {
         occurrences.findByRequestIdOrderByOccurrenceIndexAsc(requestId).getFirst();
     UUID occurrenceId = occurrence.getId();
 
-    // Verify financial snapshot on occurrence
+    // Verify financial snapshot on occurrence (Commission-only: 15% of 11,000,000 = 1,650,000)
     assertThat(occurrence.getCurrency()).isEqualTo("VND");
     assertThat(occurrence.getTotalPrice()).isEqualByComparingTo("11000000.00");
-    assertThat(occurrence.getServiceBaseAmount()).isEqualByComparingTo("10000000.00");
-    assertThat(occurrence.getVatAmount()).isEqualByComparingTo("1000000.00");
-    assertThat(occurrence.getCommissionAmount()).isEqualByComparingTo("1500000.00");
-    assertThat(occurrence.getInspectorGrossPayout()).isEqualByComparingTo("8500000.00");
-    assertThat(occurrence.getTncnAmount()).isEqualByComparingTo("850000.00");
-    assertThat(occurrence.getInspectorNetPayout()).isEqualByComparingTo("7650000.00");
+    assertThat(occurrence.getCommissionAmount()).isEqualByComparingTo("1650000.00");
+    assertThat(occurrence.getInspectorNetPayout()).isEqualByComparingTo("9350000.00");
     assertThat(occurrence.getPaymentStatus()).isEqualTo(OccurrencePaymentStatus.PENDING);
     assertThat(occurrence.getPayoutStatus()).isEqualTo(OccurrencePayoutStatus.PENDING);
 
@@ -685,7 +666,7 @@ class InspectionFinanceApiIntegrationTest {
                 .with(principal(managerUserId, "MANAGER")))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.data.summary.transactionCount").value(1))
-        .andExpect(jsonPath("$.data.summary.pendingInspectorPayout").value(7650000.00))
+        .andExpect(jsonPath("$.data.summary.pendingInspectorPayout").value(9350000.00))
         .andExpect(jsonPath("$.data.content[0].occurrenceId").value(occurrenceId.toString()))
         .andExpect(jsonPath("$.data.content[0].payoutStatus").value("ELIGIBLE"));
 
@@ -789,7 +770,7 @@ class InspectionFinanceApiIntegrationTest {
     // Phase 5: Scoped Financial Views & Snapshot Immutability
     // -------------------------------------------------------------------------
 
-    // 5.1 Customer financial view: internal commission, inspector tax base, and payout are masked
+    // 5.1 Customer financial view: internal commission and payout are masked
     mockMvc
         .perform(
             get(
@@ -799,8 +780,6 @@ class InspectionFinanceApiIntegrationTest {
                 .with(principal(customerUserId, "CUSTOMER")))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.data.totalPrice").value(11000000.00))
-        .andExpect(jsonPath("$.data.serviceBaseAmount").value(10000000.00))
-        .andExpect(jsonPath("$.data.vatAmount").value(1000000.00))
         .andExpect(jsonPath("$.data.paymentStatus").value("PAID"))
         .andExpect(jsonPath("$.data.invoice.totalPrice").value(11000000.00))
         .andExpect(jsonPath("$.data.payment.status").value("PAID"))
@@ -809,12 +788,10 @@ class InspectionFinanceApiIntegrationTest {
         .andExpect(jsonPath("$.data.payout").doesNotExist())
         .andExpect(jsonPath("$.data.commissionRate").doesNotExist())
         .andExpect(jsonPath("$.data.commissionAmount").doesNotExist())
-        .andExpect(jsonPath("$.data.inspectorGrossPayout").doesNotExist())
         .andExpect(jsonPath("$.data.inspectorNetPayout").doesNotExist())
         .andExpect(jsonPath("$.data.payoutStatus").doesNotExist());
 
-    // 5.2 Inspector financial view: sees order price, platform commission, gross compensation, TNCN
-    // withheld, net payout
+    // 5.2 Inspector financial view: sees order price, platform commission, and net payout
     mockMvc
         .perform(
             get(
@@ -825,11 +802,8 @@ class InspectionFinanceApiIntegrationTest {
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.data.totalPrice").value(11000000.00))
         .andExpect(jsonPath("$.data.commissionRate").value(15.00))
-        .andExpect(jsonPath("$.data.commissionAmount").value(1500000.00))
-        .andExpect(jsonPath("$.data.inspectorGrossPayout").value(8500000.00))
-        .andExpect(jsonPath("$.data.tncnRate").value(10.00))
-        .andExpect(jsonPath("$.data.tncnAmount").value(850000.00))
-        .andExpect(jsonPath("$.data.inspectorNetPayout").value(7650000.00))
+        .andExpect(jsonPath("$.data.commissionAmount").value(1650000.00))
+        .andExpect(jsonPath("$.data.inspectorNetPayout").value(9350000.00))
         .andExpect(jsonPath("$.data.payoutStatus").value("PAID"))
         .andExpect(jsonPath("$.data.invoice.totalPrice").value(11000000.00))
         .andExpect(jsonPath("$.data.payment.status").value("PAID"))
@@ -848,12 +822,8 @@ class InspectionFinanceApiIntegrationTest {
                 .with(principal(managerUserId, "MANAGER")))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.data.totalPrice").value(11000000.00))
-        .andExpect(jsonPath("$.data.serviceBaseAmount").value(10000000.00))
-        .andExpect(jsonPath("$.data.vatAmount").value(1000000.00))
-        .andExpect(jsonPath("$.data.commissionAmount").value(1500000.00))
-        .andExpect(jsonPath("$.data.inspectorGrossPayout").value(8500000.00))
-        .andExpect(jsonPath("$.data.tncnAmount").value(850000.00))
-        .andExpect(jsonPath("$.data.inspectorNetPayout").value(7650000.00))
+        .andExpect(jsonPath("$.data.commissionAmount").value(1650000.00))
+        .andExpect(jsonPath("$.data.inspectorNetPayout").value(9350000.00))
         .andExpect(jsonPath("$.data.paymentStatus").value("PAID"))
         .andExpect(jsonPath("$.data.payoutStatus").value("PAID"))
         .andExpect(jsonPath("$.data.invoice.totalPrice").value(11000000.00))
@@ -871,9 +841,7 @@ class InspectionFinanceApiIntegrationTest {
             put("/api/v1/contracts/admin/finance-settings")
                 .with(principal(adminUserId, "ADMIN"))
                 .contentType(MediaType.APPLICATION_JSON)
-                .content(
-                    objectMapper.writeValueAsString(
-                        Map.of("commissionRate", 25.00, "vatRate", 8.00, "tncnRate", 20.00))))
+                .content(objectMapper.writeValueAsString(Map.of("commissionRate", 25.00))))
         .andExpect(status().isOk());
 
     // Occurrence snapshots remain completely unchanged!
@@ -886,10 +854,8 @@ class InspectionFinanceApiIntegrationTest {
                 .with(principal(managerUserId, "MANAGER")))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.data.commissionRate").value(15.00))
-        .andExpect(jsonPath("$.data.commissionAmount").value(1500000.00))
-        .andExpect(jsonPath("$.data.vatRate").value(10.00))
-        .andExpect(jsonPath("$.data.vatAmount").value(1000000.00))
-        .andExpect(jsonPath("$.data.inspectorNetPayout").value(7650000.00));
+        .andExpect(jsonPath("$.data.commissionAmount").value(1650000.00))
+        .andExpect(jsonPath("$.data.inspectorNetPayout").value(9350000.00));
   }
 
   private UUID createPlatformUser(UserRole role, String email, String fullName) {

@@ -353,8 +353,6 @@ public class ServicePayment {
       ServiceRefund refund,
       BigDecimal inspectorPayoutReduction,
       BigDecimal platformCommissionAdjustment,
-      BigDecimal vatAdjustment,
-      BigDecimal tncnAdjustment,
       BigDecimal platformAbsorbedAmount,
       String externalReference,
       UUID actorId,
@@ -364,8 +362,6 @@ public class ServicePayment {
     refund.completeExternalTransfer(
         inspectorPayoutReduction,
         platformCommissionAdjustment,
-        vatAdjustment,
-        tncnAdjustment,
         platformAbsorbedAmount,
         externalReference,
         actorId);
@@ -386,8 +382,6 @@ public class ServicePayment {
       ServiceRefund refund,
       BigDecimal inspectorPayoutReduction,
       BigDecimal platformCommissionAdjustment,
-      BigDecimal vatAdjustment,
-      BigDecimal tncnAdjustment,
       BigDecimal platformAbsorbedAmount,
       UUID managerId,
       String reconciliationReference,
@@ -401,8 +395,6 @@ public class ServicePayment {
     refund.reconcileAllocation(
         inspectorPayoutReduction,
         platformCommissionAdjustment,
-        vatAdjustment,
-        tncnAdjustment,
         platformAbsorbedAmount,
         managerId,
         reconciliationReference,

@@ -1608,14 +1608,9 @@ public class ContractWorkflowService
                         : Optional.empty();
                 if (currentSettings.isPresent() && currentSettings.get().isFullyConfigured()) {
                   InspectionFinanceSettings s = currentSettings.get();
-                  occurrence.snapshotFinance(
-                      price,
-                      s.getVatRate(),
-                      s.getCommissionRate(),
-                      s.getTncnRate(),
-                      s.getTncnThresholdAmount());
+                  occurrence.snapshotFinance(price, s.getCommissionRate());
                 } else {
-                  occurrence.snapshotFinance(price, null, null, null);
+                  occurrence.snapshotFinance(price, null);
                 }
               });
     }
@@ -1928,8 +1923,6 @@ public class ContractWorkflowService
           refundId,
           input.inspectorPayoutReduction(),
           input.platformCommissionAdjustment(),
-          input.vatAdjustment(),
-          input.tncnAdjustment(),
           input.platformAbsorbedAmount(),
           input.externalReference(),
           manager.id(),
@@ -2009,8 +2002,6 @@ public class ContractWorkflowService
           input.platformAbsorbedPlanAmount(),
           input.inspectorPayoutReduction(),
           input.platformCommissionAdjustment(),
-          input.vatAdjustment(),
-          input.tncnAdjustment(),
           input.platformAbsorbedAmount(),
           manager.id(),
           input.reconciliationReference(),
@@ -2305,25 +2296,68 @@ public class ContractWorkflowService
             .toList();
     List<ContractDepositHistoryItemResponse> contractDeposits =
         customer && requests != null
-            ? requests
-                .findByOwnerCustomerIdAndDepositStatusOrderByDepositConfirmedAtDesc(
-                    actor.ownerCustomerId(), ServiceRequest.DepositStatus.PAID)
-                .stream()
-                .filter(
-                    req -> req.getDepositAmount() != null && req.getDepositAmount().signum() > 0)
-                .map(
-                    req -> {
-                      String assetName =
-                          req.getAssetId() != null && assets != null
-                              ? assets.findById(req.getAssetId()).map(Asset::getName).orElse(null)
-                              : null;
-                      return ContractDepositHistoryItemResponse.from(
-                          req, assetName, actor.fullName());
-                    })
-                .toList()
+            ? buildContractDepositHistoryItems(
+                requests.findByOwnerCustomerIdAndDepositStatusOrderByDepositConfirmedAtDesc(
+                    actor.ownerCustomerId(), ServiceRequest.DepositStatus.PAID),
+                new HashMap<>(),
+                ignored -> actor.fullName())
             : List.of();
     return FinanceHistoryPageResponse.of(
         content, result.getTotalElements(), page, size, contractDeposits);
+  }
+
+  private List<ContractDepositHistoryItemResponse> buildContractDepositHistoryItems(
+      List<ServiceRequest> depositRequests,
+      Map<UUID, String> assetNameCache,
+      java.util.function.Function<ServiceRequest, String> customerNameResolver) {
+    if (depositRequests == null || depositRequests.isEmpty()) {
+      return List.of();
+    }
+    return depositRequests.stream()
+        .filter(req -> req.getDepositAmount() != null && req.getDepositAmount().signum() > 0)
+        .map(
+            req -> {
+              UUID assetId = req.getAssetId();
+              String assetName =
+                  assetId != null && assets != null
+                      ? assetNameCache.computeIfAbsent(
+                          assetId, id -> assets.findById(id).map(Asset::getName).orElse(null))
+                      : null;
+              List<ServiceRequestOccurrence> reqOccurrences =
+                  occurrences != null && req.getId() != null
+                      ? occurrences.findByRequestIdOrderByOccurrenceIndexAsc(req.getId())
+                      : List.of();
+              ServiceRequestQuote quote =
+                  quotes != null && req.getId() != null
+                      ? quotes.findByRequestId(req.getId()).orElse(null)
+                      : null;
+              BigDecimal contractTotal = computeTotalContractAmount(req, reqOccurrences, quote);
+              int occurrenceCount = resolveDepositOccurrenceCount(req, reqOccurrences);
+              return ContractDepositHistoryItemResponse.from(
+                  req,
+                  assetName,
+                  customerNameResolver.apply(req),
+                  contractTotal != null && contractTotal.signum() > 0 ? contractTotal : null,
+                  occurrenceCount);
+            })
+        .toList();
+  }
+
+  private int resolveDepositOccurrenceCount(
+      ServiceRequest request, List<ServiceRequestOccurrence> requestOccurrences) {
+    if (requestOccurrences != null && !requestOccurrences.isEmpty()) {
+      long activeCount =
+          requestOccurrences.stream()
+              .filter(occ -> occ.getStatus() != ServiceRequestOccurrence.OccurrenceStatus.CANCELLED)
+              .count();
+      if (activeCount > 0) {
+        return (int) activeCount;
+      }
+    }
+    if (request.getRequestType() == RequestType.RECURRING && request.getOccurrenceCount() != null) {
+      return Math.max(1, request.getOccurrenceCount());
+    }
+    return 1;
   }
 
   @Transactional(readOnly = true)
@@ -2373,8 +2407,6 @@ public class ContractWorkflowService
         payoutsScope
             ? occurrences.findAllPayoutTrackableForManager()
             : occurrences.findAllPaidForManager();
-    ManagerFinanceHistoryResponse.ManagerFinanceSummary summary =
-        ManagerFinanceHistoryResponse.summarize(allRecords);
 
     var pageable = org.springframework.data.domain.PageRequest.of(page, size);
     var pageResult =
@@ -2435,31 +2467,20 @@ public class ContractWorkflowService
     if (!payoutsScope) {
       if (requests != null) {
         contractDeposits =
-            requests
-                .findByDepositStatusOrderByDepositConfirmedAtDesc(ServiceRequest.DepositStatus.PAID)
-                .stream()
-                .filter(
-                    req -> req.getDepositAmount() != null && req.getDepositAmount().signum() > 0)
-                .map(
-                    req -> {
-                      UUID assetId = req.getAssetId();
-                      String assetName =
-                          assetId != null && assets != null
-                              ? assetNameCache.computeIfAbsent(
-                                  assetId,
-                                  id -> assets.findById(id).map(Asset::getName).orElse(null))
-                              : null;
-                      UUID customerId = req.getOwnerCustomerId();
-                      UserAccess.ActiveUser customer =
-                          customerId != null
-                              ? customerCache
-                                  .computeIfAbsent(customerId, users::findActiveUser)
-                                  .orElse(null)
-                              : null;
-                      return ContractDepositHistoryItemResponse.from(
-                          req, assetName, customer != null ? customer.fullName() : null);
-                    })
-                .toList();
+            buildContractDepositHistoryItems(
+                requests.findByDepositStatusOrderByDepositConfirmedAtDesc(
+                    ServiceRequest.DepositStatus.PAID),
+                assetNameCache,
+                req -> {
+                  UUID customerId = req.getOwnerCustomerId();
+                  UserAccess.ActiveUser customer =
+                      customerId != null
+                          ? customerCache
+                              .computeIfAbsent(customerId, users::findActiveUser)
+                              .orElse(null)
+                          : null;
+                  return customer != null ? customer.fullName() : null;
+                });
       }
       customerCache.forEach(
           (id, customer) ->
@@ -2468,6 +2489,8 @@ public class ContractWorkflowService
                   .filter(url -> !url.isBlank())
                   .ifPresent(url -> customerAvatarUrls.put(id, url)));
     }
+    ManagerFinanceHistoryResponse.ManagerFinanceSummary summary =
+        ManagerFinanceHistoryResponse.summarize(allRecords, contractDeposits);
     return new ManagerFinanceHistoryResponse(
         summary,
         content,
@@ -2492,110 +2515,6 @@ public class ContractWorkflowService
             ? users.findInspectorPayoutBankDetails(occurrence.getInspectorId()).orElse(null)
             : null;
     return OccurrenceFinanceResponse.forManager(occurrence, requireReceivables(), bankDetails);
-  }
-
-  /** Customer creates a Sepay VietQR code for the 30% upfront deposit before dispatch. */
-  @Transactional
-  public SepayPaymentLinkResponse createDepositSepayLink(
-      UUID actorId, UUID requestId, UUID occurrenceId) {
-    UserAccess.ActiveUser actor = requireActor(actorId, null);
-    ServiceRequest request = requireRequestForActor(actor, requestId);
-    if (actor.hasRole(Roles.ADMIN)) {
-      throw forbidden();
-    }
-    if (actor.hasRole(Roles.MANAGER)) {
-      requireAssignedManager(request, actor);
-    } else if (!actor.hasRole(Roles.CUSTOMER)
-        || actor.ownerCustomerId() == null
-        || !actor.ownerCustomerId().equals(request.getOwnerCustomerId())) {
-      throw forbidden();
-    }
-    ServiceRequestOccurrence occurrence =
-        occurrences
-            .findWithLockById(occurrenceId)
-            .filter(value -> requestId.equals(value.getRequestId()))
-            .orElseThrow(
-                () ->
-                    failure(HttpStatus.NOT_FOUND, "OCCURRENCE_NOT_FOUND", "Occurrence not found"));
-    if (occurrence.isDepositPaid()) {
-      long existingCode =
-          occurrence.getDepositOrderCode() != null ? occurrence.getDepositOrderCode() : 0L;
-      long paidDeposit =
-          occurrence.getDepositAmount() != null ? occurrence.getDepositAmount().longValue() : 0L;
-      return new SepayPaymentLinkResponse(
-          existingCode, null, "SDIDEP" + existingCode, paidDeposit, String.valueOf(existingCode));
-    }
-    long depositVnd = toGatewayAmountVnd(occurrence.getDepositAmount());
-    long orderCode =
-        occurrence.getDepositOrderCode() != null && occurrence.getDepositOrderCode() > 0
-            ? occurrence.getDepositOrderCode()
-            : generateUniqueGatewayOrderCode();
-    String description = "SDI DEP OCC " + occurrence.getOccurrenceIndex();
-    SepayGateway.SepayPaymentLink link =
-        sepayGateway.createPaymentLink(orderCode, depositVnd, description, null, null, null);
-    occurrence.assignDepositSepayOrder(orderCode);
-    occurrences.saveAndFlush(occurrence);
-    return new SepayPaymentLinkResponse(
-        orderCode, link.checkoutUrl(), link.qrCode(), depositVnd, link.paymentLinkId());
-  }
-
-  /** Mock-confirms the 30% upfront deposit for Customer/Manager demo walkthroughs. */
-  @Transactional
-  public ServiceRequestResponse mockConfirmDepositSepay(
-      UUID actorId, UUID requestId, UUID occurrenceId) {
-    UserAccess.ActiveUser actor = requireActor(actorId, null);
-    ServiceRequest request = requireRequestForActor(actor, requestId);
-    if (actor.hasRole(Roles.ADMIN)) {
-      throw forbidden();
-    }
-    if (actor.hasRole(Roles.MANAGER)) {
-      requireAssignedManager(request, actor);
-    } else if (!actor.hasRole(Roles.CUSTOMER)
-        || actor.ownerCustomerId() == null
-        || !actor.ownerCustomerId().equals(request.getOwnerCustomerId())) {
-      throw forbidden();
-    }
-    ServiceRequestOccurrence occurrence =
-        occurrences
-            .findWithLockById(occurrenceId)
-            .filter(value -> requestId.equals(value.getRequestId()))
-            .orElseThrow(
-                () ->
-                    failure(HttpStatus.NOT_FOUND, "OCCURRENCE_NOT_FOUND", "Occurrence not found"));
-    if (!occurrence.isDepositPaid()) {
-      long orderCode =
-          occurrence.getDepositOrderCode() != null && occurrence.getDepositOrderCode() > 0
-              ? occurrence.getDepositOrderCode()
-              : generateUniqueGatewayOrderCode();
-      occurrence.assignDepositSepayOrder(orderCode);
-      occurrence.confirmDeposit("SEPAY-DEP-MOCK-" + orderCode, "SEPAY", Instant.now());
-      occurrences.saveAndFlush(occurrence);
-    }
-    return actor.hasRole(Roles.CUSTOMER) && !actor.hasRole(Roles.MANAGER)
-        ? toResponse(request).forCustomer()
-        : toResponse(request);
-  }
-
-  /** Manager manually confirms an external 30% deposit transfer. */
-  @Transactional
-  public ServiceRequestResponse confirmOccurrenceDeposit(
-      UUID actorId, UUID requestId, UUID occurrenceId, String reference) {
-    UserAccess.ActiveUser manager = requireActor(actorId, Mf2ActorPolicy.ActorKind.MANAGER);
-    ServiceRequest request = requireRequestForManagerLocked(manager, requestId);
-    ServiceRequestOccurrence occurrence =
-        occurrences
-            .findWithLockById(occurrenceId)
-            .filter(value -> requestId.equals(value.getRequestId()))
-            .orElseThrow(
-                () ->
-                    failure(HttpStatus.NOT_FOUND, "OCCURRENCE_NOT_FOUND", "Occurrence not found"));
-    String ref =
-        reference != null && !reference.isBlank()
-            ? reference.trim()
-            : ("DEP-WIRE-" + occurrence.getOccurrenceIndex());
-    occurrence.confirmDeposit(ref, "MANUAL_WIRE", Instant.now());
-    occurrences.saveAndFlush(occurrence);
-    return toResponse(request);
   }
 
   private void markPayoutEligibleAfterCustomerPayment(ServiceRequestOccurrence occurrence) {
@@ -2692,35 +2611,11 @@ public class ContractWorkflowService
   }
 
   /**
-   * Webhook applies verified Sepay online payment to a contract deposit or occurrence (30% deposit
-   * or final balance).
+   * Webhook applies verified Sepay online payment to a contract deposit (30%) or occurrence final
+   * balance (remaining 70%).
    */
   @Transactional
   public void applySepayWebhookPayment(long orderCode, long amount, String reference) {
-    Optional<ServiceRequestOccurrence> depositMatch =
-        occurrences.findWithLockByDepositOrderCode(orderCode);
-    if (depositMatch.isPresent()) {
-      ServiceRequestOccurrence occ = depositMatch.get();
-      if (occ.isDepositPaid()) {
-        return;
-      }
-      java.math.BigDecimal expectedDeposit = occ.getDepositAmount();
-      if (expectedDeposit == null
-          || expectedDeposit.compareTo(java.math.BigDecimal.valueOf(amount)) != 0) {
-        throw failure(
-            HttpStatus.BAD_REQUEST,
-            "PAYMENT_AMOUNT_MISMATCH",
-            "Deposit amount " + amount + " does not match expected 30% deposit " + expectedDeposit);
-      }
-      String depRef =
-          (reference != null && !reference.isBlank())
-              ? reference.trim()
-              : ("SEPAY-DEP-" + orderCode);
-      occ.confirmDeposit(depRef, "SEPAY", Instant.now());
-      occurrences.saveAndFlush(occ);
-      return;
-    }
-
     Optional<ServiceRequestOccurrence> occOpt =
         occurrences.findWithLockByGatewayOrderCode(orderCode);
     if (occOpt.isEmpty()) {
@@ -3975,15 +3870,8 @@ public class ContractWorkflowService
     Long amount =
         occurrence.getTotalPrice() != null ? occurrence.getTotalPrice().longValue() : null;
 
-    java.math.BigDecimal serviceBase = occurrence.getServiceBaseAmount();
-    java.math.BigDecimal vatRate = occurrence.getVatRate();
-    java.math.BigDecimal vatAmount = occurrence.getVatAmount();
     java.math.BigDecimal commRate = occurrence.getCommissionRate();
     java.math.BigDecimal commAmount = occurrence.getCommissionAmount();
-    java.math.BigDecimal grossPayout = occurrence.getInspectorGrossPayout();
-    java.math.BigDecimal tncnRate = occurrence.getTncnRate();
-    java.math.BigDecimal tncnThresholdAmount = occurrence.getTncnThresholdAmount();
-    java.math.BigDecimal tncnAmount = occurrence.getTncnAmount();
     java.math.BigDecimal netPayout = occurrence.getInspectorNetPayout();
 
     if (occurrence.getTotalPrice() != null
@@ -3995,20 +3883,9 @@ public class ContractWorkflowService
         InspectionFinanceSettings s = current.get();
         InspectionFinanceCalculator.FinanceCalculation calc =
             InspectionFinanceCalculator.calculate(
-                occurrence.getTotalPrice(),
-                s.getVatRate(),
-                s.getCommissionRate(),
-                s.getTncnRate(),
-                s.getTncnThresholdAmount());
-        serviceBase = calc.serviceBaseAmount();
-        vatRate = calc.vatRate();
-        vatAmount = calc.vatAmount();
+                occurrence.getTotalPrice(), s.getCommissionRate());
         commRate = calc.commissionRate();
         commAmount = calc.commissionAmount();
-        grossPayout = calc.inspectorGrossPayout();
-        tncnRate = calc.tncnRate();
-        tncnThresholdAmount = calc.tncnThresholdAmount();
-        tncnAmount = calc.tncnAmount();
         netPayout = calc.inspectorNetPayout();
       }
     }
@@ -4020,14 +3897,8 @@ public class ContractWorkflowService
         orderCode,
         amount,
         checkoutUrl,
-        serviceBase,
-        vatRate,
-        vatAmount,
         includeInternalFinance ? commRate : null,
         includeInternalFinance ? commAmount : null,
-        includeInternalFinance ? grossPayout : null,
-        includeInternalFinance ? tncnRate : null,
-        includeInternalFinance ? tncnAmount : null,
         includeInternalFinance ? netPayout : null,
         includeInternalFinance && occurrence.getPayoutStatus() != null
             ? occurrence.getPayoutStatus().name()
@@ -4041,7 +3912,6 @@ public class ContractWorkflowService
         includeInternalFinance && bankDetails != null ? bankDetails.accountNumber() : null,
         includeInternalFinance && bankDetails != null ? bankDetails.accountHolder() : null,
         includeInternalFinance && bankDetails != null ? bankDetails.bankBranch() : null,
-        includeInternalFinance ? tncnThresholdAmount : null,
         includeInternalFinance && occurrence.isPayoutHeldForRefund(),
         occurrence.getDepositRate(),
         occurrence.getDepositAmount(),
@@ -4118,14 +3988,9 @@ public class ContractWorkflowService
       if (quote.getEffectivePrice() != null) {
         if (currentSettings.isPresent() && currentSettings.get().isFullyConfigured()) {
           InspectionFinanceSettings s = currentSettings.get();
-          occurrence.snapshotFinance(
-              quote.getEffectivePrice(),
-              s.getVatRate(),
-              s.getCommissionRate(),
-              s.getTncnRate(),
-              s.getTncnThresholdAmount());
+          occurrence.snapshotFinance(quote.getEffectivePrice(), s.getCommissionRate());
         } else {
-          occurrence.snapshotFinance(quote.getEffectivePrice(), null, null, null);
+          occurrence.snapshotFinance(quote.getEffectivePrice(), null);
         }
       }
       occurrences.save(occurrence);

@@ -29,8 +29,8 @@ class OccurrenceFinanceResponseTest {
 
     assertThat(response.occurrenceId()).isEqualTo(fixture.occurrence().getId());
     assertThat(response.currency()).isEqualTo("VND");
-    assertThat(response.commissionAmount()).isNotNull();
-    assertThat(response.inspectorNetPayout()).isNotNull();
+    assertThat(response.commissionAmount()).isEqualByComparingTo("150000.00");
+    assertThat(response.inspectorNetPayout()).isEqualByComparingTo("850000.00");
     assertThat(response.paymentStatus())
         .isEqualTo(ServiceRequestOccurrence.OccurrencePaymentStatus.PAID);
     assertThat(response.payoutStatus())
@@ -39,14 +39,13 @@ class OccurrenceFinanceResponseTest {
     assertThat(response.refunds().getFirst().status()).isEqualTo("COMPLETED");
     assertThat(response.inspectorReceivables()).hasSize(1);
     assertThat(response.inspectorReceivables().getFirst().recoveries()).hasSize(1);
-    assertThat(response.accountingDisclaimer()).contains("MVP assumption");
     assertThat(response.invoice().totalPrice()).isEqualByComparingTo(TOTAL);
     assertThat(response.payment().method()).isEqualTo("SEPAY");
     assertThat(response.payout().heldForRefund()).isFalse();
   }
 
   @Test
-  void customerViewMasksInternalCommissionTaxAndPayoutDetails() {
+  void customerViewMasksInternalCommissionAndPayoutDetails() {
     Fixture fixture = paidFixture();
 
     OccurrenceFinanceResponse response =
@@ -57,9 +56,7 @@ class OccurrenceFinanceResponseTest {
     assertThat(response.inspectorNetPayout()).isNull();
     assertThat(response.inspectorReceivables()).isEmpty();
     assertThat(response.payout()).isNull();
-    assertThat(response.accountingDisclaimer()).isNull();
     assertThat(response.invoice().commissionRate()).isNull();
-    assertThat(response.invoice().tncnRate()).isNull();
     assertThat(response.payment().reference()).isNull();
     assertThat(response.refunds()).hasSize(1);
     assertThat(response.refunds().getFirst().requestReference()).isNull();
@@ -72,15 +69,13 @@ class OccurrenceFinanceResponseTest {
     OccurrenceFinanceResponse response =
         OccurrenceFinanceResponse.forInspector(fixture.occurrence());
 
-    assertThat(response.commissionAmount()).isNotNull();
-    assertThat(response.tncnAmount()).isNotNull();
-    assertThat(response.inspectorNetPayout()).isNotNull();
+    assertThat(response.commissionAmount()).isEqualByComparingTo("150000.00");
+    assertThat(response.inspectorNetPayout()).isEqualByComparingTo("850000.00");
     assertThat(response.reportAcceptedByUserId()).isNull();
     assertThat(response.paymentConfirmedByUserId()).isNull();
     assertThat(response.payoutRecordedByUserId()).isNull();
     assertThat(response.inspectorReceivables()).isEmpty();
     assertThat(response.payout()).isNotNull();
-    assertThat(response.accountingDisclaimer()).contains("MVP assumption");
   }
 
   private static Fixture paidFixture() {
@@ -91,8 +86,7 @@ class OccurrenceFinanceResponseTest {
             Instant.parse("2027-01-01T08:00:00Z"),
             Instant.parse("2027-01-01T10:00:00Z"));
     ReflectionTestUtils.setField(occurrence, "id", UUID.randomUUID());
-    occurrence.snapshotFinance(
-        TOTAL, new BigDecimal("10.00"), new BigDecimal("15.00"), new BigDecimal("10.00"));
+    occurrence.snapshotFinance(TOTAL, new BigDecimal("15.00"));
     UUID inspectorId = UUID.randomUUID();
     occurrence.assign(inspectorId, UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID());
     occurrence.acceptReport(UUID.randomUUID(), UUID.randomUUID());
@@ -117,8 +111,6 @@ class OccurrenceFinanceResponseTest {
         new BigDecimal("100.00"),
         BigDecimal.ZERO,
         BigDecimal.ZERO,
-        BigDecimal.ZERO,
-        BigDecimal.ZERO,
         "REFUND-TX-1",
         managerId,
         completionRepository);
@@ -140,18 +132,14 @@ class OccurrenceFinanceResponseTest {
   }
 
   @Test
-  void serviceRequestOccurrenceForCustomerMasksInternalCommissionTncnAndPayout() {
+  void serviceRequestOccurrenceForCustomerMasksInternalCommissionAndPayout() {
     Fixture fixture = paidFixture();
     ServiceRequestOccurrenceResponse masked =
         ServiceRequestOccurrenceResponse.from(fixture.occurrence()).forCustomer();
 
     assertThat(masked.totalPrice()).isEqualByComparingTo(TOTAL);
-    assertThat(masked.vatAmount()).isNotNull();
     assertThat(masked.commissionRate()).isNull();
     assertThat(masked.commissionAmount()).isNull();
-    assertThat(masked.inspectorGrossPayout()).isNull();
-    assertThat(masked.tncnRate()).isNull();
-    assertThat(masked.tncnAmount()).isNull();
     assertThat(masked.inspectorNetPayout()).isNull();
     assertThat(masked.remainingInspectorNetPayout()).isNull();
     assertThat(masked.payoutStatus()).isNull();
@@ -159,7 +147,6 @@ class OccurrenceFinanceResponseTest {
     assertThat(masked.payout()).isNull();
     assertThat(masked.invoice()).isNotNull();
     assertThat(masked.invoice().commissionRate()).isNull();
-    assertThat(masked.invoice().tncnRate()).isNull();
   }
 
   private record Fixture(

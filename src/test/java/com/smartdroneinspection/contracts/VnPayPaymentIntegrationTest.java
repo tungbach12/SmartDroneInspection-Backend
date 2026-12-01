@@ -121,9 +121,7 @@ class VnPayPaymentIntegrationTest {
               put("/api/v1/contracts/admin/finance-settings")
                   .with(principal(adminUserId, "ADMIN"))
                   .contentType(MediaType.APPLICATION_JSON)
-                  .content(
-                      objectMapper.writeValueAsString(
-                          Map.of("commissionRate", 15.00, "vatRate", 10.00, "tncnRate", 10.00))))
+                  .content(objectMapper.writeValueAsString(Map.of("commissionRate", 15.00))))
           .andExpect(status().isOk());
     } catch (Exception ex) {
       throw new RuntimeException(ex);

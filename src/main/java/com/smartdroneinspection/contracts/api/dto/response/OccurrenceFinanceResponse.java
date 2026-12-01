@@ -13,14 +13,8 @@ public record OccurrenceFinanceResponse(
     int occurrenceIndex,
     String currency,
     BigDecimal totalPrice,
-    BigDecimal serviceBaseAmount,
-    BigDecimal vatRate,
-    BigDecimal vatAmount,
     BigDecimal commissionRate,
     BigDecimal commissionAmount,
-    BigDecimal inspectorGrossPayout,
-    BigDecimal tncnRate,
-    BigDecimal tncnAmount,
     BigDecimal inspectorNetPayout,
     Instant reportAcceptedAt,
     UUID reportAcceptedByUserId,
@@ -38,17 +32,12 @@ public record OccurrenceFinanceResponse(
     String payoutReference,
     Instant payoutRecordedAt,
     UUID payoutRecordedByUserId,
-    String accountingDisclaimer,
     ServiceInvoiceSummary invoice,
     ServicePaymentSummary payment,
     InspectorPayoutSummary payout) {
 
   public record ServiceInvoiceSummary(
-      BigDecimal totalPrice,
-      BigDecimal vatRate,
-      BigDecimal commissionRate,
-      BigDecimal tncnRate,
-      Instant reportAcceptedAt) {}
+      BigDecimal totalPrice, BigDecimal commissionRate, Instant reportAcceptedAt) {}
 
   public record ServicePaymentSummary(
       OccurrencePaymentStatus status,
@@ -141,8 +130,6 @@ public record OccurrenceFinanceResponse(
       String cancellationReason,
       BigDecimal inspectorPayoutReduction,
       BigDecimal platformCommissionAdjustment,
-      BigDecimal vatAdjustment,
-      BigDecimal tncnAdjustment,
       BigDecimal platformAbsorbedAmount,
       String reference,
       String reason,
@@ -153,17 +140,10 @@ public record OccurrenceFinanceResponse(
       Instant allocationReconciledAt,
       Instant recordedAt) {}
 
-  private static final String MVP_DISCLAIMER =
-      "MVP assumption: Tax base = Inspector gross payout after platform commission and before TNCN. "
-          + "Configured TNCN rate is applied to this base. Base, rate, and withholding are snapshotted per occurrence. "
-          + "This is a simplified product assumption for MVP and accounting validation, not statutory tax advice.";
-
   private static ServiceInvoiceSummary invoiceSummary(ServiceRequestOccurrence occurrence) {
     return new ServiceInvoiceSummary(
         occurrence.getTotalPrice(),
-        occurrence.getVatRate(),
         occurrence.getCommissionRate(),
-        occurrence.getTncnRate(),
         occurrence.getReportAcceptedAt());
   }
 
@@ -216,8 +196,6 @@ public record OccurrenceFinanceResponse(
                     refund.getCancellationReason(),
                     refund.getInspectorPayoutReduction(),
                     refund.getPlatformCommissionAdjustment(),
-                    refund.getVatAdjustment(),
-                    refund.getTncnAdjustment(),
                     refund.getPlatformAbsorbedAmount(),
                     refund.getReference(),
                     refund.getReason(),
@@ -259,15 +237,13 @@ public record OccurrenceFinanceResponse(
                     null,
                     null,
                     null,
-                    null,
-                    null,
                     refund.getRecordedAt()))
         .toList();
   }
 
   /**
    * Inspector-scoped refund view: only amounts that affect the Inspector payout/receivable.
-   * Platform absorbed amounts, commission/VAT adjustments, actor ids, and reconciliation notes are
+   * Platform absorbed amounts, commission adjustments, actor ids, and reconciliation notes are
    * masked.
    */
   private static java.util.List<RefundSummary> inspectorRefundSummaries(
@@ -299,8 +275,6 @@ public record OccurrenceFinanceResponse(
                     null,
                     null,
                     null,
-                    null,
-                    null,
                     refund.getRecordedAt()))
         .toList();
   }
@@ -311,7 +285,12 @@ public record OccurrenceFinanceResponse(
         occurrence.getGatewayOrderCode(),
         occurrence.getPaymentMethod(),
         occurrence.getPaymentReference(),
-        occurrence.getPaymentConfirmedAt());
+        occurrence.getPaymentConfirmedAt(),
+        occurrence.getDepositRate(),
+        occurrence.getDepositAmount(),
+        occurrence.getBalanceAmount(),
+        occurrence.getDepositStatus(),
+        occurrence.getDepositPaidAt());
   }
 
   private static InspectorPayoutSummary payoutSummary(
@@ -349,14 +328,8 @@ public record OccurrenceFinanceResponse(
         occurrence.getOccurrenceIndex(),
         occurrence.getCurrency(),
         occurrence.getTotalPrice(),
-        occurrence.getServiceBaseAmount(),
-        occurrence.getVatRate(),
-        occurrence.getVatAmount(),
         occurrence.getCommissionRate(),
         occurrence.getCommissionAmount(),
-        occurrence.getInspectorGrossPayout(),
-        occurrence.getTncnRate(),
-        occurrence.getTncnAmount(),
         occurrence.getInspectorNetPayout(),
         occurrence.getReportAcceptedAt(),
         occurrence.getReportAcceptedByUserId(),
@@ -374,16 +347,14 @@ public record OccurrenceFinanceResponse(
         occurrence.getPayoutReference(),
         occurrence.getPayoutRecordedAt(),
         occurrence.getPayoutRecordedByUserId(),
-        MVP_DISCLAIMER,
         invoiceSummary(occurrence),
         paymentSummary(occurrence),
         payoutSummary(occurrence, bankDetails));
   }
 
   /**
-   * Scoped financial view for Customers: shows only inclusive agreed total, pre-VAT base, VAT and
-   * payment status. Internal platform commission, inspector tax base, and payout amounts are
-   * strictly masked.
+   * Scoped financial view for Customers: shows only agreed order total and payment status. Internal
+   * platform commission and inspector payout amounts are strictly masked.
    */
   public static OccurrenceFinanceResponse forCustomer(ServiceRequestOccurrence occurrence) {
     return new OccurrenceFinanceResponse(
@@ -392,12 +363,6 @@ public record OccurrenceFinanceResponse(
         occurrence.getOccurrenceIndex(),
         occurrence.getCurrency(),
         occurrence.getTotalPrice(),
-        occurrence.getServiceBaseAmount(),
-        occurrence.getVatRate(),
-        occurrence.getVatAmount(),
-        null,
-        null,
-        null,
         null,
         null,
         null,
@@ -417,25 +382,25 @@ public record OccurrenceFinanceResponse(
         null,
         null,
         null,
-        null,
         new ServiceInvoiceSummary(
-            occurrence.getTotalPrice(),
-            occurrence.getVatRate(),
-            null,
-            null,
-            occurrence.getReportAcceptedAt()),
+            occurrence.getTotalPrice(), null, occurrence.getReportAcceptedAt()),
         new ServicePaymentSummary(
             occurrence.getPaymentStatus(),
             occurrence.getGatewayOrderCode(),
             occurrence.getPaymentMethod(),
             null,
-            occurrence.getPaymentConfirmedAt()),
+            occurrence.getPaymentConfirmedAt(),
+            occurrence.getDepositRate(),
+            occurrence.getDepositAmount(),
+            occurrence.getBalanceAmount(),
+            occurrence.getDepositStatus(),
+            occurrence.getDepositPaidAt()),
         null);
   }
 
   /**
-   * Scoped financial view for assigned Inspector: shows full order price, platform commission,
-   * Inspector gross compensation, TNCN withholding, net payout, and attributable payout status.
+   * Scoped financial view for assigned Inspector: shows full order price, platform commission, net
+   * payout, and attributable payout status.
    */
   public static OccurrenceFinanceResponse forInspector(ServiceRequestOccurrence occurrence) {
     return forInspector(occurrence, null);
@@ -450,14 +415,8 @@ public record OccurrenceFinanceResponse(
         occurrence.getOccurrenceIndex(),
         occurrence.getCurrency(),
         occurrence.getTotalPrice(),
-        occurrence.getServiceBaseAmount(),
-        occurrence.getVatRate(),
-        occurrence.getVatAmount(),
         occurrence.getCommissionRate(),
         occurrence.getCommissionAmount(),
-        occurrence.getInspectorGrossPayout(),
-        occurrence.getTncnRate(),
-        occurrence.getTncnAmount(),
         occurrence.getInspectorNetPayout(),
         occurrence.getReportAcceptedAt(),
         null,
@@ -475,14 +434,18 @@ public record OccurrenceFinanceResponse(
         occurrence.getPayoutReference(),
         occurrence.getPayoutRecordedAt(),
         null,
-        MVP_DISCLAIMER,
         invoiceSummary(occurrence),
         new ServicePaymentSummary(
             occurrence.getPaymentStatus(),
             occurrence.getGatewayOrderCode(),
             occurrence.getPaymentMethod(),
             null,
-            occurrence.getPaymentConfirmedAt()),
+            occurrence.getPaymentConfirmedAt(),
+            occurrence.getDepositRate(),
+            occurrence.getDepositAmount(),
+            occurrence.getBalanceAmount(),
+            occurrence.getDepositStatus(),
+            occurrence.getDepositPaidAt()),
         payoutSummary(occurrence, bankDetails));
   }
 }

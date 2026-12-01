@@ -126,15 +126,9 @@ class VnPayWebhookAndGatewayTest {
     occurrence.snapshotFinance(
         "VND",
         BigDecimal.valueOf(agreedVnd),
-        BigDecimal.valueOf(4545455),
-        BigDecimal.valueOf(10),
-        BigDecimal.valueOf(454545),
         BigDecimal.valueOf(15),
-        BigDecimal.valueOf(681818),
-        BigDecimal.valueOf(3863637),
-        BigDecimal.valueOf(10),
-        BigDecimal.valueOf(386364),
-        BigDecimal.valueOf(3477273));
+        BigDecimal.valueOf(750000),
+        BigDecimal.valueOf(4250000));
     occurrence.acceptReport(reportVersionId, customerId);
     occurrence.assignVnPayOrder(orderCode);
 
@@ -218,7 +212,7 @@ class VnPayWebhookAndGatewayTest {
         new ServiceRequestOccurrence(requestId, 1, start, start.plus(2, ChronoUnit.HOURS));
     ReflectionTestUtils.setField(occurrence, "id", UUID.randomUUID());
     occurrence.assign(UUID.randomUUID(), UUID.randomUUID(), inspectionId, UUID.randomUUID());
-    occurrence.snapshotFinance(BigDecimal.valueOf(agreedVnd), null, null, null);
+    occurrence.snapshotFinance(BigDecimal.valueOf(agreedVnd), null);
     occurrence.acceptReport(UUID.randomUUID(), UUID.randomUUID());
     occurrence.assignVnPayOrder(orderCode);
 
@@ -263,7 +257,7 @@ class VnPayWebhookAndGatewayTest {
     Instant start = Instant.now().plus(1, ChronoUnit.DAYS);
     ServiceRequestOccurrence occurrence =
         new ServiceRequestOccurrence(UUID.randomUUID(), 1, start, start.plus(2, ChronoUnit.HOURS));
-    occurrence.snapshotFinance(BigDecimal.valueOf(5000000L), null, null, null);
+    occurrence.snapshotFinance(BigDecimal.valueOf(5000000L), null);
     occurrence.acceptReport(UUID.randomUUID(), UUID.randomUUID());
     occurrence.assignVnPayOrder(orderCode);
     occurrence.confirmOnlinePayment("VNPAY-123", BigDecimal.valueOf(5000000L), "VNPAY");
@@ -283,7 +277,7 @@ class VnPayWebhookAndGatewayTest {
     ServiceRequestOccurrence occurrence =
         new ServiceRequestOccurrence(UUID.randomUUID(), 1, start, start.plus(2, ChronoUnit.HOURS));
     occurrence.assign(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID());
-    occurrence.snapshotFinance(BigDecimal.valueOf(agreedVnd), null, null, null);
+    occurrence.snapshotFinance(BigDecimal.valueOf(agreedVnd), null);
     occurrence.acceptReport(UUID.randomUUID(), UUID.randomUUID());
     // Assigned to SEPAY, not VNPAY
     occurrence.assignSepayOrder(orderCode);
@@ -332,7 +326,7 @@ class VnPayWebhookAndGatewayTest {
         new ServiceRequestOccurrence(requestId, 1, start, start.plus(2, ChronoUnit.HOURS));
     ReflectionTestUtils.setField(occurrence, "id", UUID.randomUUID());
     occurrence.assign(UUID.randomUUID(), UUID.randomUUID(), inspectionId, UUID.randomUUID());
-    occurrence.snapshotFinance(BigDecimal.valueOf(agreedVnd), null, null, null);
+    occurrence.snapshotFinance(BigDecimal.valueOf(agreedVnd), null);
     occurrence.acceptReport(UUID.randomUUID(), UUID.randomUUID());
     occurrence.assignVnPayOrder(orderCode);
 

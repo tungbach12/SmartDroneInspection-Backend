@@ -73,12 +73,6 @@ public class ServiceRefund {
   @Column(name = "platform_commission_adjustment", precision = 15, scale = 2)
   private BigDecimal platformCommissionAdjustment;
 
-  @Column(name = "vat_adjustment", precision = 15, scale = 2)
-  private BigDecimal vatAdjustment;
-
-  @Column(name = "tncn_adjustment", precision = 15, scale = 2)
-  private BigDecimal tncnAdjustment;
-
   @Column(name = "platform_absorbed_amount", precision = 15, scale = 2)
   private BigDecimal platformAbsorbedAmount;
 
@@ -126,8 +120,6 @@ public class ServiceRefund {
   public void completeExternalTransfer(
       BigDecimal inspectorPayoutReduction,
       BigDecimal platformCommissionAdjustment,
-      BigDecimal vatAdjustment,
-      BigDecimal tncnAdjustment,
       BigDecimal platformAbsorbedAmount,
       String externalReference,
       UUID actorId) {
@@ -142,15 +134,11 @@ public class ServiceRefund {
         requireNonNegative(inspectorPayoutReduction, "Inspector payout reduction");
     this.platformCommissionAdjustment =
         requireNonNegative(platformCommissionAdjustment, "Platform commission adjustment");
-    this.vatAdjustment = requireNonNegative(vatAdjustment, "VAT adjustment");
-    this.tncnAdjustment = requireNonNegative(tncnAdjustment, "TNCN adjustment");
     this.platformAbsorbedAmount =
         requireNonNegative(platformAbsorbedAmount, "Platform absorbed amount");
     BigDecimal allocated =
         this.inspectorPayoutReduction
             .add(this.platformCommissionAdjustment)
-            .add(this.vatAdjustment)
-            .add(this.tncnAdjustment)
             .add(this.platformAbsorbedAmount);
     if (allocated.compareTo(amount) != 0) {
       throw new IllegalArgumentException("Refund allocation must exactly equal the refund amount");
@@ -199,8 +187,6 @@ public class ServiceRefund {
   void reconcileAllocation(
       BigDecimal inspectorPayoutReduction,
       BigDecimal platformCommissionAdjustment,
-      BigDecimal vatAdjustment,
-      BigDecimal tncnAdjustment,
       BigDecimal platformAbsorbedAmount,
       UUID managerId,
       String reference,
@@ -208,8 +194,6 @@ public class ServiceRefund {
     if (this.inspectorPayoutReduction != null
         || inspectorPayoutReduction == null
         || platformCommissionAdjustment == null
-        || vatAdjustment == null
-        || tncnAdjustment == null
         || platformAbsorbedAmount == null
         || managerId == null
         || reference == null
@@ -222,23 +206,15 @@ public class ServiceRefund {
         requireNonNegative(inspectorPayoutReduction, "Inspector payout reduction");
     BigDecimal normalizedCommission =
         requireNonNegative(platformCommissionAdjustment, "Platform commission adjustment");
-    BigDecimal normalizedVat = requireNonNegative(vatAdjustment, "VAT adjustment");
-    BigDecimal normalizedTncn = requireNonNegative(tncnAdjustment, "TNCN adjustment");
     BigDecimal normalizedPlatform =
         requireNonNegative(platformAbsorbedAmount, "Platform absorbed amount");
     BigDecimal total =
-        normalizedInspectorReduction
-            .add(normalizedCommission)
-            .add(normalizedVat)
-            .add(normalizedTncn)
-            .add(normalizedPlatform);
+        normalizedInspectorReduction.add(normalizedCommission).add(normalizedPlatform);
     if (total.compareTo(amount) != 0) {
       throw new IllegalArgumentException("Refund allocation must exactly equal the refund amount");
     }
     this.inspectorPayoutReduction = normalizedInspectorReduction;
     this.platformCommissionAdjustment = normalizedCommission;
-    this.vatAdjustment = normalizedVat;
-    this.tncnAdjustment = normalizedTncn;
     this.platformAbsorbedAmount = normalizedPlatform;
     this.allocationReconciledByUserId = managerId;
     this.allocationReconciliationReference = reference.trim();
@@ -331,14 +307,6 @@ public class ServiceRefund {
 
   public BigDecimal getPlatformCommissionAdjustment() {
     return platformCommissionAdjustment;
-  }
-
-  public BigDecimal getVatAdjustment() {
-    return vatAdjustment;
-  }
-
-  public BigDecimal getTncnAdjustment() {
-    return tncnAdjustment;
   }
 
   public BigDecimal getPlatformAbsorbedAmount() {

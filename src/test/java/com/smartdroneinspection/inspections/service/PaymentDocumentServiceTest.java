@@ -249,12 +249,6 @@ class PaymentDocumentServiceTest {
                 9901L,
                 1100000L,
                 null,
-                new BigDecimal("1000000.00"),
-                new BigDecimal("10.00"),
-                new BigDecimal("100000.00"),
-                null,
-                null,
-                null,
                 null,
                 null,
                 null,
@@ -263,7 +257,17 @@ class PaymentDocumentServiceTest {
                 null,
                 "VNPAY",
                 DUE_AT,
-                confirmedAt));
+                confirmedAt,
+                null,
+                null,
+                null,
+                null,
+                false,
+                null,
+                null,
+                null,
+                null,
+                null));
 
     service.render(OWNER_CUSTOMER_ID, INSPECTION_ID);
 
@@ -421,12 +425,6 @@ class PaymentDocumentServiceTest {
         orderCode,
         1100000L,
         null,
-        new BigDecimal("1000000.00"),
-        new BigDecimal("10.00"),
-        new BigDecimal("100000.00"),
-        null,
-        null,
-        null,
         null,
         null,
         null,
@@ -434,6 +432,17 @@ class PaymentDocumentServiceTest {
         null,
         null,
         method,
-        dueAt);
+        dueAt,
+        null,
+        null,
+        null,
+        null,
+        null,
+        false,
+        null,
+        null,
+        null,
+        null,
+        null);
   }
 }

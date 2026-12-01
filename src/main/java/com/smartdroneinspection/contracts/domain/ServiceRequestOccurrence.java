@@ -107,20 +107,8 @@ public class ServiceRequestOccurrence {
     this.payout = new InspectorPayout(this);
   }
 
-  public void snapshotFinance(
-      BigDecimal totalPrice, BigDecimal vatRate, BigDecimal commissionRate, BigDecimal tncnRate) {
-    invoice.snapshotFinance(totalPrice, vatRate, commissionRate, tncnRate);
-    payment.initializeDepositSchedule(totalPrice);
-    this.updatedAt = Instant.now();
-  }
-
-  public void snapshotFinance(
-      BigDecimal totalPrice,
-      BigDecimal vatRate,
-      BigDecimal commissionRate,
-      BigDecimal tncnRate,
-      BigDecimal tncnThresholdAmount) {
-    invoice.snapshotFinance(totalPrice, vatRate, commissionRate, tncnRate, tncnThresholdAmount);
+  public void snapshotFinance(BigDecimal totalPrice, BigDecimal commissionRate) {
+    invoice.snapshotFinance(totalPrice, commissionRate);
     payment.initializeDepositSchedule(totalPrice);
     this.updatedAt = Instant.now();
   }
@@ -218,16 +206,10 @@ public class ServiceRequestOccurrence {
   public void snapshotFinance(
       String currency,
       BigDecimal totalPrice,
-      BigDecimal serviceBaseAmount,
-      BigDecimal vatRate,
-      BigDecimal vatAmount,
       BigDecimal commissionRate,
       BigDecimal commissionAmount,
-      BigDecimal inspectorGrossPayout,
-      BigDecimal tncnRate,
-      BigDecimal tncnAmount,
       BigDecimal inspectorNetPayout) {
-    snapshotFinance(totalPrice, vatRate, commissionRate, tncnRate);
+    snapshotFinance(totalPrice, commissionRate);
   }
 
   public void acceptReport() {
@@ -358,8 +340,6 @@ public class ServiceRequestOccurrence {
       UUID refundId,
       BigDecimal inspectorPayoutReduction,
       BigDecimal platformCommissionAdjustment,
-      BigDecimal vatAdjustment,
-      BigDecimal tncnAdjustment,
       BigDecimal platformAbsorbedAmount,
       String externalReference,
       UUID managerId,
@@ -375,25 +355,16 @@ public class ServiceRequestOccurrence {
           "Reconcile legacy refunds before completing this refund allocation");
     }
     validateRefundAllocationWithinFinancialBreakdown(
-        refundId,
-        refund.getAmount(),
-        inspectorPayoutReduction,
-        platformCommissionAdjustment,
-        vatAdjustment,
-        tncnAdjustment);
+        refundId, refund.getAmount(), inspectorPayoutReduction, platformCommissionAdjustment);
     BigDecimal normalizedInspectorReduction =
         requireNonNegative(inspectorPayoutReduction, "Inspector payout reduction");
     BigDecimal normalizedAllocationCommission =
         requireNonNegative(platformCommissionAdjustment, "Platform commission adjustment");
-    BigDecimal normalizedAllocationVat = requireNonNegative(vatAdjustment, "VAT adjustment");
-    BigDecimal normalizedAllocationTncn = requireNonNegative(tncnAdjustment, "TNCN adjustment");
     BigDecimal normalizedAllocationAbsorbed =
         requireNonNegative(platformAbsorbedAmount, "Platform absorbed amount");
     BigDecimal allocationTotal =
         normalizedInspectorReduction
             .add(normalizedAllocationCommission)
-            .add(normalizedAllocationVat)
-            .add(normalizedAllocationTncn)
             .add(normalizedAllocationAbsorbed);
     if (allocationTotal.compareTo(refund.getAmount()) != 0) {
       throw new IllegalArgumentException("Refund allocation must exactly equal the refund amount");
@@ -401,8 +372,7 @@ public class ServiceRequestOccurrence {
     BigDecimal intendedReceivable =
         requireNonNegative(refund.getInspectorReceivableAmount(), "Inspector receivable");
     if (payout.getPayoutStatus() == OccurrencePayoutStatus.PAID
-        && (normalizedInspectorReduction.add(normalizedAllocationTncn).compareTo(intendedReceivable)
-                != 0
+        && (normalizedInspectorReduction.compareTo(intendedReceivable) != 0
             || normalizedAllocationAbsorbed.compareTo(refund.getPlatformAbsorbedPlanAmount())
                 != 0)) {
       throw new IllegalArgumentException(
@@ -417,8 +387,6 @@ public class ServiceRequestOccurrence {
         refund,
         inspectorPayoutReduction,
         platformCommissionAdjustment,
-        vatAdjustment,
-        tncnAdjustment,
         platformAbsorbedAmount,
         externalReference,
         managerId,
@@ -487,8 +455,6 @@ public class ServiceRequestOccurrence {
       BigDecimal platformAbsorbedPlan,
       BigDecimal inspectorPayoutReduction,
       BigDecimal platformCommissionAdjustment,
-      BigDecimal vatAdjustment,
-      BigDecimal tncnAdjustment,
       BigDecimal platformAbsorbedAmount,
       UUID managerId,
       String reference,
@@ -501,28 +467,18 @@ public class ServiceRequestOccurrence {
           "Only a completed legacy refund with missing allocation can be reconciled");
     }
     validateRefundAllocationWithinFinancialBreakdown(
-        refundId,
-        refund.getAmount(),
-        inspectorPayoutReduction,
-        platformCommissionAdjustment,
-        vatAdjustment,
-        tncnAdjustment);
+        refundId, refund.getAmount(), inspectorPayoutReduction, platformCommissionAdjustment);
     BigDecimal platformAmount =
         requireNonNegative(platformAbsorbedAmount, "Platform absorbed amount");
     BigDecimal total =
-        inspectorPayoutReduction
-            .add(platformCommissionAdjustment)
-            .add(vatAdjustment)
-            .add(tncnAdjustment)
-            .add(platformAmount);
+        inspectorPayoutReduction.add(platformCommissionAdjustment).add(platformAmount);
     if (total.compareTo(refund.getAmount()) != 0)
       throw new IllegalArgumentException("Allocation must equal legacy refund amount");
     BigDecimal normalizedInspectorReduction =
         requireNonNegative(inspectorPayoutReduction, "Inspector payout reduction");
-    BigDecimal normalizedTncnAdjustment = requireNonNegative(tncnAdjustment, "TNCN adjustment");
     BigDecimal receivableAmount =
         payout.getPayoutStatus() == OccurrencePayoutStatus.PAID
-            ? normalizedInspectorReduction.add(normalizedTncnAdjustment)
+            ? normalizedInspectorReduction
             : BigDecimal.ZERO;
     BigDecimal normalizedReceivablePlan =
         requireNonNegative(inspectorReceivablePlan, "Inspector receivable plan");
@@ -546,8 +502,6 @@ public class ServiceRequestOccurrence {
         refund,
         inspectorPayoutReduction,
         platformCommissionAdjustment,
-        vatAdjustment,
-        tncnAdjustment,
         platformAmount,
         managerId,
         reference,
@@ -582,9 +536,7 @@ public class ServiceRequestOccurrence {
       UUID refundId,
       BigDecimal refundAmount,
       BigDecimal inspectorReduction,
-      BigDecimal commissionAdjustment,
-      BigDecimal vatAdjustment,
-      BigDecimal tncnAdjustment) {
+      BigDecimal commissionAdjustment) {
     if (refundAmount == null || refundAmount.signum() <= 0) {
       throw new IllegalArgumentException("Refund amount must be positive");
     }
@@ -592,8 +544,6 @@ public class ServiceRequestOccurrence {
         refundId, inspectorReduction, getInspectorNetPayout(), "Inspector payout");
     validateAllocationComponent(
         refundId, commissionAdjustment, getCommissionAmount(), "Platform commission");
-    validateAllocationComponent(refundId, vatAdjustment, getVatAmount(), "VAT");
-    validateAllocationComponent(refundId, tncnAdjustment, getTncnAmount(), "TNCN");
   }
 
   private void validateAllocationComponent(
@@ -621,8 +571,6 @@ public class ServiceRequestOccurrence {
           switch (label) {
             case "Inspector payout" -> refund.getInspectorPayoutReduction();
             case "Platform commission" -> refund.getPlatformCommissionAdjustment();
-            case "VAT" -> refund.getVatAdjustment();
-            case "TNCN" -> refund.getTncnAdjustment();
             default -> BigDecimal.ZERO;
           };
       if (priorValue == null) {
@@ -643,21 +591,11 @@ public class ServiceRequestOccurrence {
   private void validateRecordedRefundAllocations(
       BigDecimal inspectorReduction,
       BigDecimal commissionAdjustment,
-      BigDecimal vatAdjustment,
-      BigDecimal tncnAdjustment,
       BigDecimal platformAbsorbedAmount) {
-    BigDecimal[] requested = {
-      inspectorReduction,
-      commissionAdjustment,
-      vatAdjustment,
-      tncnAdjustment,
-      platformAbsorbedAmount
-    };
+    BigDecimal[] requested = {inspectorReduction, commissionAdjustment, platformAbsorbedAmount};
     BigDecimal[] recorded = {
       sumRefundAllocation(ServiceRefund::getInspectorPayoutReduction),
       sumRefundAllocation(ServiceRefund::getPlatformCommissionAdjustment),
-      sumRefundAllocation(ServiceRefund::getVatAdjustment),
-      sumRefundAllocation(ServiceRefund::getTncnAdjustment),
       sumRefundAllocation(ServiceRefund::getPlatformAbsorbedAmount)
     };
     for (int i = 0; i < requested.length; i++) {
@@ -971,40 +909,12 @@ public class ServiceRequestOccurrence {
     this.updatedAt = Instant.now();
   }
 
-  public BigDecimal getServiceBaseAmount() {
-    return invoice.getServiceBaseAmount();
-  }
-
-  public BigDecimal getVatRate() {
-    return invoice.getVatRate();
-  }
-
-  public BigDecimal getVatAmount() {
-    return invoice.getVatAmount();
-  }
-
   public BigDecimal getCommissionRate() {
     return invoice.getCommissionRate();
   }
 
   public BigDecimal getCommissionAmount() {
     return invoice.getCommissionAmount();
-  }
-
-  public BigDecimal getInspectorGrossPayout() {
-    return invoice.getInspectorGrossPayout();
-  }
-
-  public BigDecimal getTncnRate() {
-    return invoice.getTncnRate();
-  }
-
-  public BigDecimal getTncnThresholdAmount() {
-    return invoice.getTncnThresholdAmount();
-  }
-
-  public BigDecimal getTncnAmount() {
-    return invoice.getTncnAmount();
   }
 
   public BigDecimal getInspectorNetPayout() {

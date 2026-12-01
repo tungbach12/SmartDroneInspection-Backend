@@ -167,7 +167,7 @@ class V25TargetSchemaFoundationTest {
                 Set.of("request_id", "inspection_id", "inspector_id", "drone_id", "status")),
             Map.entry(
                 "service_invoices",
-                Set.of("occurrence_id", "total_price", "vat_rate", "report_accepted_at")),
+                Set.of("occurrence_id", "total_price", "commission_rate", "report_accepted_at")),
             Map.entry(
                 "service_payments",
                 Set.of("occurrence_id", "payment_status", "payos_order_code", "payment_method")),

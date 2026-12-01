@@ -387,8 +387,6 @@ class ServiceRequestOccurrenceTest {
         refund.getId(),
         BigDecimal.ZERO,
         BigDecimal.ZERO,
-        BigDecimal.ZERO,
-        BigDecimal.ZERO,
         new BigDecimal("100.00"),
         "TX-1",
         managerId,
@@ -448,8 +446,6 @@ class ServiceRequestOccurrenceTest {
         new BigDecimal("100.00"),
         BigDecimal.ZERO,
         BigDecimal.ZERO,
-        BigDecimal.ZERO,
-        BigDecimal.ZERO,
         "TX-1",
         managerId,
         receivables);
@@ -500,8 +496,6 @@ class ServiceRequestOccurrenceTest {
                     UUID.randomUUID(),
                     BigDecimal.ZERO,
                     BigDecimal.ZERO,
-                    BigDecimal.ZERO,
-                    BigDecimal.ZERO,
                     new BigDecimal("100.00"),
                     "TX-1",
                     UUID.randomUUID(),
@@ -515,8 +509,6 @@ class ServiceRequestOccurrenceTest {
                     refund.getId(),
                     new BigDecimal("100.00"),
                     BigDecimal.ZERO,
-                    BigDecimal.ZERO,
-                    BigDecimal.ZERO,
                     new BigDecimal("100.00"),
                     "TX-1",
                     UUID.randomUUID(),
@@ -528,8 +520,6 @@ class ServiceRequestOccurrenceTest {
             () ->
                 occurrence.completeRefund(
                     refund.getId(),
-                    BigDecimal.ZERO,
-                    BigDecimal.ZERO,
                     BigDecimal.ZERO,
                     BigDecimal.ZERO,
                     new BigDecimal("99.00"),
@@ -603,8 +593,6 @@ class ServiceRequestOccurrenceTest {
         new BigDecimal("100.00"),
         BigDecimal.ZERO,
         BigDecimal.ZERO,
-        BigDecimal.ZERO,
-        BigDecimal.ZERO,
         UUID.randomUUID(),
         "TX-1",
         "reconciled",
@@ -617,8 +605,7 @@ class ServiceRequestOccurrenceTest {
   private static ServiceRequestOccurrence occurrence() {
     ServiceRequestOccurrence occurrence =
         new ServiceRequestOccurrence(UUID.randomUUID(), 1, START, END);
-    occurrence.snapshotFinance(
-        TOTAL, new BigDecimal("10.00"), new BigDecimal("15.00"), new BigDecimal("10.00"));
+    occurrence.snapshotFinance(TOTAL, new BigDecimal("15.00"));
     return occurrence;
   }
 

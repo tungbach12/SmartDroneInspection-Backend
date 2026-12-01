@@ -361,10 +361,10 @@ class PaymentDueAndDocumentApiIntegrationTest {
         .andExpect(jsonPath("$.data.payoutReference").doesNotExist());
     assertSettlementAmounts(inspectionId, managerUserId, "MANAGER", "PAID")
         .andExpect(jsonPath("$.data.payoutStatus").value("PAID"))
-        .andExpect(jsonPath("$.data.inspectorNetPayout").value(6_120_000));
+        .andExpect(jsonPath("$.data.inspectorNetPayout").value(6_800_000));
     assertSettlementAmounts(inspectionId, inspectorUserId, "INSPECTOR", "PAID")
         .andExpect(jsonPath("$.data.payoutStatus").value("PAID"))
-        .andExpect(jsonPath("$.data.inspectorNetPayout").value(6_120_000));
+        .andExpect(jsonPath("$.data.inspectorNetPayout").value(6_800_000));
     assertThat(readPaymentDocument(inspectionId, customerUserId, "CUSTOMER"))
         .contains(
             "Payment receipt", "Total paid", "8.000.000 VND", "2.000.000 VND", "6.000.000 VND");
@@ -656,12 +656,7 @@ class PaymentDueAndDocumentApiIntegrationTest {
             .contentType(MediaType.APPLICATION_JSON)
             .content(
                 objectMapper.writeValueAsString(
-                    Map.of(
-                        "commissionRate", 15,
-                        "vatRate", 0,
-                        "tncnRate", 10,
-                        "tncnThresholdAmount", 0,
-                        "depositRate", depositRate))));
+                    Map.of("commissionRate", 15, "depositRate", depositRate))));
   }
 
   private void configureFinance() throws Exception {
@@ -670,9 +665,7 @@ class PaymentDueAndDocumentApiIntegrationTest {
             put("/api/v1/contracts/admin/finance-settings")
                 .with(principal(adminUserId, "ADMIN"))
                 .contentType(MediaType.APPLICATION_JSON)
-                .content(
-                    objectMapper.writeValueAsString(
-                        Map.of("commissionRate", 15.00, "vatRate", 10.00, "tncnRate", 10.00))))
+                .content(objectMapper.writeValueAsString(Map.of("commissionRate", 15.00))))
         .andExpect(status().isOk());
   }
 

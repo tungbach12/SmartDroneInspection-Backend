@@ -26,14 +26,8 @@ public record ServiceRequestOccurrenceResponse(
     String currency,
     BigDecimal totalPrice,
     BigDecimal depositAllocatedAmount,
-    BigDecimal serviceBaseAmount,
-    BigDecimal vatRate,
-    BigDecimal vatAmount,
     BigDecimal commissionRate,
     BigDecimal commissionAmount,
-    BigDecimal inspectorGrossPayout,
-    BigDecimal tncnRate,
-    BigDecimal tncnAmount,
     BigDecimal inspectorNetPayout,
     BigDecimal remainingInspectorNetPayout,
     OccurrencePaymentStatus paymentStatus,
@@ -90,14 +84,8 @@ public record ServiceRequestOccurrenceResponse(
         currency,
         totalPrice,
         depositAllocatedAmount,
-        serviceBaseAmount,
-        vatRate,
-        vatAmount,
         commissionRate,
         commissionAmount,
-        inspectorGrossPayout,
-        tncnRate,
-        tncnAmount,
         inspectorNetPayout,
         remainingInspectorNetPayout,
         paymentStatus,
@@ -140,14 +128,8 @@ public record ServiceRequestOccurrenceResponse(
         currency,
         totalPrice,
         depositAllocatedAmount,
-        serviceBaseAmount,
-        vatRate,
-        vatAmount,
         commissionRate,
         commissionAmount,
-        inspectorGrossPayout,
-        tncnRate,
-        tncnAmount,
         inspectorNetPayout,
         remainingInspectorNetPayout,
         paymentStatus,
@@ -193,14 +175,8 @@ public record ServiceRequestOccurrenceResponse(
         currency,
         totalPrice,
         depositAllocatedAmount,
-        serviceBaseAmount,
-        vatRate,
-        vatAmount,
         commissionRate,
         commissionAmount,
-        inspectorGrossPayout,
-        tncnRate,
-        tncnAmount,
         inspectorNetPayout,
         remainingInspectorNetPayout,
         paymentStatus,
@@ -258,14 +234,8 @@ public record ServiceRequestOccurrenceResponse(
         occurrence.getCurrency(),
         occurrence.getTotalPrice(),
         occurrence.getDepositAllocatedAmount(),
-        occurrence.getServiceBaseAmount(),
-        occurrence.getVatRate(),
-        occurrence.getVatAmount(),
         occurrence.getCommissionRate(),
         occurrence.getCommissionAmount(),
-        occurrence.getInspectorGrossPayout(),
-        occurrence.getTncnRate(),
-        occurrence.getTncnAmount(),
         occurrence.getInspectorNetPayout(),
         occurrence.getRemainingInspectorNetPayout(),
         occurrence.getPaymentStatus(),
@@ -277,9 +247,7 @@ public record ServiceRequestOccurrenceResponse(
         occurrence.getReportAcceptedAt(),
         new OccurrenceFinanceResponse.ServiceInvoiceSummary(
             occurrence.getTotalPrice(),
-            occurrence.getVatRate(),
             occurrence.getCommissionRate(),
-            occurrence.getTncnRate(),
             occurrence.getReportAcceptedAt()),
         new OccurrenceFinanceResponse.ServicePaymentSummary(
             occurrence.getPaymentStatus(),
@@ -312,15 +280,15 @@ public record ServiceRequestOccurrenceResponse(
   }
 
   /**
-   * Returns a Customer-safe view masking internal commission, TNCN, and Inspector payout fields
-   * (FE-05 / FE-22).
+   * Returns a Customer-safe view masking internal commission and Inspector payout fields (FE-05 /
+   * FE-22).
    */
   public ServiceRequestOccurrenceResponse forCustomer() {
     OccurrenceFinanceResponse.ServiceInvoiceSummary maskedInvoice =
         invoice == null
             ? null
             : new OccurrenceFinanceResponse.ServiceInvoiceSummary(
-                invoice.totalPrice(), invoice.vatRate(), null, null, invoice.reportAcceptedAt());
+                invoice.totalPrice(), null, invoice.reportAcceptedAt());
     return new ServiceRequestOccurrenceResponse(
         id,
         occurrenceIndex,
@@ -338,12 +306,6 @@ public record ServiceRequestOccurrenceResponse(
         currency,
         totalPrice,
         depositAllocatedAmount,
-        serviceBaseAmount,
-        vatRate,
-        vatAmount,
-        null,
-        null,
-        null,
         null,
         null,
         null,

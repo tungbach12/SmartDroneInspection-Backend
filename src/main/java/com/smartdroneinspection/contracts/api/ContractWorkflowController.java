@@ -483,34 +483,6 @@ public class ContractWorkflowController {
         workflow.getOccurrenceFinance(actorId(jwt), requestId, occurrenceId));
   }
 
-  @PostMapping("/{requestId}/occurrences/{occurrenceId}/deposit/sepay/create-link")
-  public ApiResponse<SepayPaymentLinkResponse> createDepositSepayLink(
-      @AuthenticationPrincipal Jwt jwt,
-      @PathVariable UUID requestId,
-      @PathVariable UUID occurrenceId) {
-    return ApiResponse.success(
-        workflow.createDepositSepayLink(actorId(jwt), requestId, occurrenceId));
-  }
-
-  @PostMapping("/{requestId}/occurrences/{occurrenceId}/deposit/sepay/mock-pay")
-  public ApiResponse<ServiceRequestResponse> mockConfirmDepositSepay(
-      @AuthenticationPrincipal Jwt jwt,
-      @PathVariable UUID requestId,
-      @PathVariable UUID occurrenceId) {
-    return ApiResponse.success(
-        workflow.mockConfirmDepositSepay(actorId(jwt), requestId, occurrenceId));
-  }
-
-  @PostMapping("/{requestId}/occurrences/{occurrenceId}/deposit/confirm")
-  public ApiResponse<ServiceRequestResponse> confirmOccurrenceDeposit(
-      @AuthenticationPrincipal Jwt jwt,
-      @PathVariable UUID requestId,
-      @PathVariable UUID occurrenceId,
-      @RequestParam(required = false) String reference) {
-    return ApiResponse.success(
-        workflow.confirmOccurrenceDeposit(actorId(jwt), requestId, occurrenceId, reference));
-  }
-
   @PostMapping("/{requestId}/occurrences/{occurrenceId}/sepay/create-payment-link")
   public ApiResponse<SepayPaymentLinkResponse> createSepayPaymentLink(
       @AuthenticationPrincipal Jwt jwt,
