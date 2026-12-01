@@ -558,6 +558,7 @@ public class InspectionDroneHubService {
       java.util.List<SmartDroneHubPort.FlightTracePoint> trace =
           report.flightTrace() != null ? report.flightTrace() : java.util.List.of();
       String serializedTrace = serializeTrace(trace);
+      String sanitizedFinalState = sanitizeFinalState(session, report.finalState());
       session.recordFlightReport(
           report.telemetrySource(),
           report.durationSeconds(),
@@ -565,7 +566,7 @@ public class InspectionDroneHubService {
           report.maxAltitudeMeters(),
           report.startBatteryPercent(),
           report.endBatteryPercent(),
-          report.finalState(),
+          sanitizedFinalState,
           report.note(),
           serializedTrace);
       sessions.saveAndFlush(session);
@@ -580,7 +581,7 @@ public class InspectionDroneHubService {
             report.maxAltitudeMeters(),
             report.startBatteryPercent(),
             report.endBatteryPercent(),
-            report.finalState(),
+            sanitizedFinalState,
             report.note(),
             serializedTrace);
         flights.saveAndFlush(target);
@@ -775,7 +776,7 @@ public class InspectionDroneHubService {
         flight.getMaxAltitudeMeters() != null ? flight.getMaxAltitudeMeters().doubleValue() : null,
         flight.getStartBatteryPercent(),
         flight.getEndBatteryPercent(),
-        flight.getFlightFinalState() != null ? flight.getFlightFinalState() : "UNKNOWN",
+        sanitizeFinalState(session, flight.getFlightFinalState()),
         flight.getFlightReportNote() != null ? flight.getFlightReportNote() : "",
         trace,
         flight.getFlightVideoEvidenceId() != null
@@ -853,10 +854,24 @@ public class InspectionDroneHubService {
             : null,
         session.getStartBatteryPercent(),
         session.getEndBatteryPercent(),
-        session.getFlightFinalState() != null ? session.getFlightFinalState() : "UNKNOWN",
+        sanitizeFinalState(session, session.getFlightFinalState()),
         session.getFlightReportNote() != null ? session.getFlightReportNote() : "",
         trace,
         session.getFlightVideoEvidenceId());
+  }
+
+  private static String sanitizeFinalState(FieldSession session, String rawFinalState) {
+    if (rawFinalState == null || rawFinalState.isBlank()) {
+      return "UNKNOWN";
+    }
+    String normalized = rawFinalState.trim().toUpperCase(java.util.Locale.ROOT);
+    if (!session.isOpen()
+        && ("IN_FLIGHT".equals(normalized)
+            || "ARMED".equals(normalized)
+            || "PREFLIGHT".equals(normalized))) {
+      return "UNKNOWN";
+    }
+    return rawFinalState;
   }
 
   private Scope requireReadableSession(UUID actorId, UUID inspectionId, UUID sessionId) {

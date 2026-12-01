@@ -15,6 +15,7 @@ import com.smartdroneinspection.inspections.domain.FieldSession;
 import com.smartdroneinspection.inspections.domain.Inspection;
 import com.smartdroneinspection.inspections.domain.enums.FlightPermitVerificationStatus;
 import com.smartdroneinspection.inspections.domain.enums.InspectionStatus;
+import com.smartdroneinspection.inspections.render.ReportHtmlTemplate;
 import com.smartdroneinspection.inspections.repository.FieldSessionRepository;
 import com.smartdroneinspection.inspections.repository.InspectionRepository;
 import com.smartdroneinspection.inspections.spi.SmartDroneHubPort;
@@ -264,6 +265,34 @@ class InspectionDroneHubServiceSessionTest {
     assertBusinessCode(
         () -> withoutEvidence.captureSnapshot(actorId, inspectionId, sessionId),
         "EVIDENCE_STORAGE_UNAVAILABLE");
+  }
+
+  @Test
+  void completedFlightReportSanitizesStaleInFlightFinalStateAndDeduplicatesBrandPrefix() {
+    session.complete("done");
+    when(sessions.findByIdAndInspectionId(sessionId, inspectionId))
+        .thenReturn(Optional.of(session));
+    SmartDroneHubPort.FlightReport hubReport = mock(SmartDroneHubPort.FlightReport.class);
+    when(hubReport.flightTrace()).thenReturn(List.of());
+    when(hubReport.telemetrySource()).thenReturn("MISSION_PLANNER_MAVLINK");
+    when(hubReport.startedAt()).thenReturn(Instant.parse("2026-11-10T10:00:00Z"));
+    when(hubReport.endedAt()).thenReturn(Instant.parse("2026-11-10T10:10:00Z"));
+    when(hubReport.durationSeconds()).thenReturn(600);
+    when(hubReport.distanceFlownMeters()).thenReturn(150.0);
+    when(hubReport.maxAltitudeMeters()).thenReturn(30.0);
+    when(hubReport.startBatteryPercent()).thenReturn(100);
+    when(hubReport.endBatteryPercent()).thenReturn(72);
+    when(hubReport.finalState()).thenReturn("IN_FLIGHT");
+    when(hubReport.note()).thenReturn("Telemetry is live MAVLink data.");
+    when(hub.flightReport(eq(inspectionId), eq(sessionId), any())).thenReturn(hubReport);
+
+    var report = service.flightReport(actorId, inspectionId, sessionId);
+
+    assertThat(report.finalState()).isEqualTo("UNKNOWN");
+    assertThat(ReportHtmlTemplate.formatDroneLabel("Autel Robotics", "Autel EVO Max 4T", "AE-1"))
+        .isEqualTo("Autel EVO Max 4T · AE-1");
+    assertThat(ReportHtmlTemplate.formatDroneLabel("SurveyCo", "S2", "DR-17"))
+        .isEqualTo("SurveyCo · S2 · DR-17");
   }
 
   private static void assertBusinessCode(
