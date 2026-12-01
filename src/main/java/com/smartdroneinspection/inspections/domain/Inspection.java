@@ -597,7 +597,7 @@ public class Inspection {
     this.inspectorId = resolvedInspectorId;
     boolean droneChanged = !Objects.equals(this.droneId, newDroneId);
     this.droneId = newDroneId;
-    if (droneChanged && isFlightPermitApproved()) {
+    if ((!sameInspector || droneChanged) && isFlightPermitApproved()) {
       requireFlightPermitReupload();
     }
     Instant now = Instant.now();

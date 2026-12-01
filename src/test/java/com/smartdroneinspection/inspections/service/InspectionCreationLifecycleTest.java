@@ -15,6 +15,7 @@ import com.smartdroneinspection.assets.repository.DroneRepository;
 import com.smartdroneinspection.inspections.domain.FieldSession;
 import com.smartdroneinspection.inspections.domain.Inspection;
 import com.smartdroneinspection.inspections.domain.InspectionReport;
+import com.smartdroneinspection.inspections.domain.enums.FlightPermitVerificationStatus;
 import com.smartdroneinspection.inspections.domain.enums.InspectionStatus;
 import com.smartdroneinspection.inspections.domain.enums.ReportStatus;
 import com.smartdroneinspection.inspections.events.InspectionDeclinedEvent;
@@ -286,6 +287,44 @@ class InspectionCreationLifecycleTest {
     assertBusinessCode(
         () -> recoveryService.reassign(MANAGER_ID, INSPECTION_ID, UUID.randomUUID(), null),
         "INVALID_STATE");
+  }
+
+  @Test
+  void reassignToDifferentInspectorWithSameDroneRequiresPermitReupload() {
+    UUID droneId = UUID.randomUUID();
+    Inspection customerDroneInspection =
+        new Inspection(
+            UUID.randomUUID(),
+            ASSET_ID,
+            INSPECTOR_ID,
+            droneId,
+            Instant.parse("2027-02-01T08:00:00Z"),
+            Instant.parse("2027-02-01T10:00:00Z"));
+    customerDroneInspection.recordFlightPermit(
+        "permits/old.pdf",
+        "old.pdf",
+        "GP-100",
+        "Cục Tác chiến",
+        Instant.parse("2027-01-31T00:00:00Z"),
+        Instant.parse("2027-02-05T00:00:00Z"),
+        "SN-01",
+        120,
+        null,
+        null,
+        "application/pdf",
+        Instant.now(),
+        INSPECTOR_ID);
+
+    assertThat(customerDroneInspection.getFlightPermitVerificationStatus())
+        .isEqualTo(FlightPermitVerificationStatus.APPROVED);
+
+    customerDroneInspection.reassign(INSPECTOR_ID, droneId);
+    assertThat(customerDroneInspection.getFlightPermitVerificationStatus())
+        .isEqualTo(FlightPermitVerificationStatus.APPROVED);
+
+    customerDroneInspection.reassign(UUID.randomUUID(), droneId);
+    assertThat(customerDroneInspection.getFlightPermitVerificationStatus())
+        .isEqualTo(FlightPermitVerificationStatus.PENDING_REVIEW);
   }
 
   private static void assertBusinessCode(

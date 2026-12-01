@@ -11,12 +11,14 @@ import java.util.UUID;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.jpa.repository.QueryHints;
 import org.springframework.data.repository.query.Param;
 
-public interface InspectionRepository extends JpaRepository<Inspection, UUID> {
+public interface InspectionRepository
+    extends JpaRepository<Inspection, UUID>, JpaSpecificationExecutor<Inspection> {
 
   Optional<Inspection> findByIdAndOwnerCustomerId(UUID id, UUID ownerCustomerId);
 
@@ -205,6 +207,18 @@ public interface InspectionRepository extends JpaRepository<Inspection, UUID> {
       @Param("droneId") UUID droneId,
       @Param("start") java.time.Instant start,
       @Param("end") java.time.Instant end,
+      @Param("excludeInspectionId") UUID excludeInspectionId);
+
+  @Query(
+      "select i from Inspection i where i.id <> :excludeInspectionId "
+          + "and i.assignmentStatus <> com.smartdroneinspection.inspections.domain.enums.AssignmentStatus.DECLINED "
+          + "and i.status not in (com.smartdroneinspection.inspections.domain.enums.InspectionStatus.CANCELLED, com.smartdroneinspection.inspections.domain.enums.InspectionStatus.COMPLETED) "
+          + "and i.plannedStartAt is not null and i.plannedEndAt is not null "
+          + "and i.plannedStartAt < :to and i.plannedEndAt > :from "
+          + "order by i.plannedStartAt asc")
+  List<Inspection> findActiveScheduledWindowsInRangeExcluding(
+      @Param("from") java.time.Instant from,
+      @Param("to") java.time.Instant to,
       @Param("excludeInspectionId") UUID excludeInspectionId);
 
   @Query(

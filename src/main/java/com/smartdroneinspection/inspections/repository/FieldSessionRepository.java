@@ -2,6 +2,7 @@ package com.smartdroneinspection.inspections.repository;
 
 import com.smartdroneinspection.inspections.domain.FieldSession;
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -12,6 +13,8 @@ import org.springframework.data.repository.query.Param;
 public interface FieldSessionRepository extends JpaRepository<FieldSession, UUID> {
 
   List<FieldSession> findByInspectionIdOrderByCreatedAtAsc(UUID inspectionId);
+
+  List<FieldSession> findByInspectionIdInOrderByCreatedAtAsc(Collection<UUID> inspectionIds);
 
   Optional<FieldSession> findByIdAndInspectionId(UUID id, UUID inspectionId);
 
