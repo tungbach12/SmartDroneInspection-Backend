@@ -57,7 +57,11 @@ class ServicePaymentSchemaMigrationTest {
                 Integer.class))
         .isZero();
     assertColumns(
-        "service_invoices", "occurrence_id", "total_price", "vat_rate", "report_accepted_at");
+        "service_invoices",
+        "occurrence_id",
+        "total_price",
+        "commission_rate",
+        "report_accepted_at");
     assertColumns(
         "service_payments",
         "occurrence_id",
@@ -84,8 +88,6 @@ class ServicePaymentSchemaMigrationTest {
         "amount",
         "inspector_payout_reduction",
         "platform_commission_adjustment",
-        "vat_adjustment",
-        "tncn_adjustment",
         "platform_absorbed_amount",
         "refund_reference",
         "reason",
@@ -199,11 +201,7 @@ class ServicePaymentSchemaMigrationTest {
     ServiceRequestOccurrence occurrence =
         new ServiceRequestOccurrence(request.getId(), 1, start, start.plusSeconds(3600));
     occurrence.assign(inspector.getId(), drone.getId(), inspection.getId(), customer.getId());
-    occurrence.snapshotFinance(
-        new BigDecimal("11000000.00"),
-        new BigDecimal("10.00"),
-        new BigDecimal("15.00"),
-        new BigDecimal("10.00"));
+    occurrence.snapshotFinance(new BigDecimal("11000000.00"), new BigDecimal("15.00"));
     occurrence.acceptReport();
     occurrence.assignSepayOrder(9922334455L);
     occurrence.confirmOnlinePayment("PAY-TEST-REF", new BigDecimal("11000000.00"), "SEPAY");

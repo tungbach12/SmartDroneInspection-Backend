@@ -167,19 +167,25 @@ class FullDatabaseSchemaMigrationTest {
         .containsExactly(
             "1", "2", "3", "4", "60", "61", "62", "63", "64", "65", "66", "67", "68", "69", "70",
             "71", "72", "73", "74", "75", "76", "77", "78", "79", "80", "81", "82", "83", "84",
-            "85", "86", "87", "88", "89");
+            "85", "86", "87", "88", "89", "90");
 
     assertColumns(
         "inspector_applications", "citizen_id_front_file_key", "citizen_id_back_file_key");
     assertColumns("inspector_profiles", "citizen_id_front_file_key", "citizen_id_back_file_key");
 
-    assertColumns("inspection_finance_settings", "tncn_threshold_amount", "deposit_rate");
+    assertColumns("inspection_finance_settings", "commission_rate", "deposit_rate");
+    assertNoColumn("inspection_finance_settings", "vat_rate");
+    assertNoColumn("inspection_finance_settings", "tncn_rate");
+    assertNoColumn("inspection_finance_settings", "tncn_threshold_amount");
     assertColumns(
         "service_requests",
         "deposit_status",
         "deposit_remittance_status",
         "deposit_remittance_reference");
-    assertColumns("service_invoices", "tncn_threshold_amount");
+    assertColumns("service_invoices", "commission_rate");
+    assertNoColumn("service_invoices", "vat_rate");
+    assertNoColumn("service_invoices", "tncn_rate");
+    assertNoColumn("service_invoices", "tncn_threshold_amount");
 
     assertColumns(
         "platform_operations_settings",
@@ -413,7 +419,11 @@ class FullDatabaseSchemaMigrationTest {
         .isEqualTo(1);
 
     assertColumns(
-        "service_invoices", "occurrence_id", "total_price", "vat_rate", "report_accepted_at");
+        "service_invoices",
+        "occurrence_id",
+        "total_price",
+        "commission_rate",
+        "report_accepted_at");
     assertColumns(
         "service_payments",
         "occurrence_id",
@@ -438,8 +448,6 @@ class FullDatabaseSchemaMigrationTest {
         "amount",
         "inspector_payout_reduction",
         "platform_commission_adjustment",
-        "vat_adjustment",
-        "tncn_adjustment",
         "platform_absorbed_amount",
         "refund_reference",
         "request_reference",
@@ -453,6 +461,8 @@ class FullDatabaseSchemaMigrationTest {
         "cancelled_by_user_id",
         "cancelled_at",
         "cancellation_reason");
+    assertNoColumn("service_refunds", "vat_adjustment");
+    assertNoColumn("service_refunds", "tncn_adjustment");
     assertColumns(
         "inspector_receivables",
         "id",

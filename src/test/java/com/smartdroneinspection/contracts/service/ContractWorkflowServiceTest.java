@@ -834,11 +834,7 @@ class ContractWorkflowServiceTest {
             Instant.parse("2027-02-01T09:00:00Z"),
             Instant.parse("2027-02-01T10:00:00Z"));
     paidOccurrence.assign(inspectorId, droneId, UUID.randomUUID(), managerId);
-    paidOccurrence.snapshotFinance(
-        new BigDecimal("11000000.00"),
-        new BigDecimal("10.00"),
-        new BigDecimal("15.00"),
-        new BigDecimal("10.00"));
+    paidOccurrence.snapshotFinance(new BigDecimal("11000000.00"), new BigDecimal("15.00"));
     paidOccurrence.acceptReport(UUID.randomUUID(), customerId);
     paidOccurrence.confirmOnlinePayment("PAY-200", new BigDecimal("11000000.00"), "SEPAY");
 
@@ -870,13 +866,13 @@ class ContractWorkflowServiceTest {
 
     assertThat(result.summary().transactionCount()).isEqualTo(1);
     assertThat(result.summary().netPlatformInflow()).isEqualByComparingTo("11000000.00");
-    assertThat(result.summary().totalCommissionEarned()).isEqualByComparingTo("1500000.00");
+    assertThat(result.summary().totalCommissionEarned()).isEqualByComparingTo("1650000.00");
     assertThat(result.content()).hasSize(1);
     assertThat(result.content().getFirst().customerName()).isEqualTo("Customer Demo");
     assertThat(result.customerAvatarUrls())
         .containsExactlyEntriesOf(Map.of(orgId, "https://cdn.test/customer.png"));
     assertThat(result.content().getFirst().netCommissionAmount())
-        .isEqualByComparingTo("1500000.00");
+        .isEqualByComparingTo("1650000.00");
 
     assertThatThrownBy(() -> service.managerFinanceHistory(customerId, 0, 20))
         .isInstanceOf(BusinessException.class);
@@ -889,10 +885,7 @@ class ContractWorkflowServiceTest {
             Instant.parse("2027-02-02T10:00:00Z"));
     unpaidEligibleOccurrence.assign(inspectorId, droneId, UUID.randomUUID(), managerId);
     unpaidEligibleOccurrence.snapshotFinance(
-        new BigDecimal("11000000.00"),
-        new BigDecimal("10.00"),
-        new BigDecimal("15.00"),
-        new BigDecimal("10.00"));
+        new BigDecimal("11000000.00"), new BigDecimal("15.00"));
     unpaidEligibleOccurrence.markPayoutEligible();
 
     when(occurrences.findAllPayoutTrackableForManager())
@@ -906,11 +899,83 @@ class ContractWorkflowServiceTest {
     assertThat(payoutScopeResult.summary().transactionCount()).isEqualTo(1);
     assertThat(payoutScopeResult.summary().totalCustomerPaid()).isEqualByComparingTo("11000000.00");
     assertThat(payoutScopeResult.summary().pendingInspectorPayout())
-        .isEqualByComparingTo("15300000.00");
+        .isEqualByComparingTo("18700000.00");
     assertThat(payoutScopeResult.content()).hasSize(2);
     assertThat(payoutScopeResult.customerAvatarUrls()).isEmpty();
     assertThat(payoutScopeResult.content().get(1).paymentStatus()).isEqualTo("PENDING");
     assertThat(payoutScopeResult.content().get(1).payoutStatus()).isEqualTo("ELIGIBLE");
+  }
+
+  @Test
+  void managerFinanceHistoryCombinesUpfrontDepositsAndRemainingSettlementsWithoutDoubleCounting() {
+    UUID requestId = UUID.randomUUID();
+    ServiceRequest recurring =
+        requestWithId(requestId, LocalDate.of(2027, 2, 1), LocalDate.of(2027, 11, 1));
+    ReflectionTestUtils.setField(recurring, "requestType", RequestType.RECURRING);
+    ReflectionTestUtils.setField(recurring, "occurrenceCount", 10);
+    recurring.markQuoted();
+    ServiceRequestQuote quote =
+        new ServiceRequestQuote(
+            requestId,
+            "10-flight bridge maintenance",
+            Instant.parse("2027-02-01T09:00:00Z"),
+            Instant.parse("2027-02-01T11:00:00Z"),
+            new BigDecimal("10000000"),
+            managerId);
+    ReflectionTestUtils.setField(quote, "id", UUID.randomUUID());
+    recurring.acceptQuote(quote, customerId);
+    recurring.recordSignedContract("contracts/requests/" + requestId + "/signed.pdf");
+    recurring.initializeDepositTerms(new BigDecimal("30.00"), new BigDecimal("100000000"));
+    recurring.confirmOnlineDeposit("SEPAY-DEP-30M", new BigDecimal("30000000.00"), "SEPAY");
+
+    ServiceRequestOccurrence settledOcc1 =
+        new ServiceRequestOccurrence(
+            requestId,
+            1,
+            Instant.parse("2027-02-01T09:00:00Z"),
+            Instant.parse("2027-02-01T11:00:00Z"));
+    settledOcc1.assign(inspectorId, droneId, UUID.randomUUID(), managerId);
+    settledOcc1.snapshotFinance(new BigDecimal("10000000.00"), new BigDecimal("15.00"));
+    settledOcc1.allocateDeposit(new BigDecimal("3000000.00"));
+    settledOcc1.acceptReport(UUID.randomUUID(), customerId);
+    settledOcc1.confirmOnlinePayment("VNP-BAL-7M", new BigDecimal("7000000.00"), "VNPAY");
+
+    var pageable = org.springframework.data.domain.PageRequest.of(0, 20);
+    when(occurrences.findAllPaidForManager()).thenReturn(List.of(settledOcc1));
+    when(occurrences.pagePaidForManager(pageable))
+        .thenReturn(
+            new org.springframework.data.domain.PageImpl<>(List.of(settledOcc1), pageable, 1));
+    when(requests.findById(requestId)).thenReturn(Optional.of(recurring));
+    when(requests.findByDepositStatusOrderByDepositConfirmedAtDesc(
+            ServiceRequest.DepositStatus.PAID))
+        .thenReturn(List.of(recurring));
+    when(quotes.findByRequestId(requestId)).thenReturn(Optional.of(quote));
+    when(occurrences.findByRequestIdOrderByOccurrenceIndexAsc(requestId)).thenReturn(List.of());
+
+    var history = service.managerFinanceHistory(managerId, 0, 20);
+
+    assertThat(history.summary().transactionCount()).isEqualTo(2);
+    assertThat(history.summary().totalDepositCollected()).isEqualByComparingTo("30000000.00");
+    assertThat(history.summary().totalSettlementCollected()).isEqualByComparingTo("7000000.00");
+    assertThat(history.summary().totalCustomerPaid()).isEqualByComparingTo("37000000.00");
+    assertThat(history.summary().netPlatformInflow()).isEqualByComparingTo("37000000.00");
+    assertThat(history.summary().totalCommissionEarned()).isEqualByComparingTo("1500000.00");
+    assertThat(history.summary().totalInspectorNetPayout()).isEqualByComparingTo("8500000.00");
+
+    assertThat(history.contractDeposits()).hasSize(1);
+    assertThat(history.contractDeposits().getFirst().amount()).isEqualByComparingTo("30000000.00");
+    assertThat(history.contractDeposits().getFirst().contractTotalAmount())
+        .isEqualByComparingTo("100000000");
+    assertThat(history.contractDeposits().getFirst().occurrenceCount()).isEqualTo(10);
+
+    assertThat(history.content()).hasSize(1);
+    assertThat(history.content().getFirst().totalContractValue())
+        .isEqualByComparingTo("10000000.00");
+    assertThat(history.content().getFirst().depositAllocatedAmount())
+        .isEqualByComparingTo("3000000.00");
+    assertThat(history.content().getFirst().settlementPaidAmount())
+        .isEqualByComparingTo("7000000.00");
+    assertThat(history.content().getFirst().netPlatformInflow()).isEqualByComparingTo("7000000.00");
   }
 
   @Test
@@ -924,11 +989,7 @@ class ContractWorkflowServiceTest {
             Instant.parse("2027-02-01T10:00:00Z"));
     ReflectionTestUtils.setField(paidOccurrence, "id", occurrenceId);
     paidOccurrence.assign(inspectorId, droneId, UUID.randomUUID(), managerId);
-    paidOccurrence.snapshotFinance(
-        new BigDecimal("11000000.00"),
-        new BigDecimal("10.00"),
-        new BigDecimal("15.00"),
-        new BigDecimal("10.00"));
+    paidOccurrence.snapshotFinance(new BigDecimal("11000000.00"), new BigDecimal("15.00"));
     paidOccurrence.acceptReport(UUID.randomUUID(), customerId);
     paidOccurrence.confirmOnlinePayment("PAY-201", new BigDecimal("11000000.00"), "VNPAY");
     ReflectionTestUtils.setField(
@@ -944,7 +1005,7 @@ class ContractWorkflowServiceTest {
     var detail = service.managerFinanceHistoryDetail(managerId, occurrenceId);
 
     assertThat(detail.totalPrice()).isEqualByComparingTo("11000000.00");
-    assertThat(detail.commissionAmount()).isEqualByComparingTo("1500000.00");
+    assertThat(detail.commissionAmount()).isEqualByComparingTo("1650000.00");
   }
 
   @Test
@@ -2281,7 +2342,7 @@ class ContractWorkflowServiceTest {
             new BusinessException(
                 HttpStatus.CONFLICT,
                 "FINANCE_SETTINGS_REQUIRED",
-                "Admin must configure inspection commission, VAT, and TNCN rates before payable quotes can be issued"))
+                "Admin must configure inspection commission rate before payable quotes can be issued"))
         .when(financeSettingsService)
         .requireConfiguredRates();
 
@@ -2295,11 +2356,11 @@ class ContractWorkflowServiceTest {
 
     assertThatThrownBy(() -> service.saveQuote(managerId, requestId, vndQuote))
         .isInstanceOf(BusinessException.class)
-        .hasMessageContaining("Admin must configure inspection commission, VAT, and TNCN rates");
+        .hasMessageContaining("Admin must configure inspection commission rate");
   }
 
   @Test
-  @DisplayName("Accepting VND quote snapshots inclusive VAT split, commission, and payout amounts")
+  @DisplayName("Accepting VND quote snapshots commission and inspector payout amounts")
   void acceptVndQuoteSnapshotsFinanceAmountsPerOccurrence() {
     UUID requestId = UUID.randomUUID();
     ServiceRequest request =
@@ -2325,8 +2386,7 @@ class ContractWorkflowServiceTest {
     when(messages.findByRequestIdOrderByCreatedAtAscIdAsc(requestId)).thenReturn(List.of());
 
     InspectionFinanceSettings settings =
-        new InspectionFinanceSettings(
-            new BigDecimal("15.00"), new BigDecimal("10.00"), new BigDecimal("10.00"), managerId);
+        new InspectionFinanceSettings(new BigDecimal("15.00"), managerId);
     when(financeSettingsService.findCurrentSettings()).thenReturn(Optional.of(settings));
 
     ArgumentCaptor<ServiceRequestOccurrence> captor =
@@ -2340,15 +2400,9 @@ class ContractWorkflowServiceTest {
 
     assertThat(materialized.getCurrency()).isEqualTo("VND");
     assertThat(materialized.getTotalPrice()).isEqualByComparingTo("11000000.00");
-    assertThat(materialized.getServiceBaseAmount()).isEqualByComparingTo("10000000.00");
-    assertThat(materialized.getVatRate()).isEqualByComparingTo("10.00");
-    assertThat(materialized.getVatAmount()).isEqualByComparingTo("1000000.00");
     assertThat(materialized.getCommissionRate()).isEqualByComparingTo("15.00");
-    assertThat(materialized.getCommissionAmount()).isEqualByComparingTo("1500000.00");
-    assertThat(materialized.getInspectorGrossPayout()).isEqualByComparingTo("8500000.00");
-    assertThat(materialized.getTncnRate()).isEqualByComparingTo("10.00");
-    assertThat(materialized.getTncnAmount()).isEqualByComparingTo("850000.00");
-    assertThat(materialized.getInspectorNetPayout()).isEqualByComparingTo("7650000.00");
+    assertThat(materialized.getCommissionAmount()).isEqualByComparingTo("1650000.00");
+    assertThat(materialized.getInspectorNetPayout()).isEqualByComparingTo("9350000.00");
   }
 
   @Test
@@ -2365,34 +2419,21 @@ class ContractWorkflowServiceTest {
     occurrence.snapshotFinance(
         "VND",
         new BigDecimal("11000000.00"),
-        new BigDecimal("10000000.00"),
-        new BigDecimal("10.00"),
-        new BigDecimal("1000000.00"),
         new BigDecimal("15.00"),
-        new BigDecimal("1500000.00"),
-        new BigDecimal("8500000.00"),
-        new BigDecimal("10.00"),
-        new BigDecimal("850000.00"),
-        new BigDecimal("7650000.00"));
+        new BigDecimal("1650000.00"),
+        new BigDecimal("9350000.00"));
 
     // Attempting a second snapshot with new rates has no effect (immutable)
     occurrence.snapshotFinance(
         "VND",
         new BigDecimal("11000000.00"),
-        new BigDecimal("10000000.00"),
-        new BigDecimal("8.00"),
-        new BigDecimal("800000.00"),
         new BigDecimal("25.00"),
-        new BigDecimal("2500000.00"),
-        new BigDecimal("7500000.00"),
-        new BigDecimal("20.00"),
-        new BigDecimal("1500000.00"),
-        new BigDecimal("6000000.00"));
+        new BigDecimal("2750000.00"),
+        new BigDecimal("8250000.00"));
 
     assertThat(occurrence.getCommissionRate()).isEqualByComparingTo("15.00");
-    assertThat(occurrence.getCommissionAmount()).isEqualByComparingTo("1500000.00");
-    assertThat(occurrence.getVatRate()).isEqualByComparingTo("10.00");
-    assertThat(occurrence.getInspectorNetPayout()).isEqualByComparingTo("7650000.00");
+    assertThat(occurrence.getCommissionAmount()).isEqualByComparingTo("1650000.00");
+    assertThat(occurrence.getInspectorNetPayout()).isEqualByComparingTo("9350000.00");
   }
 
   @Test
@@ -2479,15 +2520,9 @@ class ContractWorkflowServiceTest {
     occurrence.snapshotFinance(
         "VND",
         new BigDecimal("11000000.00"),
-        new BigDecimal("10000000.00"),
-        new BigDecimal("10.00"),
-        new BigDecimal("1000000.00"),
         new BigDecimal("15.00"),
-        new BigDecimal("1500000.00"),
-        new BigDecimal("8500000.00"),
-        new BigDecimal("10.00"),
-        new BigDecimal("850000.00"),
-        new BigDecimal("7650000.00"));
+        new BigDecimal("1650000.00"),
+        new BigDecimal("9350000.00"));
     occurrence.acceptReport(versionId, customerId);
 
     when(requests.findWithLockById(requestId)).thenReturn(Optional.of(request));
@@ -2553,15 +2588,9 @@ class ContractWorkflowServiceTest {
     occurrence.snapshotFinance(
         "VND",
         new BigDecimal("11000000.00"),
-        new BigDecimal("10000000.00"),
-        new BigDecimal("10.00"),
-        new BigDecimal("1000000.00"),
         new BigDecimal("15.00"),
-        new BigDecimal("1500000.00"),
-        new BigDecimal("8500000.00"),
-        new BigDecimal("10.00"),
-        new BigDecimal("850000.00"),
-        new BigDecimal("7650000.00"));
+        new BigDecimal("1650000.00"),
+        new BigDecimal("9350000.00"));
 
     when(requests.findWithLockById(requestId)).thenReturn(Optional.of(request));
     when(occurrences.findWithLockById(occurrenceId)).thenReturn(Optional.of(occurrence));
@@ -2657,11 +2686,7 @@ class ContractWorkflowServiceTest {
             Instant.parse("2027-02-01T10:00:00Z"));
     ReflectionTestUtils.setField(occurrence, "id", occurrenceId);
     occurrence.assign(inspectorId, droneId, inspectionId, managerId);
-    occurrence.snapshotFinance(
-        new BigDecimal("12000000.00"),
-        new BigDecimal("10.00"),
-        new BigDecimal("15.00"),
-        new BigDecimal("10.00"));
+    occurrence.snapshotFinance(new BigDecimal("12000003.00"), new BigDecimal("15.00"));
     occurrence.acceptReport(UUID.randomUUID(), customerId);
     occurrence.confirmPayment("WIRE-PAID", occurrence.getTotalPrice(), managerId);
     occurrence.markPayoutEligible();
@@ -2673,21 +2698,26 @@ class ContractWorkflowServiceTest {
     when(occurrences.findByPayoutOrderCode(any())).thenReturn(Optional.empty());
     when(occurrences.findByGatewayOrderCode(any())).thenReturn(Optional.empty());
     when(sepayGateway.createPayoutLink(
-            any(long.class), eq(8345455L), eq("0123456789"), eq("Vietcombank"), eq("PHAM VAN BAY")))
+            any(long.class),
+            eq(10200003L),
+            eq("0123456789"),
+            eq("Vietcombank"),
+            eq("PHAM VAN BAY")))
         .thenAnswer(
             inv -> {
               long code = inv.getArgument(0);
               return new com.smartdroneinspection.contracts.gateway.SepayGateway.SepayPaymentLink(
                   code,
-                  "https://vietqr.app/img?acc=0123456789&bank=VCB&amount=8345455&des=SDIPAY" + code,
+                  "https://vietqr.app/img?acc=0123456789&bank=VCB&amount=10200003&des=SDIPAY"
+                      + code,
                   "SDIPAY" + code,
-                  8345455L,
+                  10200003L,
                   String.valueOf(code),
                   "PENDING");
             });
 
     var checkout = service.createSepayPayoutLink(managerId, inspectionId);
-    assertThat(checkout.amount()).isEqualTo(8345455L);
+    assertThat(checkout.amount()).isEqualTo(10200003L);
     assertThat(checkout.qrCode()).isEqualTo("SDIPAY" + checkout.orderCode());
     assertThat(occurrence.getPayoutOrderCode()).isEqualTo(checkout.orderCode());
 
@@ -2702,7 +2732,7 @@ class ContractWorkflowServiceTest {
             ex -> assertThat(((BusinessException) ex).code()).isEqualTo("PAYOUT_AMOUNT_MISMATCH"));
 
     // Matching amount automatically settles payout & attributes assigned manager
-    service.applySepayWebhookPayout(checkout.orderCode(), 8345455L, "FT261124-AUTO");
+    service.applySepayWebhookPayout(checkout.orderCode(), 10200003L, "FT261124-AUTO");
     assertThat(occurrence.getPayoutStatus())
         .isEqualTo(ServiceRequestOccurrence.OccurrencePayoutStatus.PAID);
     assertThat(occurrence.getPayoutReference()).isEqualTo("FT261124-AUTO");
@@ -2725,7 +2755,7 @@ class ContractWorkflowServiceTest {
             1,
             Instant.parse("2027-02-01T09:00:00Z"),
             Instant.parse("2027-02-01T10:00:00Z"));
-    occurrence.snapshotFinance(new BigDecimal("100000.00"), null, null, null);
+    occurrence.snapshotFinance(new BigDecimal("100000.00"), null);
     occurrence.acceptReport(UUID.randomUUID(), customerId);
     occurrence.assignSepayOrder(123456L);
     when(requests.findWithLockById(requestId)).thenReturn(Optional.of(request));
@@ -2756,7 +2786,7 @@ class ContractWorkflowServiceTest {
             Instant.parse("2027-02-01T09:00:00Z"),
             Instant.parse("2027-02-01T10:00:00Z"));
     occurrence.assign(inspectorId, droneId, inspectionId, managerId);
-    occurrence.snapshotFinance(new BigDecimal("100000.00"), null, null, null);
+    occurrence.snapshotFinance(new BigDecimal("100000.00"), null);
     occurrence.acceptReport(UUID.randomUUID(), customerId);
     occurrence.assignSepayOrder(123456L);
 
@@ -2807,7 +2837,7 @@ class ContractWorkflowServiceTest {
             Instant.parse("2027-02-01T09:00:00Z"),
             Instant.parse("2027-02-01T10:00:00Z"));
     occurrence.assign(inspectorId, droneId, inspectionId, managerId);
-    occurrence.snapshotFinance(new BigDecimal("100000.00"), null, null, null);
+    occurrence.snapshotFinance(new BigDecimal("100000.00"), null);
     occurrence.acceptReport(UUID.randomUUID(), customerId);
     occurrence.assignVnPayOrder(555001L);
 
@@ -2878,7 +2908,7 @@ class ContractWorkflowServiceTest {
             1,
             Instant.parse("2027-02-01T09:00:00Z"),
             Instant.parse("2027-02-01T10:00:00Z"));
-    occurrence.snapshotFinance(new BigDecimal("100000.50"), null, null, null);
+    occurrence.snapshotFinance(new BigDecimal("100000.50"), null);
     occurrence.acceptReport(UUID.randomUUID(), customerId);
 
     when(requests.findById(requestId)).thenReturn(Optional.of(request));
@@ -2905,7 +2935,7 @@ class ContractWorkflowServiceTest {
             1,
             Instant.parse("2027-02-01T09:00:00Z"),
             Instant.parse("2027-02-01T10:00:00Z"));
-    occurrence.snapshotFinance(new BigDecimal("100000.00"), null, null, null);
+    occurrence.snapshotFinance(new BigDecimal("100000.00"), null);
     occurrence.acceptReport(UUID.randomUUID(), customerId);
     occurrence.assignVnPayOrder(orderCode);
 
@@ -2934,15 +2964,9 @@ class ContractWorkflowServiceTest {
     occurrence.snapshotFinance(
         "VND",
         new BigDecimal("11000000.00"),
-        new BigDecimal("10000000.00"),
-        new BigDecimal("10.00"),
-        new BigDecimal("1000000.00"),
         new BigDecimal("15.00"),
-        new BigDecimal("1500000.00"),
-        new BigDecimal("8500000.00"),
-        new BigDecimal("10.00"),
-        new BigDecimal("850000.00"),
-        new BigDecimal("7650000.00"));
+        new BigDecimal("1650000.00"),
+        new BigDecimal("9350000.00"));
     occurrence.acceptReport(UUID.randomUUID(), customerId);
     occurrence.confirmOnlinePayment("SEPAY-REFUND-TEST", new BigDecimal("11000000.00"), "SEPAY");
 
@@ -3007,9 +3031,7 @@ class ContractWorkflowServiceTest {
         new CompleteOccurrenceRefundRequest(
             new BigDecimal("1000000.00"),
             new BigDecimal("250000.00"),
-            new BigDecimal("250000.00"),
-            new BigDecimal("100000.00"),
-            new BigDecimal("900000.00"),
+            new BigDecimal("1250000.00"),
             "BANK-REFUND-001"));
     assertThat(partial.getStatus()).isEqualTo(ServiceRefund.RefundStatus.COMPLETED);
     assertThat(occurrence.getRefundedAmount()).isEqualByComparingTo("2500000.00");
@@ -3037,7 +3059,7 @@ class ContractWorkflowServiceTest {
             Instant.parse("2027-02-01T09:00:00Z"),
             Instant.parse("2027-02-01T10:00:00Z"));
     occurrence.assign(inspectorId, droneId, UUID.randomUUID(), managerId);
-    occurrence.snapshotFinance(new BigDecimal("100.00"), null, null, null);
+    occurrence.snapshotFinance(new BigDecimal("100.00"), null);
     occurrence.acceptReport(UUID.randomUUID(), customerId);
     occurrence.confirmOnlinePayment("PAY-100", new BigDecimal("100.00"), "SEPAY");
 
@@ -3348,24 +3370,21 @@ class ContractWorkflowServiceTest {
             1,
             Instant.parse("2027-02-01T09:00:00Z"),
             Instant.parse("2027-02-01T10:00:00Z"));
-    occ1.snapshotFinance(
-        new BigDecimal("10000000"), BigDecimal.ZERO, new BigDecimal("15.00"), BigDecimal.ZERO);
+    occ1.snapshotFinance(new BigDecimal("10000000"), new BigDecimal("15.00"));
     ServiceRequestOccurrence occ2 =
         new ServiceRequestOccurrence(
             requestId,
             2,
             Instant.parse("2027-02-08T09:00:00Z"),
             Instant.parse("2027-02-08T10:00:00Z"));
-    occ2.snapshotFinance(
-        new BigDecimal("10000000"), BigDecimal.ZERO, new BigDecimal("15.00"), BigDecimal.ZERO);
+    occ2.snapshotFinance(new BigDecimal("10000000"), new BigDecimal("15.00"));
     ServiceRequestOccurrence occ3 =
         new ServiceRequestOccurrence(
             requestId,
             3,
             Instant.parse("2027-02-15T09:00:00Z"),
             Instant.parse("2027-02-15T10:00:00Z"));
-    occ3.snapshotFinance(
-        new BigDecimal("10000000"), BigDecimal.ZERO, new BigDecimal("15.00"), BigDecimal.ZERO);
+    occ3.snapshotFinance(new BigDecimal("10000000"), new BigDecimal("15.00"));
 
     when(requests.findByIdAndOwnerCustomerId(requestId, orgId)).thenReturn(Optional.of(request));
     when(requests.findById(requestId)).thenReturn(Optional.of(request));
@@ -3488,6 +3507,12 @@ class ContractWorkflowServiceTest {
     var managerHistory = service.managerFinanceHistory(managerId, 0, 20);
     assertThat(managerHistory.contractDeposits()).hasSize(1);
     assertThat(managerHistory.contractDeposits().getFirst().reference()).isEqualTo("FT-SEPAY-2026");
+    assertThat(managerHistory.contractDeposits().getFirst().contractTotalAmount())
+        .isEqualByComparingTo("10000000");
+    assertThat(managerHistory.summary().transactionCount()).isEqualTo(1);
+    assertThat(managerHistory.summary().totalDepositCollected()).isEqualByComparingTo("3000000.00");
+    assertThat(managerHistory.summary().totalSettlementCollected()).isEqualByComparingTo("0.00");
+    assertThat(managerHistory.summary().netPlatformInflow()).isEqualByComparingTo("3000000.00");
 
     // Admin list & get expose deposit settlement proof while masking commercial quote/contract
     when(requests.findAllByOrderByCreatedAtDesc()).thenReturn(List.of(request));
@@ -3581,11 +3606,7 @@ class ContractWorkflowServiceTest {
             Instant.parse("2027-02-01T10:00:00Z"));
     ReflectionTestUtils.setField(occurrence, "id", occurrenceId);
     occurrence.assign(inspectorId, droneId, inspectionId, managerId);
-    occurrence.snapshotFinance(
-        new BigDecimal("1000000"),
-        new BigDecimal("10.00"),
-        new BigDecimal("15.00"),
-        new BigDecimal("10.00"));
+    occurrence.snapshotFinance(new BigDecimal("1000000"), new BigDecimal("15.00"));
     occurrence.acceptReport(versionId, customerId);
 
     when(requests.findWithLockByIdAndOwnerCustomerId(requestId, orgId))
@@ -3622,8 +3643,7 @@ class ContractWorkflowServiceTest {
             Instant.parse("2027-02-01T10:00:00Z"));
     ReflectionTestUtils.setField(occurrence, "id", occurrenceId);
     occurrence.assign(inspectorId, droneId, inspectionId, managerId);
-    occurrence.snapshotFinance(
-        new BigDecimal("1000000"), BigDecimal.ZERO, new BigDecimal("15.00"), BigDecimal.ZERO);
+    occurrence.snapshotFinance(new BigDecimal("1000000"), new BigDecimal("15.00"));
     occurrence.acceptReport(UUID.randomUUID(), customerId);
     occurrence.confirmPayment("WIRE-DUP-TEST", new BigDecimal("1000000"), managerId);
     occurrence.markPayoutEligible();
@@ -3669,11 +3689,7 @@ class ContractWorkflowServiceTest {
             Instant.parse("2027-02-01T10:00:00Z"));
     ReflectionTestUtils.setField(occurrence, "id", occurrenceId);
     occurrence.assign(inspectorId, droneId, inspectionId, managerId);
-    occurrence.snapshotFinance(
-        new BigDecimal("1000000"),
-        new BigDecimal("10.00"),
-        new BigDecimal("15.00"),
-        new BigDecimal("10.00"));
+    occurrence.snapshotFinance(new BigDecimal("1000000"), new BigDecimal("15.00"));
     occurrence.acceptReport(UUID.randomUUID(), customerId);
     occurrence.confirmPayment("WIRE-1", new BigDecimal("1000000"), managerId);
     occurrence.initiateRefund(
@@ -3758,11 +3774,7 @@ class ContractWorkflowServiceTest {
             Instant.parse("2027-02-01T10:00:00Z"));
     ReflectionTestUtils.setField(occurrence, "id", occurrenceId);
     occurrence.assign(inspectorId, droneId, inspectionId, managerId);
-    occurrence.snapshotFinance(
-        new BigDecimal("1000000"),
-        new BigDecimal("10.00"),
-        new BigDecimal("15.00"),
-        new BigDecimal("10.00"));
+    occurrence.snapshotFinance(new BigDecimal("1000000"), new BigDecimal("15.00"));
     occurrence.acceptReport(UUID.randomUUID(), customerId);
     occurrence.assignSepayOrder(999001L);
     ReflectionTestUtils.setField(occurrence.getPayment(), "paymentMethod", "MANUAL_WIRE");
@@ -3797,11 +3809,7 @@ class ContractWorkflowServiceTest {
             Instant.parse("2027-02-01T10:00:00Z"));
     ReflectionTestUtils.setField(occurrence, "id", occurrenceId);
     occurrence.assign(inspectorId, droneId, inspectionId, managerId);
-    occurrence.snapshotFinance(
-        new BigDecimal("1000000"),
-        new BigDecimal("10.00"),
-        new BigDecimal("15.00"),
-        new BigDecimal("10.00"));
+    occurrence.snapshotFinance(new BigDecimal("1000000"), new BigDecimal("15.00"));
     occurrence.acceptReport(UUID.randomUUID(), customerId);
     occurrence.confirmPayment("WIRE-2", new BigDecimal("1000000"), managerId);
     occurrence.initiateRefund(
@@ -3822,7 +3830,6 @@ class ContractWorkflowServiceTest {
 
     var customerStatus = service.getPaymentStatus(customerId, inspectionId);
     assertThat(customerStatus.commissionAmount()).isNull();
-    assertThat(customerStatus.tncnAmount()).isNull();
     assertThat(customerStatus.inspectorNetPayout()).isNull();
     assertThat(customerStatus.payoutStatus()).isNull();
     assertThat(customerStatus.payoutHeldForRefund()).isFalse();
@@ -3840,7 +3847,7 @@ class ContractWorkflowServiceTest {
         new ServiceRequestOccurrence(
             UUID.randomUUID(), 1, Instant.now(), Instant.now().plusSeconds(3600));
     var total = new BigDecimal("5000000");
-    occurrence.snapshotFinance(total, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO);
+    occurrence.snapshotFinance(total, BigDecimal.ZERO);
     occurrence.confirmDeposit("DEP-1", "SEPAY", Instant.now());
     occurrence.acceptReport();
     occurrence.assignSepayOrder(12345L);

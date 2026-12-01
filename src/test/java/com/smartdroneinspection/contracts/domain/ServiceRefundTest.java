@@ -53,8 +53,6 @@ class ServiceRefundTest {
                 r.completeExternalTransfer(
                     new BigDecimal("400000.00"),
                     new BigDecimal("200000.00"),
-                    new BigDecimal("100000.00"),
-                    new BigDecimal("0.00"),
                     new BigDecimal("0.00"),
                     "TX-1",
                     actor))
@@ -67,9 +65,7 @@ class ServiceRefundTest {
                 r.completeExternalTransfer(
                     new BigDecimal("400000.00"),
                     new BigDecimal("200000.00"),
-                    new BigDecimal("100000.00"),
-                    new BigDecimal("0.00"),
-                    new BigDecimal("400000.00"),
+                    new BigDecimal("500000.00"),
                     "TX-1",
                     actor))
         .isInstanceOf(IllegalArgumentException.class)
@@ -79,9 +75,7 @@ class ServiceRefundTest {
     r.completeExternalTransfer(
         new BigDecimal("400000.00"),
         new BigDecimal("200000.00"),
-        new BigDecimal("100000.00"),
-        new BigDecimal("50000.00"),
-        new BigDecimal("250000.00"),
+        new BigDecimal("400000.00"),
         "TX-1",
         actor);
 
@@ -91,9 +85,7 @@ class ServiceRefundTest {
     assertThat(r.getCompletedAt()).isNotNull();
     assertThat(r.getInspectorPayoutReduction()).isEqualByComparingTo("400000.00");
     assertThat(r.getPlatformCommissionAdjustment()).isEqualByComparingTo("200000.00");
-    assertThat(r.getVatAdjustment()).isEqualByComparingTo("100000.00");
-    assertThat(r.getTncnAdjustment()).isEqualByComparingTo("50000.00");
-    assertThat(r.getPlatformAbsorbedAmount()).isEqualByComparingTo("250000.00");
+    assertThat(r.getPlatformAbsorbedAmount()).isEqualByComparingTo("400000.00");
   }
 
   @Test
@@ -107,8 +99,6 @@ class ServiceRefundTest {
                     new BigDecimal("-1.00"),
                     new BigDecimal("1000000.00"),
                     new BigDecimal("0.00"),
-                    new BigDecimal("0.00"),
-                    new BigDecimal("0.00"),
                     "TX-1",
                     actor))
         .isInstanceOf(IllegalArgumentException.class)
@@ -121,15 +111,7 @@ class ServiceRefundTest {
     ServiceRefund r = initiated();
     UUID actor = UUID.randomUUID();
     assertThatThrownBy(
-            () ->
-                r.completeExternalTransfer(
-                    BigDecimal.ZERO,
-                    BigDecimal.ZERO,
-                    BigDecimal.ZERO,
-                    BigDecimal.ZERO,
-                    AMOUNT,
-                    "  ",
-                    actor))
+            () -> r.completeExternalTransfer(BigDecimal.ZERO, BigDecimal.ZERO, AMOUNT, "  ", actor))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("external reference are required");
   }
@@ -140,14 +122,7 @@ class ServiceRefundTest {
     ServiceRefund r = initiated();
     assertThatThrownBy(
             () ->
-                r.completeExternalTransfer(
-                    BigDecimal.ZERO,
-                    BigDecimal.ZERO,
-                    BigDecimal.ZERO,
-                    BigDecimal.ZERO,
-                    AMOUNT,
-                    "TX-1",
-                    null))
+                r.completeExternalTransfer(BigDecimal.ZERO, BigDecimal.ZERO, AMOUNT, "TX-1", null))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("external reference are required");
   }
@@ -156,25 +131,12 @@ class ServiceRefundTest {
   @DisplayName("A completed refund cannot be completed or cancelled again")
   void completedIsTerminal() {
     ServiceRefund r = initiated();
-    r.completeExternalTransfer(
-        BigDecimal.ZERO,
-        BigDecimal.ZERO,
-        BigDecimal.ZERO,
-        BigDecimal.ZERO,
-        AMOUNT,
-        "TX-1",
-        UUID.randomUUID());
+    r.completeExternalTransfer(BigDecimal.ZERO, BigDecimal.ZERO, AMOUNT, "TX-1", UUID.randomUUID());
 
     assertThatThrownBy(
             () ->
                 r.completeExternalTransfer(
-                    BigDecimal.ZERO,
-                    BigDecimal.ZERO,
-                    BigDecimal.ZERO,
-                    BigDecimal.ZERO,
-                    AMOUNT,
-                    "TX-2",
-                    UUID.randomUUID()))
+                    BigDecimal.ZERO, BigDecimal.ZERO, AMOUNT, "TX-2", UUID.randomUUID()))
         .isInstanceOf(IllegalStateException.class)
         .hasMessageContaining("Only an initiated refund can be completed");
 
@@ -219,26 +181,12 @@ class ServiceRefundTest {
   @DisplayName("reconcileAllocation is rejected once an allocation has already been recorded")
   void reconcileRejectedAfterAllocationRecorded() {
     ServiceRefund r = initiated();
-    r.completeExternalTransfer(
-        BigDecimal.ZERO,
-        BigDecimal.ZERO,
-        BigDecimal.ZERO,
-        BigDecimal.ZERO,
-        AMOUNT,
-        "TX-1",
-        UUID.randomUUID());
+    r.completeExternalTransfer(BigDecimal.ZERO, BigDecimal.ZERO, AMOUNT, "TX-1", UUID.randomUUID());
     // allocation already present -> rejected as already reconciled
     assertThatThrownBy(
             () ->
                 r.reconcileAllocation(
-                    BigDecimal.ZERO,
-                    BigDecimal.ZERO,
-                    BigDecimal.ZERO,
-                    BigDecimal.ZERO,
-                    AMOUNT,
-                    UUID.randomUUID(),
-                    "REF",
-                    "note"))
+                    BigDecimal.ZERO, BigDecimal.ZERO, AMOUNT, UUID.randomUUID(), "REF", "note"))
         .isInstanceOf(IllegalStateException.class)
         .hasMessageContaining("already reconciled or incomplete");
   }
@@ -250,26 +198,12 @@ class ServiceRefundTest {
     // The constructor sets status INITIATED, so this path is only exercised via the package-private
     // helpers; we assert the guard rejects incomplete input instead.
     ServiceRefund r = initiated();
-    r.completeExternalTransfer(
-        BigDecimal.ZERO,
-        BigDecimal.ZERO,
-        BigDecimal.ZERO,
-        BigDecimal.ZERO,
-        AMOUNT,
-        "TX-1",
-        UUID.randomUUID());
+    r.completeExternalTransfer(BigDecimal.ZERO, BigDecimal.ZERO, AMOUNT, "TX-1", UUID.randomUUID());
     // allocation already present -> reconcile is rejected
     assertThatThrownBy(
             () ->
                 r.reconcileAllocation(
-                    BigDecimal.ZERO,
-                    BigDecimal.ZERO,
-                    BigDecimal.ZERO,
-                    BigDecimal.ZERO,
-                    AMOUNT,
-                    UUID.randomUUID(),
-                    "REF",
-                    "note"))
+                    BigDecimal.ZERO, BigDecimal.ZERO, AMOUNT, UUID.randomUUID(), "REF", "note"))
         .isInstanceOf(IllegalStateException.class);
   }
 
@@ -280,26 +214,12 @@ class ServiceRefundTest {
     assertThatThrownBy(
             () ->
                 r.reconcileAllocation(
-                    BigDecimal.ZERO,
-                    BigDecimal.ZERO,
-                    BigDecimal.ZERO,
-                    BigDecimal.ZERO,
-                    AMOUNT,
-                    UUID.randomUUID(),
-                    "  ",
-                    "note"))
+                    BigDecimal.ZERO, BigDecimal.ZERO, AMOUNT, UUID.randomUUID(), "  ", "note"))
         .isInstanceOf(IllegalStateException.class);
     assertThatThrownBy(
             () ->
                 r.reconcileAllocation(
-                    BigDecimal.ZERO,
-                    BigDecimal.ZERO,
-                    BigDecimal.ZERO,
-                    BigDecimal.ZERO,
-                    AMOUNT,
-                    UUID.randomUUID(),
-                    "REF",
-                    "  "))
+                    BigDecimal.ZERO, BigDecimal.ZERO, AMOUNT, UUID.randomUUID(), "REF", "  "))
         .isInstanceOf(IllegalStateException.class);
   }
 

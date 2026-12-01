@@ -174,12 +174,6 @@ public interface ServiceRequestOccurrenceRepository
   Optional<ServiceRequestOccurrence> findWithLockByGatewayOrderCode(
       @Param("orderCode") Long orderCode);
 
-  @Lock(LockModeType.PESSIMISTIC_WRITE)
-  @Query(
-      "select occurrence from ServiceRequestOccurrence occurrence join occurrence.payment payment where payment.depositOrderCode = :orderCode")
-  Optional<ServiceRequestOccurrence> findWithLockByDepositOrderCode(
-      @Param("orderCode") Long orderCode);
-
   @Query(
       "select occurrence from ServiceRequestOccurrence occurrence join occurrence.payout payout where payout.payoutOrderCode = :payoutOrderCode")
   Optional<ServiceRequestOccurrence> findByPayoutOrderCode(
