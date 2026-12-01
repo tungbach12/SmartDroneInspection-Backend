@@ -591,8 +591,7 @@ public class InspectionFieldSessionService {
       durationMinutes = Math.max(1, mins);
     }
 
-    String missionTitle =
-        "Nhiệm vụ kiểm định " + inspection.getId().toString().substring(0, 8).toUpperCase();
+    String missionTitle = "Đợt kiểm tra thực địa";
     String location = "Hiện trường";
     String assetCategory = "Kiểm tra thực địa";
     String droneModel = "UAV";

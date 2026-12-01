@@ -64,6 +64,56 @@ public class InspectionContractSyncAdapter
   }
 
   @Override
+  @Transactional(readOnly = true)
+  public List<BusyOccurrenceSlot> findBusySlotsInRange(
+      Instant from, Instant to, UUID excludeInspectionId) {
+    if (from == null || to == null || !to.isAfter(from)) {
+      return List.of();
+    }
+    List<ServiceRequestOccurrence> rows =
+        occurrences.findAssignedWindowsInRangeExcludingInspection(from, to, excludeInspectionId);
+    if (rows.isEmpty()) {
+      return List.of();
+    }
+    List<UUID> requestIds =
+        rows.stream()
+            .map(ServiceRequestOccurrence::getRequestId)
+            .filter(java.util.Objects::nonNull)
+            .distinct()
+            .toList();
+    Map<UUID, UUID> assetIdByRequest = new java.util.HashMap<>();
+    if (!requestIds.isEmpty()) {
+      for (ServiceRequest req : requests.findAllById(requestIds)) {
+        if (req.getAssetId() != null) {
+          assetIdByRequest.put(req.getId(), req.getAssetId());
+        }
+      }
+    }
+    List<UUID> assetIds = assetIdByRequest.values().stream().distinct().toList();
+    Map<UUID, String> assetNameById = new java.util.HashMap<>();
+    if (!assetIds.isEmpty()) {
+      for (Asset asset : assets.findAllById(assetIds)) {
+        assetNameById.put(asset.getId(), asset.getName());
+      }
+    }
+    return rows.stream()
+        .map(
+            occ -> {
+              UUID assetId = assetIdByRequest.get(occ.getRequestId());
+              String assetName = assetId == null ? null : assetNameById.get(assetId);
+              return new BusyOccurrenceSlot(
+                  occ.getId(),
+                  occ.getInspectionId(),
+                  occ.getInspectorId(),
+                  occ.getDroneId(),
+                  occ.getPlannedStartAt(),
+                  occ.getPlannedEndAt(),
+                  assetName);
+            })
+        .toList();
+  }
+
+  @Override
   @Transactional
   public void syncRescheduleFromInspection(
       UUID inspectionId, Instant plannedStartAt, Instant plannedEndAt) {

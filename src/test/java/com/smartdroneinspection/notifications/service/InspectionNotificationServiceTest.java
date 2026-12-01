@@ -173,8 +173,8 @@ class InspectionNotificationServiceTest {
     assertThat(inspectorSaved.getEventType()).isEqualTo("INSPECTION_ASSIGNED");
     assertThat(inspectorSaved.getChannel()).isEqualTo(NotificationChannel.IN_APP);
     assertThat(inspectorSaved.getTitle()).isEqualTo("Inspection Assigned");
-    assertThat(inspectorSaved.getBody())
-        .contains("#" + inspectionId.toString().substring(0, 8).toUpperCase(java.util.Locale.ROOT));
+    assertThat(inspectorSaved.getBody()).contains("assigned to a new inspection");
+    assertThat(inspectorSaved.getBody()).doesNotContain(inspectionId.toString(), "#");
     assertThat(inspectorSaved.getTargetPath()).isEqualTo("/operations/inspections/" + inspectionId);
     assertThat(inspectorSaved.getStatus()).isEqualTo(NotificationStatus.SENT);
     assertThat(inspectorSaved.getDeduplicationKey()).isEqualTo(key);
@@ -326,7 +326,8 @@ class InspectionNotificationServiceTest {
             notification -> {
               assertThat(notification.getEventType()).isEqualTo("REPORT_SUBMITTED");
               assertThat(notification.getBody())
-                  .contains("Report version 2", inspectionId.toString(), "Pham Van Bay");
+                  .contains("Report version 2", "Pham Van Bay")
+                  .doesNotContain(inspectionId.toString());
               assertThat(notification.getDeduplicationKey())
                   .startsWith("REPORT_SUBMITTED:" + reportVersionId + ":");
             });
@@ -420,7 +421,9 @@ class InspectionNotificationServiceTest {
         .allSatisfy(
             notification -> {
               assertThat(notification.getEventType()).isEqualTo("PAYMENT_SETTLED");
-              assertThat(notification.getBody()).contains("PAYOS-123", "11000000.00");
+              assertThat(notification.getBody()).contains("PAYOS-123", "11,000,000 VND");
+              assertThat(notification.getBody())
+                  .doesNotContain(inspectionId.toString(), occurrenceId.toString());
               assertThat(notification.getDeduplicationKey())
                   .startsWith("PAYMENT_SETTLED:" + occurrenceId + ":");
             });
@@ -643,13 +646,16 @@ class InspectionNotificationServiceTest {
     ArgumentCaptor<Notification> captor = ArgumentCaptor.forClass(Notification.class);
     verify(notificationRepository, org.mockito.Mockito.times(6)).saveAndFlush(captor.capture());
 
+    String shortCode =
+        "#" + inspectionId.toString().substring(0, 8).toUpperCase(java.util.Locale.ROOT);
     var all = captor.getAllValues();
     assertThat(all)
         .filteredOn(n -> "INSPECTION_RESCHEDULED".equals(n.getEventType()))
         .allSatisfy(
             n -> {
               assertThat(n.getBody()).contains("Highlands Coffee", "30/12/2026 22:54 (UTC+7)");
-              assertThat(n.getBody()).doesNotContain(inspectionId.toString(), "15:54:00Z");
+              assertThat(n.getBody())
+                  .doesNotContain(inspectionId.toString(), shortCode, "15:54:00Z");
             });
     assertThat(all)
         .filteredOn(n -> "INSPECTION_REASSIGNED".equals(n.getEventType()))
@@ -658,14 +664,54 @@ class InspectionNotificationServiceTest {
             n -> {
               assertThat(n.getBody()).contains("Highlands Coffee", "Pilot Two");
               assertThat(n.getBody())
-                  .doesNotContain("awaiting acceptance", inspectionId.toString());
+                  .doesNotContain("awaiting acceptance", inspectionId.toString(), shortCode);
             });
     assertThat(all)
         .filteredOn(n -> "INSPECTION_CANCELLED".equals(n.getEventType()))
         .allSatisfy(
             n -> {
               assertThat(n.getBody()).contains("Highlands Coffee", "Mission cancelled.");
-              assertThat(n.getBody()).doesNotContain("..", inspectionId.toString());
+              assertThat(n.getBody()).doesNotContain("..", inspectionId.toString(), shortCode);
+            });
+  }
+
+  @Test
+  void labelLookupResolvesAssetNameWithoutRawIdsForReinspectionsAndRatings() {
+    UUID inspectionId = UUID.randomUUID();
+    UUID ratingId = UUID.randomUUID();
+    UUID reportVersionId = UUID.randomUUID();
+    UUID inspectorId = UUID.randomUUID();
+    UUID managerId = UUID.randomUUID();
+
+    com.smartdroneinspection.shared.api.InspectionLabelLookup labelLookup =
+        mock(com.smartdroneinspection.shared.api.InspectionLabelLookup.class);
+    when(labelLookup.findAssetNameByInspectionId(inspectionId))
+        .thenReturn(Optional.of("Nhà Văn hóa Sinh viên TP.HCM"));
+    when(userAccess.findActiveUser(inspectorId))
+        .thenReturn(Optional.of(new ActiveUser(inspectorId, Set.of("INSPECTOR"), "Pham Van Bay")));
+    when(userAccess.listActiveManagers())
+        .thenReturn(java.util.List.of(new ActiveUser(managerId, Set.of("MANAGER"), "Manager")));
+
+    InspectionNotificationService labeledService =
+        new InspectionNotificationService(
+            notificationRepository, userAccess, Optional.empty(), Optional.of(labelLookup));
+
+    labeledService.recordInspectionAssignmentRevoked(inspectionId, inspectorId);
+    labeledService.recordInspectorRated(
+        ratingId, inspectionId, inspectorId, "MANAGER", 5, false, Instant.now());
+    labeledService.recordReportSubmitted(
+        inspectionId, reportVersionId, 1, inspectorId, Instant.now());
+
+    ArgumentCaptor<Notification> captor = ArgumentCaptor.forClass(Notification.class);
+    verify(notificationRepository, org.mockito.Mockito.times(3)).saveAndFlush(captor.capture());
+
+    String shortCode =
+        "#" + inspectionId.toString().substring(0, 8).toUpperCase(java.util.Locale.ROOT);
+    assertThat(captor.getAllValues())
+        .allSatisfy(
+            n -> {
+              assertThat(n.getBody()).contains("Nhà Văn hóa Sinh viên TP.HCM");
+              assertThat(n.getBody()).doesNotContain(inspectionId.toString(), shortCode);
             });
   }
 }

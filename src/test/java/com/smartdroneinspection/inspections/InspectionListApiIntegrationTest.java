@@ -8,13 +8,18 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.setup.MockMvcBuilders.webAppContextSetup;
 
 import com.smartdroneinspection.TestcontainersConfiguration;
+import com.smartdroneinspection.inspections.domain.FieldSession;
+import com.smartdroneinspection.inspections.domain.Inspection;
 import com.smartdroneinspection.inspections.domain.InspectionReport;
+import com.smartdroneinspection.inspections.repository.FieldSessionRepository;
 import com.smartdroneinspection.inspections.repository.InspectionReportRepository;
 import com.smartdroneinspection.inspections.repository.InspectionRepository;
 import com.smartdroneinspection.users.domain.User;
 import com.smartdroneinspection.users.domain.enums.UserRole;
 import com.smartdroneinspection.users.domain.enums.UserStatus;
 import com.smartdroneinspection.users.repository.UserRepository;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -40,6 +45,7 @@ class InspectionListApiIntegrationTest {
   @Autowired WebApplicationContext webApplicationContext;
   @Autowired InspectionRepository inspections;
   @Autowired InspectionReportRepository reports;
+  @Autowired FieldSessionRepository sessions;
   @Autowired UserRepository users;
   @Autowired JdbcTemplate jdbcTemplate;
 
@@ -212,6 +218,111 @@ class InspectionListApiIntegrationTest {
         .andExpect(jsonPath("$.data.items").isEmpty());
   }
 
+  @Test
+  void statusFilterIsolatesOverdueReassignmentPendingAndAbortedAcrossPages() throws Exception {
+    UUID managerId = createPlatformManager();
+    Instant now = Instant.now();
+
+    Inspection overdueRow =
+        new Inspection(
+            fixture.reviewerId(),
+            fixture.assetId(),
+            fixture.inspectorId(),
+            null,
+            now.minus(4, ChronoUnit.HOURS),
+            now.minus(2, ChronoUnit.HOURS));
+    overdueRow.markOverdueNotified(now.minus(90, ChronoUnit.MINUTES));
+    UUID overdueId = inspections.saveAndFlush(overdueRow).getId();
+
+    Inspection declinedRow =
+        new Inspection(
+            fixture.reviewerId(),
+            fixture.assetId(),
+            fixture.inspectorId(),
+            null,
+            now.plus(1, ChronoUnit.DAYS),
+            now.plus(1, ChronoUnit.DAYS).plus(2, ChronoUnit.HOURS));
+    declinedRow.decline(fixture.inspectorId(), "Unavailable");
+    UUID declinedId = inspections.saveAndFlush(declinedRow).getId();
+
+    Inspection pendingRow =
+        new Inspection(
+            fixture.reviewerId(),
+            fixture.assetId(),
+            fixture.inspectorId(),
+            null,
+            now.plus(2, ChronoUnit.DAYS),
+            now.plus(2, ChronoUnit.DAYS).plus(2, ChronoUnit.HOURS));
+    pendingRow.markPendingAcceptance();
+    UUID pendingId = inspections.saveAndFlush(pendingRow).getId();
+
+    Inspection abortedRow =
+        new Inspection(
+            fixture.reviewerId(),
+            fixture.assetId(),
+            fixture.inspectorId(),
+            null,
+            now.minus(3, ChronoUnit.HOURS),
+            now.minus(1, ChronoUnit.HOURS));
+    UUID abortedId = inspections.saveAndFlush(abortedRow).getId();
+    FieldSession abortedSession =
+        new FieldSession(abortedId, FieldSession.IN_PROGRESS, now.minus(3, ChronoUnit.HOURS));
+    abortedSession.abort("High wind", fixture.inspectorId());
+    sessions.saveAndFlush(abortedSession);
+
+    mockMvc
+        .perform(
+            get("/api/v1/inspections")
+                .param("status", "OVERDUE")
+                .with(principal(managerId, "MANAGER")))
+        .andExpect(status().isOk())
+        .andExpect(
+            jsonPath("$.data.items[?(@.id == '%s')].overdue".formatted(overdueId)).value(true))
+        .andExpect(jsonPath("$.data.items[?(@.id == '%s')]".formatted(declinedId)).doesNotExist())
+        .andExpect(jsonPath("$.data.items[?(@.id == '%s')]".formatted(abortedId)).doesNotExist());
+
+    mockMvc
+        .perform(
+            get("/api/v1/inspections")
+                .param("status", "REASSIGNMENT_REQUIRED")
+                .with(principal(managerId, "MANAGER")))
+        .andExpect(status().isOk())
+        .andExpect(
+            jsonPath("$.data.items[?(@.id == '%s')].reassignmentRequired".formatted(declinedId))
+                .value(true))
+        .andExpect(jsonPath("$.data.items[?(@.id == '%s')]".formatted(overdueId)).doesNotExist());
+
+    mockMvc
+        .perform(
+            get("/api/v1/inspections")
+                .param("status", "PENDING_ACCEPTANCE")
+                .with(principal(managerId, "MANAGER")))
+        .andExpect(status().isOk())
+        .andExpect(
+            jsonPath("$.data.items[?(@.id == '%s')].assignmentStatus".formatted(pendingId))
+                .value("PENDING_ACCEPTANCE"))
+        .andExpect(jsonPath("$.data.items[?(@.id == '%s')]".formatted(declinedId)).doesNotExist());
+
+    mockMvc
+        .perform(
+            get("/api/v1/inspections")
+                .param("status", "SESSION_ABORTED")
+                .with(principal(managerId, "MANAGER")))
+        .andExpect(status().isOk())
+        .andExpect(
+            jsonPath("$.data.items[?(@.id == '%s')].latestSessionStatus".formatted(abortedId))
+                .value("ABORTED"))
+        .andExpect(jsonPath("$.data.items[?(@.id == '%s')]".formatted(overdueId)).doesNotExist());
+
+    mockMvc
+        .perform(
+            get("/api/v1/inspections")
+                .param("status", "NOT_A_STATUS")
+                .with(principal(managerId, "MANAGER")))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.code").value("INVALID_STATUS_FILTER"));
+  }
+
   /**
    * The schema carries composite asset and inspector foreign keys, so an inspection can only be
    * created when both belong to its own organization. That constraint is itself part of why a
@@ -283,6 +394,17 @@ class InspectionListApiIntegrationTest {
             UserStatus.ACTIVE);
     admin.addRole(UserRole.ADMIN);
     return users.saveAndFlush(admin).getId();
+  }
+
+  private UUID createPlatformManager() {
+    User manager =
+        new User(
+            "list-manager-" + UUID.randomUUID() + "@example.test",
+            "List platform manager",
+            null,
+            UserStatus.ACTIVE);
+    manager.addRole(UserRole.MANAGER);
+    return users.saveAndFlush(manager).getId();
   }
 
   private static RequestPostProcessor principal(UUID userId, String role) {

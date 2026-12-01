@@ -4,14 +4,18 @@ import com.smartdroneinspection.contracts.events.PaymentOverdueEvent;
 import com.smartdroneinspection.notifications.domain.Notification;
 import com.smartdroneinspection.notifications.domain.enums.NotificationChannel;
 import com.smartdroneinspection.notifications.repository.NotificationRepository;
+import com.smartdroneinspection.shared.api.InspectionContractSyncPort;
+import com.smartdroneinspection.shared.api.InspectionLabelLookup;
 import com.smartdroneinspection.users.UserAccess;
 import com.smartdroneinspection.users.UserAccess.ActiveUser;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.modulith.events.ApplicationModuleListener;
 import org.springframework.stereotype.Service;
@@ -35,11 +39,25 @@ public class PaymentOverdueNotificationListener {
 
   private final NotificationRepository notificationRepository;
   private final UserAccess userAccess;
+  private final Optional<InspectionLabelLookup> inspectionLabelLookup;
+  private final Optional<InspectionContractSyncPort> contractSyncPort;
 
   public PaymentOverdueNotificationListener(
       NotificationRepository notificationRepository, UserAccess userAccess) {
+    this(notificationRepository, userAccess, Optional.empty(), Optional.empty());
+  }
+
+  @Autowired
+  public PaymentOverdueNotificationListener(
+      NotificationRepository notificationRepository,
+      UserAccess userAccess,
+      Optional<InspectionLabelLookup> inspectionLabelLookup,
+      Optional<InspectionContractSyncPort> contractSyncPort) {
     this.notificationRepository = notificationRepository;
     this.userAccess = userAccess;
+    this.inspectionLabelLookup =
+        inspectionLabelLookup != null ? inspectionLabelLookup : Optional.empty();
+    this.contractSyncPort = contractSyncPort != null ? contractSyncPort : Optional.empty();
   }
 
   @ApplicationModuleListener
@@ -52,11 +70,12 @@ public class PaymentOverdueNotificationListener {
         event.paymentDueAt() != null
             ? VN_DATE_FORMAT.format(event.paymentDueAt().atZone(VN_ZONE))
             : null;
+    String assetName =
+        NotificationText.resolveInspectionAssetName(
+            event.inspectionId(), inspectionLabelLookup, contractSyncPort);
     String title = "Payment overdue";
     String subject =
-        event.inspectionId() != null
-            ? "the inspection report for inspection " + event.inspectionId()
-            : "the inspection report for occurrence " + event.occurrenceId();
+        assetName != null ? "the inspection report for " + assetName : "the inspection report";
     String body =
         subject
             + " has not been paid"

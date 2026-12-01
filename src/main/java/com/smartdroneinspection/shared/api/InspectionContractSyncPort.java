@@ -1,6 +1,7 @@
 package com.smartdroneinspection.shared.api;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -13,6 +14,15 @@ public interface InspectionContractSyncPort {
 
   record TimeoutRevertResult(UUID requestId, UUID assignedManagerId, int occurrenceIndex) {}
 
+  record BusyOccurrenceSlot(
+      UUID occurrenceId,
+      UUID inspectionId,
+      UUID inspectorId,
+      UUID droneId,
+      Instant startAt,
+      Instant endAt,
+      String assetName) {}
+
   record LinkedRequestInfo(UUID requestId, UUID assignedManagerId, String assetName) {
     public LinkedRequestInfo(UUID requestId, UUID assignedManagerId) {
       this(requestId, assignedManagerId, null);
@@ -21,6 +31,11 @@ public interface InspectionContractSyncPort {
 
   default Optional<LinkedRequestInfo> findLinkedRequestInfo(UUID inspectionId) {
     return Optional.empty();
+  }
+
+  default List<BusyOccurrenceSlot> findBusySlotsInRange(
+      Instant from, Instant to, UUID excludeInspectionId) {
+    return List.of();
   }
 
   boolean hasScheduleConflict(

@@ -51,6 +51,22 @@ class NotificationControllerTest {
   }
 
   @Test
+  void listForwardsCategoryFilterWhenProvided() {
+    UUID userId = UUID.randomUUID();
+    Jwt jwt = mock(Jwt.class);
+    when(jwt.getSubject()).thenReturn(userId.toString());
+
+    NotificationPageResponse pageResponse = new NotificationPageResponse(List.of(), 1, 20, 0, 0);
+    when(notificationService.list(userId, 1, 20, false, "WARNING")).thenReturn(pageResponse);
+
+    ApiResponse<NotificationPageResponse> response = controller.list(jwt, 1, 20, false, "WARNING");
+
+    assertThat(response.success()).isTrue();
+    assertThat(response.data()).isEqualTo(pageResponse);
+    verify(notificationService).list(userId, 1, 20, false, "WARNING");
+  }
+
+  @Test
   void unreadCountExtractsSubjectAndCallsService() {
     UUID userId = UUID.randomUUID();
     Jwt jwt = mock(Jwt.class);

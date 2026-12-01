@@ -13,10 +13,12 @@ import com.smartdroneinspection.inspections.api.dto.request.FindingSourceFilter;
 import com.smartdroneinspection.inspections.api.dto.request.FindingStatusFilter;
 import com.smartdroneinspection.inspections.api.dto.request.ManualFindingRequest;
 import com.smartdroneinspection.inspections.api.dto.request.PromoteVideoKeyframesRequest;
+import com.smartdroneinspection.inspections.api.dto.request.ReassignCandidatesRequest;
 import com.smartdroneinspection.inspections.api.dto.request.ReviewFindingRequest;
 import com.smartdroneinspection.inspections.api.dto.request.UpdateDefectVerificationRequest;
 import com.smartdroneinspection.inspections.api.dto.request.UpdateEvidenceLocationRequest;
 import com.smartdroneinspection.inspections.api.dto.request.UpdateFindingRequest;
+import com.smartdroneinspection.inspections.api.dto.request.UpdateInspectionDispatchRequest;
 import com.smartdroneinspection.inspections.api.dto.request.WithdrawVersionRequest;
 import com.smartdroneinspection.inspections.api.dto.response.DraftFindingNoteResponse;
 import com.smartdroneinspection.inspections.api.dto.response.EvidencePageResponse;
@@ -26,6 +28,7 @@ import com.smartdroneinspection.inspections.api.dto.response.FindingPageResponse
 import com.smartdroneinspection.inspections.api.dto.response.FindingResponse;
 import com.smartdroneinspection.inspections.api.dto.response.InspectionReportResponse;
 import com.smartdroneinspection.inspections.api.dto.response.InspectionResponse;
+import com.smartdroneinspection.inspections.api.dto.response.InspectionScheduleAvailabilityResponse;
 import com.smartdroneinspection.inspections.api.dto.response.InspectionWorkflowStateResponse;
 import com.smartdroneinspection.inspections.api.dto.response.KnowledgeRecommendationResponse;
 import com.smartdroneinspection.inspections.api.dto.response.MediaTicketResponse;
@@ -322,6 +325,19 @@ public class InspectionController {
         .body(content.bytes());
   }
 
+  @GetMapping("/schedule-availability")
+  @PreAuthorize("hasRole('MANAGER')")
+  public ApiResponse<InspectionScheduleAvailabilityResponse> scheduleAvailability(
+      @AuthenticationPrincipal Jwt jwt,
+      @PathVariable UUID inspectionId,
+      @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME)
+          Instant from,
+      @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME)
+          Instant to) {
+    return ApiResponse.success(
+        creationService.getScheduleAvailability(actorId(jwt), inspectionId, from, to));
+  }
+
   @PutMapping("/schedule")
   @PreAuthorize("hasRole('MANAGER')")
   public ApiResponse<com.smartdroneinspection.inspections.api.dto.response.InspectionResponse>
@@ -348,6 +364,23 @@ public class InspectionController {
     return ApiResponse.success(
         creationService.reassign(
             actorId(jwt), inspectionId, request.inspectorId(), request.droneId()));
+  }
+
+  @PutMapping("/dispatch")
+  @PreAuthorize("hasRole('MANAGER')")
+  public ApiResponse<com.smartdroneinspection.inspections.api.dto.response.InspectionResponse>
+      updateDispatch(
+          @AuthenticationPrincipal Jwt jwt,
+          @PathVariable UUID inspectionId,
+          @Valid @RequestBody UpdateInspectionDispatchRequest request) {
+    return ApiResponse.success(
+        creationService.updateDispatch(
+            actorId(jwt),
+            inspectionId,
+            request.plannedStartAt(),
+            request.plannedEndAt(),
+            request.inspectorId(),
+            request.droneId()));
   }
 
   @PostMapping("/cancellation")
@@ -388,9 +421,25 @@ public class InspectionController {
           List<
               com.smartdroneinspection.shared.api.InspectionReassignCandidatePort
                   .ReassignCandidate>>
-      reassignCandidates(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID inspectionId) {
+      reassignCandidates(
+          @AuthenticationPrincipal Jwt jwt,
+          @PathVariable UUID inspectionId,
+          @RequestBody(required = false) ReassignCandidatesRequest request) {
+    if (request == null || (request.plannedStartAt() == null && request.plannedEndAt() == null)) {
+      return ApiResponse.success(
+          creationService.evaluateReassignCandidates(actorId(jwt), inspectionId));
+    }
     return ApiResponse.success(
-        creationService.evaluateReassignCandidates(actorId(jwt), inspectionId));
+        creationService.evaluateReassignCandidates(
+            actorId(jwt), inspectionId, request.plannedStartAt(), request.plannedEndAt()));
+  }
+
+  public ApiResponse<
+          List<
+              com.smartdroneinspection.shared.api.InspectionReassignCandidatePort
+                  .ReassignCandidate>>
+      reassignCandidates(Jwt jwt, UUID inspectionId) {
+    return reassignCandidates(jwt, inspectionId, null);
   }
 
   @PostMapping(path = "/evidence", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)

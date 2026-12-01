@@ -45,9 +45,8 @@ public class UserNotificationListener {
     ActiveUser inspector = userAccess.findActiveUser(event.inspectorUserId()).orElse(null);
     String name =
         inspector != null
-            ? NotificationText.safeOrFallback(
-                inspector.fullName(), event.inspectorUserId().toString())
-            : event.inspectorUserId().toString();
+            ? NotificationText.safeOrFallback(inspector.fullName(), "Inspector")
+            : "Inspector";
     String docVi =
         "PARTNER_CONTRACT".equalsIgnoreCase(event.documentType())
             ? "hợp đồng đối tác"
