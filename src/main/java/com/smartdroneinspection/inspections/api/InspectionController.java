@@ -26,6 +26,7 @@ import com.smartdroneinspection.inspections.api.dto.response.FindingPageResponse
 import com.smartdroneinspection.inspections.api.dto.response.FindingResponse;
 import com.smartdroneinspection.inspections.api.dto.response.InspectionReportResponse;
 import com.smartdroneinspection.inspections.api.dto.response.InspectionResponse;
+import com.smartdroneinspection.inspections.api.dto.response.InspectionScheduleAvailabilityResponse;
 import com.smartdroneinspection.inspections.api.dto.response.InspectionWorkflowStateResponse;
 import com.smartdroneinspection.inspections.api.dto.response.KnowledgeRecommendationResponse;
 import com.smartdroneinspection.inspections.api.dto.response.MediaTicketResponse;
@@ -320,6 +321,19 @@ public class InspectionController {
                 .build()
                 .toString())
         .body(content.bytes());
+  }
+
+  @GetMapping("/schedule-availability")
+  @PreAuthorize("hasRole('MANAGER')")
+  public ApiResponse<InspectionScheduleAvailabilityResponse> scheduleAvailability(
+      @AuthenticationPrincipal Jwt jwt,
+      @PathVariable UUID inspectionId,
+      @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME)
+          Instant from,
+      @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME)
+          Instant to) {
+    return ApiResponse.success(
+        creationService.getScheduleAvailability(actorId(jwt), inspectionId, from, to));
   }
 
   @PutMapping("/schedule")

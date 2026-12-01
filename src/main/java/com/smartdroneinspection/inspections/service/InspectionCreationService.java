@@ -10,6 +10,7 @@ import com.smartdroneinspection.assets.repository.DroneRepository;
 import com.smartdroneinspection.inspections.api.dto.request.CreateInspectionRequest;
 import com.smartdroneinspection.inspections.api.dto.request.CreateReinspectionRequest;
 import com.smartdroneinspection.inspections.api.dto.response.InspectionResponse;
+import com.smartdroneinspection.inspections.api.dto.response.InspectionScheduleAvailabilityResponse;
 import com.smartdroneinspection.inspections.domain.FieldSession;
 import com.smartdroneinspection.inspections.domain.Finding;
 import com.smartdroneinspection.inspections.domain.Inspection;
@@ -41,9 +42,19 @@ import com.smartdroneinspection.shared.storage.EvidenceObjectStore;
 import com.smartdroneinspection.users.UserAccess;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -886,6 +897,190 @@ public class InspectionCreationService {
         .replace("<", "&lt;")
         .replace(">", "&gt;")
         .replace("\"", "&quot;");
+  }
+
+  @Transactional(readOnly = true)
+  public InspectionScheduleAvailabilityResponse getScheduleAvailability(
+      UUID actorId, UUID inspectionId, Instant from, Instant to) {
+    UserAccess.ActiveUser actor = requireActive(actorId);
+    if (!actor.hasRole(Roles.MANAGER)) {
+      throw new BusinessException(
+          HttpStatus.FORBIDDEN, "FORBIDDEN", "Only Managers can inspect schedule availability.");
+    }
+    Inspection inspection =
+        inspections
+            .findById(inspectionId)
+            .orElseThrow(
+                () ->
+                    new BusinessException(
+                        HttpStatus.NOT_FOUND, "NOT_FOUND", "Inspection not found"));
+    if (actor.ownerCustomerId() != null
+        && !actor.ownerCustomerId().equals(inspection.getOwnerCustomerId())) {
+      throw new BusinessException(HttpStatus.FORBIDDEN, "FORBIDDEN", "Access denied.");
+    }
+
+    Instant effectiveFrom = from != null ? from : Instant.now().minus(1, ChronoUnit.DAYS);
+    Instant effectiveTo = to != null ? to : effectiveFrom.plus(45, ChronoUnit.DAYS);
+    if (!effectiveTo.isAfter(effectiveFrom)) {
+      throw new BusinessException(
+          HttpStatus.BAD_REQUEST, "INVALID_DATES", "Availability end must be after start.");
+    }
+    if (Duration.between(effectiveFrom, effectiveTo).toDays() > 120) {
+      effectiveTo = effectiveFrom.plus(120, ChronoUnit.DAYS);
+    }
+
+    Map<UUID, UserAccess.ActiveUser> inspectorUsers = new LinkedHashMap<>();
+    for (UserAccess.ActiveUser partner : userAccess.listActiveInspectorPartners()) {
+      if (partner.id() != null) {
+        inspectorUsers.put(partner.id(), partner);
+      }
+    }
+    if (inspection.getInspectorId() != null
+        && !inspectorUsers.containsKey(inspection.getInspectorId())) {
+      userAccess
+          .findActiveUser(inspection.getInspectorId())
+          .or(() -> userAccess.findUser(inspection.getInspectorId()))
+          .ifPresent(user -> inspectorUsers.put(user.id(), user));
+    }
+
+    List<Inspection> activeInspections =
+        inspections.findActiveScheduledWindowsInRangeExcluding(
+            effectiveFrom, effectiveTo, inspectionId);
+    List<UUID> assetIds =
+        activeInspections.stream()
+            .map(Inspection::getAssetId)
+            .filter(Objects::nonNull)
+            .distinct()
+            .toList();
+    Map<UUID, String> assetNames = new HashMap<>();
+    if (!assetIds.isEmpty()) {
+      for (Asset asset : assets.findAllById(assetIds)) {
+        assetNames.put(asset.getId(), asset.getName());
+      }
+    }
+
+    Map<UUID, List<InspectionScheduleAvailabilityResponse.BusySlot>> slotsByInspector =
+        new HashMap<>();
+    List<InspectionScheduleAvailabilityResponse.BusySlot> droneSlots = new ArrayList<>();
+    Set<UUID> seenInspectionIds = new HashSet<>();
+    UUID currentDroneId = inspection.getDroneId();
+
+    for (Inspection other : activeInspections) {
+      if (!inspection.isPartnerAssignment()
+          && !Objects.equals(other.getOwnerCustomerId(), inspection.getOwnerCustomerId())) {
+        continue;
+      }
+      seenInspectionIds.add(other.getId());
+      InspectionScheduleAvailabilityResponse.BusySlot slot =
+          new InspectionScheduleAvailabilityResponse.BusySlot(
+              other.getId(),
+              other.getInspectorId(),
+              other.getDroneId(),
+              other.getPlannedStartAt(),
+              other.getPlannedEndAt(),
+              assetNames.get(other.getAssetId()),
+              other.getStatus().name(),
+              "INSPECTION");
+      if (other.getInspectorId() != null) {
+        slotsByInspector
+            .computeIfAbsent(other.getInspectorId(), ignored -> new ArrayList<>())
+            .add(slot);
+      }
+      if (currentDroneId != null && currentDroneId.equals(other.getDroneId())) {
+        droneSlots.add(slot);
+      }
+    }
+
+    InspectionContractSyncPort syncPort =
+        contractSyncProvider == null ? null : contractSyncProvider.getIfAvailable();
+    if (syncPort != null) {
+      for (InspectionContractSyncPort.BusyOccurrenceSlot occ :
+          syncPort.findBusySlotsInRange(effectiveFrom, effectiveTo, inspectionId)) {
+        if (occ.inspectionId() != null && seenInspectionIds.contains(occ.inspectionId())) {
+          continue;
+        }
+        InspectionScheduleAvailabilityResponse.BusySlot slot =
+            new InspectionScheduleAvailabilityResponse.BusySlot(
+                occ.inspectionId(),
+                occ.inspectorId(),
+                occ.droneId(),
+                occ.startAt(),
+                occ.endAt(),
+                occ.assetName(),
+                "ASSIGNED",
+                "OCCURRENCE");
+        if (occ.inspectorId() != null) {
+          slotsByInspector
+              .computeIfAbsent(occ.inspectorId(), ignored -> new ArrayList<>())
+              .add(slot);
+        }
+        if (currentDroneId != null && currentDroneId.equals(occ.droneId())) {
+          droneSlots.add(slot);
+        }
+      }
+    }
+
+    Comparator<InspectionScheduleAvailabilityResponse.BusySlot> byStart =
+        Comparator.comparing(
+            InspectionScheduleAvailabilityResponse.BusySlot::startAt,
+            Comparator.nullsLast(Comparator.naturalOrder()));
+    droneSlots.sort(byStart);
+
+    List<InspectionScheduleAvailabilityResponse.InspectorAvailability> inspectorAvailabilities =
+        inspectorUsers.values().stream()
+            .map(
+                user -> {
+                  List<InspectionScheduleAvailabilityResponse.BusySlot> slots =
+                      new ArrayList<>(slotsByInspector.getOrDefault(user.id(), List.of()));
+                  slots.sort(byStart);
+                  boolean isCurrent = Objects.equals(user.id(), inspection.getInspectorId());
+                  return new InspectionScheduleAvailabilityResponse.InspectorAvailability(
+                      user.id(),
+                      user.fullName(),
+                      user.avatarUrl(),
+                      isCurrent,
+                      user.pilotLicenseExpiresAt(),
+                      slots);
+                })
+            .sorted(
+                Comparator.comparing(
+                        InspectionScheduleAvailabilityResponse.InspectorAvailability::current)
+                    .reversed()
+                    .thenComparing(
+                        item -> item.fullName() != null ? item.fullName() : "",
+                        String.CASE_INSENSITIVE_ORDER))
+            .toList();
+
+    UserAccess.ActiveUser currentInspector =
+        inspection.getInspectorId() != null
+            ? inspectorUsers.get(inspection.getInspectorId())
+            : null;
+    String currentDroneLabel = null;
+    if (currentDroneId != null) {
+      Drone currentDrone = drones.findById(currentDroneId).orElse(null);
+      if (currentDrone != null) {
+        String model = currentDrone.getModel();
+        String serial = currentDrone.getSerialNumber();
+        if (model != null && !model.isBlank() && serial != null && !serial.isBlank()) {
+          currentDroneLabel = model + " · " + serial;
+        } else if (model != null && !model.isBlank()) {
+          currentDroneLabel = model;
+        } else {
+          currentDroneLabel = serial;
+        }
+      }
+    }
+
+    return new InspectionScheduleAvailabilityResponse(
+        inspection.getId(),
+        inspection.getInspectorId(),
+        currentInspector != null ? currentInspector.fullName() : null,
+        currentDroneId,
+        currentDroneLabel,
+        effectiveFrom,
+        effectiveTo,
+        inspectorAvailabilities,
+        droneSlots);
   }
 
   @Transactional

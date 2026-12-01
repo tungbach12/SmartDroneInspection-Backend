@@ -215,6 +215,18 @@ public interface ServiceRequestOccurrenceRepository
       @Param("end") java.time.Instant end,
       @Param("excludeInspectionId") UUID excludeInspectionId);
 
+  @Query(
+      "select occurrence from ServiceRequestOccurrence occurrence "
+          + "where (:excludeInspectionId is null or occurrence.inspectionId is null or occurrence.inspectionId <> :excludeInspectionId) "
+          + "and occurrence.status = com.smartdroneinspection.contracts.domain.ServiceRequestOccurrence.OccurrenceStatus.ASSIGNED "
+          + "and occurrence.plannedStartAt is not null and occurrence.plannedEndAt is not null "
+          + "and occurrence.plannedStartAt < :to and occurrence.plannedEndAt > :from "
+          + "order by occurrence.plannedStartAt asc")
+  List<ServiceRequestOccurrence> findAssignedWindowsInRangeExcludingInspection(
+      @Param("from") java.time.Instant from,
+      @Param("to") java.time.Instant to,
+      @Param("excludeInspectionId") UUID excludeInspectionId);
+
   /**
    * Unpaid occurrences whose customer payment deadline has passed and that have not yet been
    * notified as overdue. Drives the daily overdue-warning job.

@@ -210,6 +210,18 @@ public interface InspectionRepository
       @Param("excludeInspectionId") UUID excludeInspectionId);
 
   @Query(
+      "select i from Inspection i where i.id <> :excludeInspectionId "
+          + "and i.assignmentStatus <> com.smartdroneinspection.inspections.domain.enums.AssignmentStatus.DECLINED "
+          + "and i.status not in (com.smartdroneinspection.inspections.domain.enums.InspectionStatus.CANCELLED, com.smartdroneinspection.inspections.domain.enums.InspectionStatus.COMPLETED) "
+          + "and i.plannedStartAt is not null and i.plannedEndAt is not null "
+          + "and i.plannedStartAt < :to and i.plannedEndAt > :from "
+          + "order by i.plannedStartAt asc")
+  List<Inspection> findActiveScheduledWindowsInRangeExcluding(
+      @Param("from") java.time.Instant from,
+      @Param("to") java.time.Instant to,
+      @Param("excludeInspectionId") UUID excludeInspectionId);
+
+  @Query(
       "select i from Inspection i where i.status = com.smartdroneinspection.inspections.domain.enums.InspectionStatus.SCHEDULED "
           + "and i.assignmentStatus <> com.smartdroneinspection.inspections.domain.enums.AssignmentStatus.DECLINED "
           + "and i.overdueNotifiedAt is null "

@@ -641,6 +641,108 @@ class InspectionRecoveryFlowIntegrationTest {
         .andExpect(jsonPath("$.data.status").value("CANCELLED"));
   }
 
+  @Test
+  void scheduleAvailabilityListsInspectorsAndActiveBusyWindowsExcludingSelfDeclinedAndCancelled()
+      throws Exception {
+    Instant baseDay = Instant.now().plus(4, ChronoUnit.DAYS).truncatedTo(ChronoUnit.DAYS);
+    UUID targetId =
+        createInspection(
+            inspector1Id,
+            drone1Id,
+            baseDay.plus(9, ChronoUnit.HOURS),
+            baseDay.plus(11, ChronoUnit.HOURS),
+            true);
+    UUID insp1BusyId =
+        createInspection(
+            inspector1Id,
+            drone1Id,
+            baseDay.plus(13, ChronoUnit.HOURS),
+            baseDay.plus(15, ChronoUnit.HOURS),
+            true);
+    UUID insp2BusyId =
+        createInspection(
+            inspector2Id,
+            drone2Id,
+            baseDay.plus(8, ChronoUnit.HOURS),
+            baseDay.plus(10, ChronoUnit.HOURS),
+            true);
+    UUID declinedId =
+        createInspection(
+            inspector1Id,
+            drone1Id,
+            baseDay.plus(16, ChronoUnit.HOURS),
+            baseDay.plus(18, ChronoUnit.HOURS),
+            true);
+    Inspection declined = inspections.findById(declinedId).orElseThrow();
+    declined.decline(inspector1Id, "Busy");
+    inspections.saveAndFlush(declined);
+
+    UUID cancelledId =
+        createInspection(
+            inspector1Id,
+            drone1Id,
+            baseDay.plus(18, ChronoUnit.HOURS),
+            baseDay.plus(20, ChronoUnit.HOURS),
+            true);
+    Inspection cancelled = inspections.findById(cancelledId).orElseThrow();
+    cancelled.cancel("Cancelled");
+    inspections.saveAndFlush(cancelled);
+
+    Instant from = baseDay.minus(1, ChronoUnit.DAYS);
+    Instant to = baseDay.plus(7, ChronoUnit.DAYS);
+
+    mockMvc
+        .perform(
+            get("/api/v1/inspections/{id}/schedule-availability", targetId)
+                .param("from", from.toString())
+                .param("to", to.toString())
+                .with(principal(managerId, "MANAGER")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.inspectionId").value(targetId.toString()))
+        .andExpect(jsonPath("$.data.currentInspectorId").value(inspector1Id.toString()))
+        .andExpect(jsonPath("$.data.inspectors[0].inspectorId").value(inspector1Id.toString()))
+        .andExpect(jsonPath("$.data.inspectors[0].current").value(true))
+        .andExpect(
+            jsonPath(
+                    "$.data.inspectors[?(@.inspectorId=='%s')].busySlots[?(@.inspectionId=='%s')]"
+                        .formatted(inspector1Id, insp1BusyId))
+                .exists())
+        .andExpect(
+            jsonPath(
+                    "$.data.inspectors[?(@.inspectorId=='%s')].busySlots[?(@.inspectionId=='%s')]"
+                        .formatted(inspector1Id, targetId))
+                .doesNotExist())
+        .andExpect(
+            jsonPath(
+                    "$.data.inspectors[?(@.inspectorId=='%s')].busySlots[?(@.inspectionId=='%s')]"
+                        .formatted(inspector1Id, declinedId))
+                .doesNotExist())
+        .andExpect(
+            jsonPath(
+                    "$.data.inspectors[?(@.inspectorId=='%s')].busySlots[?(@.inspectionId=='%s')]"
+                        .formatted(inspector1Id, cancelledId))
+                .doesNotExist())
+        .andExpect(
+            jsonPath(
+                    "$.data.inspectors[?(@.inspectorId=='%s')].busySlots[?(@.inspectionId=='%s')]"
+                        .formatted(inspector2Id, insp2BusyId))
+                .exists());
+
+    for (String role : new String[] {"CUSTOMER", "INSPECTOR", "ADMIN"}) {
+      UUID actorId =
+          switch (role) {
+            case "CUSTOMER" -> customerId;
+            case "INSPECTOR" -> inspector1Id;
+            default -> createUser(UserRole.ADMIN, "avail-admin");
+          };
+      mockMvc
+          .perform(
+              get("/api/v1/inspections/{id}/schedule-availability", targetId)
+                  .with(principal(actorId, role)))
+          .andExpect(status().isForbidden());
+    }
+  }
+
   private UUID createUser(UserRole role, String label) {
     User user =
         new User(label + "-" + UUID.randomUUID() + "@test.org", label, null, UserStatus.ACTIVE);
