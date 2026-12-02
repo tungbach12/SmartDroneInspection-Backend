@@ -61,9 +61,11 @@ class InspectionNotificationServiceTest {
         .allSatisfy(
             notification -> {
               assertThat(notification.getEventType()).isEqualTo("SERVICE_REQUEST_CREATED");
+              assertThat(notification.getTitle()).contains(" | ").contains("New service request");
               assertThat(notification.getTargetPath())
                   .isEqualTo("/manager/contracts?requestId=" + requestId);
               assertThat(notification.getBody())
+                  .contains(" | ")
                   .contains("Tower inspection")
                   .contains("2026-12-25");
             });
@@ -172,8 +174,8 @@ class InspectionNotificationServiceTest {
             .orElseThrow();
     assertThat(inspectorSaved.getEventType()).isEqualTo("INSPECTION_ASSIGNED");
     assertThat(inspectorSaved.getChannel()).isEqualTo(NotificationChannel.IN_APP);
-    assertThat(inspectorSaved.getTitle()).isEqualTo("Inspection Assigned");
-    assertThat(inspectorSaved.getBody()).contains("assigned to a new inspection");
+    assertThat(inspectorSaved.getTitle()).contains(" | ").contains("Inspection Assigned");
+    assertThat(inspectorSaved.getBody()).contains(" | ").contains("assigned to a new inspection");
     assertThat(inspectorSaved.getBody()).doesNotContain(inspectionId.toString(), "#");
     assertThat(inspectorSaved.getTargetPath()).isEqualTo("/operations/inspections/" + inspectionId);
     assertThat(inspectorSaved.getStatus()).isEqualTo(NotificationStatus.SENT);

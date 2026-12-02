@@ -158,7 +158,11 @@ class InspectionContractSyncAdapterTest {
             "PASS",
             2L,
             1L,
-            0L);
+            0L,
+            4.8d,
+            5L,
+            5.0d,
+            4.5d);
     when(partners.evaluateCandidates(any(), any(), any(), any(), any(), any(), any()))
         .thenReturn(List.of(evalResult));
 
@@ -169,6 +173,10 @@ class InspectionContractSyncAdapterTest {
     assertThat(result.get(0).declineCount()).isEqualTo(2);
     assertThat(result.get(0).noShowCount()).isEqualTo(1);
     assertThat(result.get(0).abortCount()).isZero();
+    assertThat(result.get(0).averageRating()).isEqualTo(4.8d);
+    assertThat(result.get(0).ratingCount()).isEqualTo(5L);
+    assertThat(result.get(0).customerAverageRating()).isEqualTo(5.0d);
+    assertThat(result.get(0).managerAverageRating()).isEqualTo(4.5d);
   }
 
   @Test

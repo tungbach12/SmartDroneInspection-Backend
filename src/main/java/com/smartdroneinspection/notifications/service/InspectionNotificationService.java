@@ -135,7 +135,7 @@ public class InspectionNotificationService {
       String title =
           droneOnlyChange
               ? NotificationText.bilingual("Đã đổi Drone phân công", "Assigned drone updated")
-              : "Inspection Assigned";
+              : NotificationText.bilingual("Đã phân công kiểm tra", "Inspection Assigned");
       String viDroneLabel = assetName != null ? assetName : "nhiệm vụ này";
       String enDroneLabel = assetName != null ? assetName : "this inspection";
       String body =
@@ -144,8 +144,12 @@ public class InspectionNotificationService {
                   viDroneLabel + " · Vui lòng tải giấy phép bay cập nhật cho Drone mới.",
                   enDroneLabel + " · Please upload an updated flight permit for the new drone.")
               : assetName != null
-                  ? "You have been assigned to inspect " + assetName + "."
-                  : "You have been assigned to a new inspection.";
+                  ? NotificationText.bilingual(
+                      "Bạn đã được phân công kiểm định " + assetName + ".",
+                      "You have been assigned to inspect " + assetName + ".")
+                  : NotificationText.bilingual(
+                      "Bạn đã được phân công một nhiệm vụ kiểm định mới.",
+                      "You have been assigned to a new inspection.");
       String targetPath =
           recipient.isInspectorPartner()
               ? "/operations/inspections/" + inspectionId
@@ -271,15 +275,33 @@ public class InspectionNotificationService {
                 .filter(name -> name != null && !name.isBlank())
                 .orElse("Assigned inspector")
             : "Assigned inspector";
-    String inspectionLabel = formatInspectionLabel(inspectionId, "the assigned inspection");
-    String title = "Inspector declined scheduled flight";
+    String viInspectorLabel =
+        "Assigned inspector".equals(inspectorLabel)
+            ? "Kiểm định viên được phân công"
+            : inspectorLabel;
+    String viInspectionLabel = formatInspectionLabel(inspectionId, "đợt kiểm tra được phân công");
+    String enInspectionLabel = formatInspectionLabel(inspectionId, "the assigned inspection");
+    String viReason =
+        declineReason != null && !declineReason.isBlank() ? declineReason : "không nêu rõ";
+    String enReason =
+        declineReason != null && !declineReason.isBlank() ? declineReason : "unspecified";
+    String title =
+        NotificationText.bilingual(
+            "Kiểm định viên đã từ chối lịch bay", "Inspector declined scheduled flight");
     String body =
-        inspectorLabel
-            + " declined "
-            + inspectionLabel
-            + " due to: "
-            + (declineReason != null && !declineReason.isBlank() ? declineReason : "unspecified")
-            + ". Please reassign another inspector or reschedule.";
+        NotificationText.bilingual(
+            viInspectorLabel
+                + " đã từ chối "
+                + viInspectionLabel
+                + " với lý do: "
+                + viReason
+                + ". Vui lòng phân công kiểm định viên khác hoặc dời lịch.",
+            inspectorLabel
+                + " declined "
+                + enInspectionLabel
+                + " due to: "
+                + enReason
+                + ". Please reassign another inspector or reschedule.");
     String dedupPrefix =
         "INSPECTION_DECLINED:" + inspectionId + ":" + Instant.now().getEpochSecond();
     notifyInspectionManager(
@@ -317,11 +339,19 @@ public class InspectionNotificationService {
     if (inspectionId == null || sessionId == null) {
       return;
     }
-    String title = "Field session appears hung";
+    String title =
+        NotificationText.bilingual(
+            "Phiên bay thực địa có dấu hiệu treo", "Field session appears hung");
+    String viLabel = formatInspectionLabel(inspectionId, "đợt kiểm tra này");
+    String enLabel = formatInspectionLabel(inspectionId, "this inspection");
     String body =
-        "Field session on "
-            + formatInspectionLabel(inspectionId, "this inspection")
-            + " remains IN_PROGRESS well past the planned window. You may force-abort to recover dispatch.";
+        NotificationText.bilingual(
+            "Phiên bay thực địa của "
+                + viLabel
+                + " vẫn đang IN_PROGRESS quá khung giờ dự kiến. Bạn có thể buộc hủy phiên để điều phối lại.",
+            "Field session on "
+                + enLabel
+                + " remains IN_PROGRESS well past the planned window. You may force-abort to recover dispatch.");
     notifyInspectionManager(
         inspectionId,
         "FIELD_SESSION_HUNG",
@@ -431,13 +461,17 @@ public class InspectionNotificationService {
     long epoch = revokedAt != null ? revokedAt.getEpochSecond() : Instant.now().getEpochSecond();
     if (previousInspectorId != null) {
       String key = "INSPECTION_REVOKED:" + inspectionId + ":" + previousInspectorId + ":" + epoch;
+      String viRevokedLabel = assetName != null ? assetName : "Đợt kiểm tra này";
       saveWithDeduplication(
           new Notification(
               previousInspectorId,
               "INSPECTION_ASSIGNMENT_REVOKED",
               NotificationChannel.IN_APP,
-              "Inspection Reassigned",
-              revokedLabel + " has been reassigned to another inspector.",
+              NotificationText.bilingual(
+                  "Đợt kiểm tra đã được điều phối lại", "Inspection Reassigned"),
+              NotificationText.bilingual(
+                  viRevokedLabel + " đã được điều phối sang kiểm định viên khác.",
+                  revokedLabel + " has been reassigned to another inspector."),
               "/operations/inspections",
               key),
           key);
@@ -503,7 +537,13 @@ public class InspectionNotificationService {
                 .filter(name -> name != null && !name.isBlank())
                 .orElse("Assigned inspector")
             : "Assigned inspector";
+    String viInspectorLabel =
+        "Assigned inspector".equals(inspectorLabel)
+            ? "Kiểm định viên được phân công"
+            : inspectorLabel;
+    String viInspectionLabel = formatInspectionLabel(inspectionId, "đợt kiểm tra này");
     String enInspectionLabel = formatInspectionLabel(inspectionId, "this inspection");
+    String viHourLabel = timeoutHours + " giờ";
     String hourLabel = timeoutHours == 1 ? "1 hour" : timeoutHours + " hours";
     String targetPath =
         requestId != null
@@ -511,12 +551,19 @@ public class InspectionNotificationService {
             : "/manager/inspections/" + inspectionId;
     long epoch = timedOutAt != null ? timedOutAt.getEpochSecond() : Instant.now().getEpochSecond();
     String managerKeyPrefix = "ASSIGNMENT_TIMEOUT:" + inspectionId + ":" + epoch;
-    String title = "Inspector assignment timed out";
+    String title =
+        NotificationText.bilingual(
+            "Quá hạn xác nhận phân công kiểm định viên", "Inspector assignment timed out");
     String managerBody =
-        inspectorLabel
-            + " did not accept the assignment within "
-            + hourLabel
-            + ". The assignment has been automatically cancelled; please assign another inspector.";
+        NotificationText.bilingual(
+            viInspectorLabel
+                + " không xác nhận nhiệm vụ trong vòng "
+                + viHourLabel
+                + ". Phân công đã tự động hủy; vui lòng chọn kiểm định viên khác.",
+            inspectorLabel
+                + " did not accept the assignment within "
+                + hourLabel
+                + ". The assignment has been automatically cancelled; please assign another inspector.");
     if (assignedManagerId != null) {
       String key = managerKeyPrefix + ":" + assignedManagerId;
       saveWithDeduplication(
@@ -538,16 +585,20 @@ public class InspectionNotificationService {
       saveWithDeduplication(
           new Notification(
               inspectorId,
-              "INSPECTOR_ASSIGNMENT_TIMEOUT".equals("INSPECTION_ASSIGNMENT_TIMEOUT")
-                  ? "INSPECTION_ASSIGNMENT_TIMEOUT"
-                  : "INSPECTION_ASSIGNMENT_TIMEOUT",
+              "INSPECTION_ASSIGNMENT_TIMEOUT",
               NotificationChannel.IN_APP,
-              "Assignment expired",
-              "Assignment for "
-                  + enInspectionLabel
-                  + " was automatically cancelled because it was not accepted within "
-                  + hourLabel
-                  + ".",
+              NotificationText.bilingual("Phân công đã hết hạn", "Assignment expired"),
+              NotificationText.bilingual(
+                  "Phân công cho "
+                      + viInspectionLabel
+                      + " đã tự động hủy do không xác nhận trong vòng "
+                      + viHourLabel
+                      + ".",
+                  "Assignment for "
+                      + enInspectionLabel
+                      + " was automatically cancelled because it was not accepted within "
+                      + hourLabel
+                      + "."),
               "/operations/inspections",
               inspectorKey),
           inspectorKey);
@@ -586,18 +637,30 @@ public class InspectionNotificationService {
                 .filter(name -> name != null && !name.isBlank())
                 .orElse(null)
             : null;
+    String viLabel = formatInspectionLabel(inspectionId, "đợt kiểm tra này");
     String enLabel = formatInspectionLabel(inspectionId, "this inspection");
-    String title = "Report submitted for review";
+    String title =
+        NotificationText.bilingual("Báo cáo mới chờ thẩm định", "Report submitted for review");
     String body =
         submitterName != null
-            ? "Report version "
-                + versionNo
-                + " for "
-                + enLabel
-                + " was submitted by "
-                + submitterName
-                + " and is awaiting review."
-            : "Report version " + versionNo + " for " + enLabel + " is awaiting review.";
+            ? NotificationText.bilingual(
+                "Báo cáo phiên bản "
+                    + versionNo
+                    + " của "
+                    + viLabel
+                    + " đã được "
+                    + submitterName
+                    + " gửi lên và đang chờ thẩm định.",
+                "Report version "
+                    + versionNo
+                    + " for "
+                    + enLabel
+                    + " was submitted by "
+                    + submitterName
+                    + " and is awaiting review.")
+            : NotificationText.bilingual(
+                "Báo cáo phiên bản " + versionNo + " của " + viLabel + " đang chờ thẩm định.",
+                "Report version " + versionNo + " for " + enLabel + " is awaiting review.");
 
     for (ActiveUser reviewer : activeReviewers()) {
       if (reviewer.id() == null
@@ -641,12 +704,24 @@ public class InspectionNotificationService {
       return;
     }
     long epoch = returnedAt != null ? returnedAt.getEpochSecond() : Instant.now().getEpochSecond();
-    String reasonText =
+    String viReasonText =
+        reason != null && !reason.isBlank() ? reason : "Người thẩm định yêu cầu chỉnh sửa.";
+    String enReasonText =
         reason != null && !reason.isBlank() ? reason : "Revision requested by the reviewer.";
+    String viLabel = formatInspectionLabel(inspectionId, "đợt kiểm tra này");
     String enLabel = formatInspectionLabel(inspectionId, "this inspection");
-    String title = "Report returned for revision";
+    String title =
+        NotificationText.bilingual(
+            "Báo cáo bị trả về để chỉnh sửa", "Report returned for revision");
     String body =
-        "Report version " + versionNo + " for " + enLabel + " was returned: " + reasonText;
+        NotificationText.bilingual(
+            "Báo cáo phiên bản "
+                + versionNo
+                + " của "
+                + viLabel
+                + " đã bị trả lại: "
+                + viReasonText,
+            "Report version " + versionNo + " for " + enLabel + " was returned: " + enReasonText);
     String key = "REPORT_RETURNED:" + reportVersionId + ":" + epoch + ":" + inspectorId;
     saveWithDeduplication(
         new Notification(
@@ -673,12 +748,18 @@ public class InspectionNotificationService {
           ownerCustomerId);
       return;
     }
+    String viLabel = formatInspectionLabel(inspectionId, "đợt kiểm tra này");
     String enLabel = formatInspectionLabel(inspectionId, "this inspection");
-    String title = "Inspection report published";
+    String title =
+        NotificationText.bilingual("Báo cáo kiểm định đã phát hành", "Inspection report published");
     String body =
-        "The inspection report for "
-            + enLabel
-            + " has been published. Review and accept it to start the payment window.";
+        NotificationText.bilingual(
+            "Báo cáo kiểm định cho "
+                + viLabel
+                + " đã được phát hành. Vui lòng xem và chấp nhận để bắt đầu thời hạn thanh toán.",
+            "The inspection report for "
+                + enLabel
+                + " has been published. Review and accept it to start the payment window.");
     String key = "REPORT_PUBLISHED:" + reportVersionId + ":" + ownerCustomerId;
     saveWithDeduplication(
         new Notification(
@@ -706,24 +787,41 @@ public class InspectionNotificationService {
       return;
     }
     long epoch = settledAt != null ? settledAt.getEpochSecond() : Instant.now().getEpochSecond();
-    String subject = formatInspectionLabel(inspectionId, "this inspection");
-    String amountText =
+    String viSubject = formatInspectionLabel(inspectionId, "đợt kiểm tra này");
+    String enSubject = formatInspectionLabel(inspectionId, "this inspection");
+    String viAmountText =
+        amount != null ? NotificationText.formatAmount(amount, "VND") : "số tiền theo thỏa thuận";
+    String enAmountText =
         amount != null ? NotificationText.formatAmount(amount, "VND") : "the agreed amount";
-    String methodText =
+    String viMethodText =
+        paymentMethod != null && !paymentMethod.isBlank() ? paymentMethod : "xác nhận thủ công";
+    String enMethodText =
         paymentMethod != null && !paymentMethod.isBlank() ? paymentMethod : "manual confirmation";
     String body =
-        "Payment for "
-            + subject
-            + " was settled via "
-            + methodText
-            + " ("
-            + amountText
-            + ")"
-            + (paymentReference != null && !paymentReference.isBlank()
-                ? ", reference " + paymentReference
-                : "")
-            + ".";
-    String title = "Payment settled";
+        NotificationText.bilingual(
+            "Thanh toán cho "
+                + viSubject
+                + " đã hoàn tất qua "
+                + viMethodText
+                + " ("
+                + viAmountText
+                + ")"
+                + (paymentReference != null && !paymentReference.isBlank()
+                    ? ", mã tham chiếu " + paymentReference
+                    : "")
+                + ".",
+            "Payment for "
+                + enSubject
+                + " was settled via "
+                + enMethodText
+                + " ("
+                + enAmountText
+                + ")"
+                + (paymentReference != null && !paymentReference.isBlank()
+                    ? ", reference " + paymentReference
+                    : "")
+                + ".");
+    String title = NotificationText.bilingual("Đã hoàn tất thanh toán", "Payment settled");
 
     Map<UUID, String> recipients = new LinkedHashMap<>();
     for (ActiveUser manager : userAccess.listActiveManagers()) {
@@ -768,13 +866,18 @@ public class InspectionNotificationService {
       log.warn("Skipping service request created notification: request identifier missing");
       return;
     }
-    String requestLabel =
+    String viLabel =
+        description != null && !description.isBlank() ? description : "Một yêu cầu dịch vụ mới";
+    String enLabel =
         description != null && !description.isBlank() ? description : "A new service request";
-    String dateLabel = requestedFrom != null ? " for " + requestedFrom : "";
+    String viDate = requestedFrom != null ? " cho ngày " + requestedFrom : "";
+    String enDate = requestedFrom != null ? " for " + requestedFrom : "";
     notifyActiveManagers(
         "SERVICE_REQUEST_CREATED",
-        "New service request",
-        requestLabel + dateLabel + " is awaiting Manager assignment.",
+        NotificationText.bilingual("Yêu cầu dịch vụ mới", "New service request"),
+        NotificationText.bilingual(
+            viLabel + viDate + " đang chờ Quản lý tiếp nhận.",
+            enLabel + enDate + " is awaiting Manager assignment."),
         "/manager/contracts?requestId=" + requestId,
         "SERVICE_REQUEST_CREATED:" + requestId);
   }
@@ -791,16 +894,29 @@ public class InspectionNotificationService {
     if (ratingId == null || inspectionId == null || inspectorId == null) {
       return;
     }
-    String roleLabel = "MANAGER".equalsIgnoreCase(raterRole) ? "Manager" : "Customer";
-    String title = updated ? "Inspector rating updated" : "New inspector rating received";
+    String viRoleLabel = "MANAGER".equalsIgnoreCase(raterRole) ? "Quản lý" : "Khách hàng";
+    String enRoleLabel = "MANAGER".equalsIgnoreCase(raterRole) ? "Manager" : "Customer";
+    String title =
+        updated
+            ? NotificationText.bilingual(
+                "Đã cập nhật đánh giá kiểm định viên", "Inspector rating updated")
+            : NotificationText.bilingual(
+                "Bạn vừa nhận được đánh giá mới", "New inspector rating received");
     String assetName = resolveAssetName(inspectionId);
     String body =
-        roleLabel
-            + (updated ? " updated their rating to " : " rated your inspection performance ")
-            + overallScore
-            + "/5 stars"
-            + (assetName != null ? " (" + assetName + ")" : "")
-            + ".";
+        NotificationText.bilingual(
+            viRoleLabel
+                + (updated ? " đã cập nhật đánh giá lên " : " đã đánh giá hiệu suất của bạn ")
+                + overallScore
+                + "/5 sao"
+                + (assetName != null ? " (" + assetName + ")" : "")
+                + ".",
+            enRoleLabel
+                + (updated ? " updated their rating to " : " rated your inspection performance ")
+                + overallScore
+                + "/5 stars"
+                + (assetName != null ? " (" + assetName + ")" : "")
+                + ".");
     long epoch = occurredAt != null ? occurredAt.getEpochSecond() : Instant.now().getEpochSecond();
     String key =
         "INSPECTOR_RATED:"
