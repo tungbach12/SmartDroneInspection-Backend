@@ -110,6 +110,7 @@ public class SecurityConfig {
                         "/api/v1/mobile/auth/**",
                         "/api/v1/webhooks/sepay",
                         "/api/v1/webhooks/vnpay/**",
+                        "/api/v1/ws/**",
                         "/actuator/health/**",
                         "/error")
                     .permitAll()
