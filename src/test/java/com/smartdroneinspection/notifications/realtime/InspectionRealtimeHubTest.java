@@ -1,0 +1,157 @@
+package com.smartdroneinspection.notifications.realtime;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+import com.smartdroneinspection.contracts.events.PaymentSettledEvent;
+import com.smartdroneinspection.shared.api.InspectionRealtimeAccessPort;
+import com.smartdroneinspection.users.UserAccess;
+import jakarta.servlet.http.HttpServletRequest;
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.server.ServerHttpResponse;
+import org.springframework.http.server.ServletServerHttpRequest;
+import org.springframework.web.socket.CloseStatus;
+import org.springframework.web.socket.TextMessage;
+import org.springframework.web.socket.WebSocketHandler;
+import org.springframework.web.socket.WebSocketSession;
+import tools.jackson.databind.ObjectMapper;
+
+class InspectionRealtimeHubTest {
+
+  private final ObjectMapper objectMapper = new ObjectMapper();
+
+  @Test
+  void ticketStoreIssuesSingleUseTicketAndRejectsReplay() {
+    RealtimeTicketStore store = new RealtimeTicketStore();
+    UUID userId = UUID.randomUUID();
+
+    String ticket = store.issue(userId);
+    assertThat(store.consume(ticket)).contains(userId);
+    assertThat(store.consume(ticket)).isEmpty();
+    assertThat(store.consume("unknown")).isEmpty();
+  }
+
+  @Test
+  void handshakeInterceptorRejectsMissingOrInvalidTickets() {
+    RealtimeTicketStore store = new RealtimeTicketStore();
+    UserAccess userAccess = mock(UserAccess.class);
+    RealtimeTicketHandshakeInterceptor interceptor =
+        new RealtimeTicketHandshakeInterceptor(store, userAccess);
+
+    HttpServletRequest badHttp = mock(HttpServletRequest.class);
+    when(badHttp.getParameter("ticket")).thenReturn("missing-ticket");
+    ServletServerHttpRequest badRequest = new ServletServerHttpRequest(badHttp);
+    ServerHttpResponse response = mock(ServerHttpResponse.class);
+    Map<String, Object> attrs = new HashMap<>();
+
+    assertThat(
+            interceptor.beforeHandshake(badRequest, response, mock(WebSocketHandler.class), attrs))
+        .isFalse();
+    verify(response).setStatusCode(HttpStatus.UNAUTHORIZED);
+    assertThat(attrs).isEmpty();
+  }
+
+  @Test
+  void handshakeInterceptorStoresAuthenticatedUserIdForValidTicket() {
+    RealtimeTicketStore store = new RealtimeTicketStore();
+    UserAccess userAccess = mock(UserAccess.class);
+    UUID userId = UUID.randomUUID();
+    when(userAccess.findActiveUser(userId))
+        .thenReturn(Optional.of(new UserAccess.ActiveUser(userId, Set.of("MANAGER"), "Manager")));
+    String ticket = store.issue(userId);
+
+    RealtimeTicketHandshakeInterceptor interceptor =
+        new RealtimeTicketHandshakeInterceptor(store, userAccess);
+    HttpServletRequest httpReq = mock(HttpServletRequest.class);
+    when(httpReq.getParameter("ticket")).thenReturn(ticket);
+    ServletServerHttpRequest req = new ServletServerHttpRequest(httpReq);
+    ServerHttpResponse resp = mock(ServerHttpResponse.class);
+    Map<String, Object> attrs = new HashMap<>();
+
+    assertThat(interceptor.beforeHandshake(req, resp, mock(WebSocketHandler.class), attrs))
+        .isTrue();
+    assertThat(attrs.get(RealtimeTicketHandshakeInterceptor.ATTR_USER_ID)).isEqualTo(userId);
+  }
+
+  @Test
+  void handlerEnforcesScopeAndBroadcastsCommittedPaymentSettledOncePerSession() throws Exception {
+    InspectionRealtimeAccessPort accessPort = mock(InspectionRealtimeAccessPort.class);
+    InspectionRealtimeWebSocketHandler handler =
+        new InspectionRealtimeWebSocketHandler(objectMapper, Optional.of(accessPort));
+    InspectionRealtimeEventListener listener = new InspectionRealtimeEventListener(handler);
+
+    UUID managerId = UUID.randomUUID();
+    UUID otherCustomerId = UUID.randomUUID();
+    UUID inspectionId = UUID.randomUUID();
+
+    when(accessPort.canSubscribeInspection(managerId, inspectionId)).thenReturn(true);
+    when(accessPort.canSubscribeManagerFeed(managerId)).thenReturn(true);
+    when(accessPort.canSubscribeInspection(otherCustomerId, inspectionId)).thenReturn(false);
+
+    WebSocketSession mgrSession = openSession("sess-mgr", managerId);
+    WebSocketSession forbiddenSession = openSession("sess-other", otherCustomerId);
+
+    handler.afterConnectionEstablished(mgrSession);
+    handler.afterConnectionEstablished(forbiddenSession);
+
+    handler.handleTextMessage(
+        mgrSession,
+        new TextMessage(
+            objectMapper.writeValueAsString(
+                Map.of("type", "SUBSCRIBE_INSPECTION", "inspectionId", inspectionId.toString()))));
+    handler.handleTextMessage(mgrSession, new TextMessage("{\"type\":\"SUBSCRIBE_MANAGER_FEED\"}"));
+    handler.handleTextMessage(
+        forbiddenSession,
+        new TextMessage(
+            objectMapper.writeValueAsString(
+                Map.of("type", "SUBSCRIBE_INSPECTION", "inspectionId", inspectionId.toString()))));
+
+    listener.onPaymentSettled(
+        new PaymentSettledEvent(
+            UUID.randomUUID(),
+            UUID.randomUUID(),
+            inspectionId,
+            UUID.randomUUID(),
+            "SDI123456",
+            new BigDecimal("8400000"),
+            "SEPAY",
+            Instant.now()));
+
+    ArgumentCaptor<TextMessage> mgrMessages = ArgumentCaptor.forClass(TextMessage.class);
+    verify(mgrSession, org.mockito.Mockito.times(3)).sendMessage(mgrMessages.capture());
+    List<String> payloads =
+        mgrMessages.getAllValues().stream().map(TextMessage::getPayload).toList();
+    assertThat(payloads.stream().filter(p -> p.contains("PAYMENT_SETTLED")).count()).isEqualTo(1L);
+    assertThat(payloads.getLast()).contains(inspectionId.toString()).contains("SEPAY");
+
+    ArgumentCaptor<TextMessage> forbiddenMessages = ArgumentCaptor.forClass(TextMessage.class);
+    verify(forbiddenSession, org.mockito.Mockito.times(1)).sendMessage(forbiddenMessages.capture());
+    assertThat(forbiddenMessages.getValue().getPayload()).contains("FORBIDDEN");
+
+    handler.afterConnectionClosed(mgrSession, CloseStatus.NORMAL);
+    WebSocketSession staleSession = mock(WebSocketSession.class);
+    verifyNoInteractions(staleSession);
+  }
+
+  private static WebSocketSession openSession(String sessionId, UUID userId) {
+    WebSocketSession session = mock(WebSocketSession.class);
+    when(session.getId()).thenReturn(sessionId);
+    when(session.isOpen()).thenReturn(true);
+    when(session.getAttributes())
+        .thenReturn(new HashMap<>(Map.of(RealtimeTicketHandshakeInterceptor.ATTR_USER_ID, userId)));
+    return session;
+  }
+}

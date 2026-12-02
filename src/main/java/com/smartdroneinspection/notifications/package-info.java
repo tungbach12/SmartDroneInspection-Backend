@@ -3,6 +3,7 @@
     allowedDependencies = {
       "shared",
       "shared::api",
+      "shared::config",
       "shared::exception",
       "assets",
       "assets::events",
