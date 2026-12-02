@@ -1335,6 +1335,71 @@ class ContractWorkflowServiceTest {
   }
 
   @Test
+  void inspectorsAreBlockedFromRequestDetailsOrderChatReadStateAndSignedContracts() {
+    UUID requestId = UUID.randomUUID();
+    UUID occurrenceId = UUID.randomUUID();
+    ServiceRequest request =
+        requestWithId(requestId, LocalDate.of(2027, 2, 1), LocalDate.of(2027, 2, 10));
+    request.reassignManager(managerId, UUID.randomUUID(), Instant.now());
+    request.markQuoted();
+    ServiceRequestQuote acceptedQuote =
+        quoteEntity(
+            requestId,
+            Instant.parse("2027-02-01T09:00:00Z"),
+            Instant.parse("2027-02-01T10:00:00Z"));
+    request.acceptQuote(acceptedQuote, customerId);
+    request.recordSignedContract(
+        "contracts/requests/private-key/signed_contract.pdf",
+        "signed_contract.pdf",
+        "application/pdf",
+        8,
+        "a".repeat(64),
+        managerId);
+    ServiceRequestOccurrence assignedOccurrence =
+        new ServiceRequestOccurrence(
+            requestId,
+            1,
+            Instant.parse("2027-02-01T09:00:00Z"),
+            Instant.parse("2027-02-01T10:00:00Z"));
+    assignedOccurrence.assign(inspectorId, droneId, UUID.randomUUID(), managerId);
+    assignedOccurrence.snapshotFinance(new BigDecimal("10000000.00"), new BigDecimal("15.00"));
+    when(requests.findById(requestId)).thenReturn(Optional.of(request));
+    when(occurrences.findById(occurrenceId)).thenReturn(Optional.of(assignedOccurrence));
+
+    UUID otherInspectorId = UUID.randomUUID();
+    when(users.findActiveUser(otherInspectorId))
+        .thenReturn(
+            Optional.of(
+                new UserAccess.ActiveUser(
+                    otherInspectorId, Set.of(Roles.INSPECTOR), null, "Other Inspector")));
+
+    for (UUID actor : List.of(inspectorId, otherInspectorId)) {
+      assertThatThrownBy(() -> service.get(actor, requestId))
+          .isInstanceOf(BusinessException.class)
+          .hasMessageContaining("cannot access");
+      assertThatThrownBy(() -> service.markMessagesRead(actor, requestId))
+          .isInstanceOf(BusinessException.class)
+          .hasMessageContaining("cannot access");
+      assertThatThrownBy(() -> service.openSignedContract(actor, requestId))
+          .isInstanceOf(BusinessException.class)
+          .hasMessageContaining("cannot access");
+      assertThatThrownBy(() -> service.openOccurrenceSignedContract(actor, requestId, occurrenceId))
+          .isInstanceOf(BusinessException.class)
+          .hasMessageContaining("cannot access");
+    }
+
+    verify(messages, never())
+        .findByRequestIdOrderByCreatedAtAscIdAsc(org.mockito.ArgumentMatchers.eq(requestId));
+
+    var finance = service.getOccurrenceFinance(inspectorId, requestId, occurrenceId);
+    assertThat(finance).isNotNull();
+    assertThatThrownBy(
+            () -> service.getOccurrenceFinance(otherInspectorId, requestId, occurrenceId))
+        .isInstanceOf(BusinessException.class)
+        .hasMessageContaining("cannot access");
+  }
+
+  @Test
   void customerCanDownloadOwnImageAttachmentWithoutLockingQuery() throws IOException {
     UUID requestId = UUID.randomUUID();
     UUID messageId = UUID.randomUUID();

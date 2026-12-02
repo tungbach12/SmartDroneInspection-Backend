@@ -588,7 +588,7 @@ public class ContractWorkflowService
             request,
             includeManagerProfile,
             isManager ? actor : null,
-            !isManager || managerOwnsRequest,
+            includeManagerContact || managerOwnsRequest,
             ownerCustomer);
     if (includeManagerContact) {
       return response.forCustomer();
@@ -2209,7 +2209,14 @@ public class ContractWorkflowService
   public OccurrenceFinanceResponse getOccurrenceFinance(
       UUID actorId, UUID requestId, UUID occurrenceId) {
     UserAccess.ActiveUser actor = requireActor(actorId, null);
-    ServiceRequest request = requireRequestForActor(actor, requestId);
+    ServiceRequest request =
+        actorPolicy.actorKind(actor.roles()) == Mf2ActorPolicy.ActorKind.INSPECTOR
+            ? requests
+                .findById(requestId)
+                .orElseThrow(
+                    () ->
+                        failure(HttpStatus.NOT_FOUND, REQUEST_NOT_FOUND, REQUEST_NOT_FOUND_DETAIL))
+            : requireRequestForActor(actor, requestId);
     if (actor.hasRole(Roles.MANAGER)) {
       requireAssignedManager(request, actor);
     }
@@ -4498,7 +4505,7 @@ public class ContractWorkflowService
         quote,
         managerContact,
         occurrenceResponses,
-        managerActor != null && (managerHasNotClaimed || !includeManagerMessages)
+        managerHasNotClaimed || !includeManagerMessages
             ? List.of()
             : messages.findByRequestIdOrderByCreatedAtAscIdAsc(request.getId()).stream()
                 .map(this::toMessageResponse)
@@ -4635,12 +4642,6 @@ public class ContractWorkflowService
         throw failure(HttpStatus.NOT_FOUND, REQUEST_NOT_FOUND, REQUEST_NOT_FOUND_DETAIL);
       }
       return request;
-    }
-    if (actor.hasRole(Roles.INSPECTOR)) {
-      return requests
-          .findById(requestId)
-          .orElseThrow(
-              () -> failure(HttpStatus.NOT_FOUND, REQUEST_NOT_FOUND, REQUEST_NOT_FOUND_DETAIL));
     }
     throw forbidden();
   }
