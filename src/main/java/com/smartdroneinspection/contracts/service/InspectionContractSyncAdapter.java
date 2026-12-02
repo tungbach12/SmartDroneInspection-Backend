@@ -365,6 +365,10 @@ public class InspectionContractSyncAdapter
         r.disclaimer(),
         r.declineCount(),
         r.noShowCount(),
-        r.abortCount());
+        r.abortCount(),
+        r.averageRating(),
+        r.ratingCount(),
+        r.customerAverageRating(),
+        r.managerAverageRating());
   }
 }
