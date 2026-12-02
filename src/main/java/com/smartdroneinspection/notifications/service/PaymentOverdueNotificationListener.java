@@ -73,14 +73,22 @@ public class PaymentOverdueNotificationListener {
     String assetName =
         NotificationText.resolveInspectionAssetName(
             event.inspectionId(), inspectionLabelLookup, contractSyncPort);
-    String title = "Payment overdue";
-    String subject =
+    String title = NotificationText.bilingual("Thanh toán quá hạn", "Payment overdue");
+    String viSubject =
+        assetName != null ? "báo cáo kiểm định cho " + assetName : "báo cáo kiểm định";
+    String enSubject =
         assetName != null ? "the inspection report for " + assetName : "the inspection report";
     String body =
-        subject
-            + " has not been paid"
-            + (dueLabel != null ? " (payment was due " + dueLabel + ")" : "")
-            + ". Please settle the outstanding invoice or contact your service manager.";
+        NotificationText.bilingual(
+            "Khoản phí cho "
+                + viSubject
+                + " vẫn chưa được thanh toán"
+                + (dueLabel != null ? " (hạn thanh toán " + dueLabel + ")" : "")
+                + ". Vui lòng hoàn tất hóa đơn quá hạn hoặc liên hệ Quản lý dịch vụ.",
+            enSubject
+                + " has not been paid"
+                + (dueLabel != null ? " (payment was due " + dueLabel + ")" : "")
+                + ". Please settle the outstanding invoice or contact your service manager.");
 
     if (event.ownerCustomerId() != null) {
       save(

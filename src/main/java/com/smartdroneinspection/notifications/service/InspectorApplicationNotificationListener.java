@@ -40,8 +40,11 @@ public class InspectorApplicationNotificationListener {
                 manager.id(),
                 "INSPECTOR_APPLICATION_SUBMITTED",
                 NotificationChannel.IN_APP,
-                "Inspector application to review",
-                "A new Inspector application is waiting for review.",
+                NotificationText.bilingual(
+                    "Hồ sơ đăng ký kiểm định viên chờ duyệt", "Inspector application to review"),
+                NotificationText.bilingual(
+                    "Có một hồ sơ đăng ký kiểm định viên mới đang chờ xét duyệt.",
+                    "A new Inspector application is waiting for review."),
                 "/manager/onboarding-reviews",
                 key));
       } catch (DataIntegrityViolationException duplicate) {
