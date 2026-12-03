@@ -555,12 +555,24 @@ public class ContractNotificationService {
           default -> NotificationText.bilingual("Cần hỗ trợ từ Inspector", "Inspector needs help");
         };
 
-    String reasonSuffix = parsed.reason() != null ? " (" + parsed.reason() + ")" : "";
+    String enReason = localizeHelpReason(parsed.reason(), false);
+    String viReason = localizeHelpReason(parsed.reason(), true);
     String preview = truncatePreview(parsed.note(), 90);
     String noteSuffix = preview.isEmpty() ? "" : ": " + preview;
-    String compactLine = inspectorLabel + " · " + requestLabel + reasonSuffix + noteSuffix;
+    String viCompactLine =
+        inspectorLabel
+            + " · "
+            + requestLabel
+            + (viReason != null ? " (" + viReason + ")" : "")
+            + noteSuffix;
+    String enCompactLine =
+        inspectorLabel
+            + " · "
+            + requestLabel
+            + (enReason != null ? " (" + enReason + ")" : "")
+            + noteSuffix;
 
-    String body = NotificationText.bilingual(compactLine, compactLine);
+    String body = NotificationText.bilingual(viCompactLine, enCompactLine);
 
     String dedupPrefix =
         "INSPECTOR_NEED_HELP:" + (event.messageId() != null ? event.messageId() : epoch);
@@ -618,6 +630,27 @@ public class ContractNotificationService {
       }
     }
     return new ParsedNeedHelp(urgency, reason, note);
+  }
+
+  private static String localizeHelpReason(String rawReason, boolean vi) {
+    if (rawReason == null || rawReason.isBlank()) {
+      return null;
+    }
+    String normalized = rawReason.trim().toLowerCase(Locale.ROOT);
+    return switch (normalized) {
+      case "flight permit / airspace", "giấy phép bay / vùng trời" ->
+          vi ? "Giấy phép bay / vùng trời" : "Flight permit / airspace";
+      case "drone / equipment issue", "sự cố drone / thiết bị" ->
+          vi ? "Sự cố Drone / thiết bị" : "Drone / equipment issue";
+      case "weather / site access", "thời tiết / tiếp cận hiện trường" ->
+          vi ? "Thời tiết / tiếp cận hiện trường" : "Weather / site access";
+      case "schedule / personal issue", "lịch trình / cá nhân" ->
+          vi ? "Lịch trình / cá nhân" : "Schedule / personal issue";
+      case "evidence / report issue", "tư liệu / báo cáo" ->
+          vi ? "Tư liệu / báo cáo" : "Evidence / report issue";
+      case "other", "khác" -> vi ? "Khác" : "Other";
+      default -> rawReason.trim();
+    };
   }
 
   private static String truncatePreview(String text, int maxLength) {

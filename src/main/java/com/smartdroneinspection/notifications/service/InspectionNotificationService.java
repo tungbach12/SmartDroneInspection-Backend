@@ -954,7 +954,7 @@ public class InspectionNotificationService {
             : "Inspector";
     String title =
         NotificationText.bilingual(
-            "Inspector đã xác nhận nhiệm vụ bay", "Inspector accepted mission assignment");
+            "Kiểm định viên đã xác nhận nhiệm vụ bay", "Inspector accepted mission assignment");
     String viLabel = formatInspectionLabel(inspectionId, "đợt kiểm tra này");
     String enLabel = formatInspectionLabel(inspectionId, "this inspection");
     String body =

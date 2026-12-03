@@ -685,7 +685,8 @@ public class AuthService {
         profile.getPayoutBankName(),
         profile.getPayoutBankAccountNumber(),
         profile.getPayoutBankAccountHolder(),
-        profile.getPayoutBankBranch());
+        profile.getPayoutBankBranch(),
+        user.getStatus() != null ? user.getStatus().name() : null);
   }
 
   public void revokeAllSessions(UUID userId, String reason) {

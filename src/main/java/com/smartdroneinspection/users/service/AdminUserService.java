@@ -268,7 +268,8 @@ public class AdminUserService {
         user.getPhoneNumber(),
         user.getAvatarUrl(),
         user.roleValues(),
-        user.isVisionFallbackEnabled());
+        user.isVisionFallbackEnabled(),
+        user.getStatus() != null ? user.getStatus().name() : null);
   }
 
   private void sendProvisionedCredentialsEmail(User user, String temporaryPassword) {
