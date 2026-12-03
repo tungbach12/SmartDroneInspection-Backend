@@ -66,6 +66,15 @@ class PlatformUserListApiIntegrationTest {
     customer.addRole(UserRole.CUSTOMER);
     users.saveAndFlush(customer);
 
+    User suspendedManager =
+        new User(
+            "suspended-" + unique + "@example.test",
+            "Suspended Manager",
+            "{argon2}encoded-password",
+            UserStatus.SUSPENDED);
+    suspendedManager.addRole(UserRole.MANAGER);
+    users.saveAndFlush(suspendedManager);
+
     mockMvc
         .perform(get("/api/v1/platform/users").with(admin(admin.getId())))
         .andExpect(status().isOk())
@@ -75,7 +84,14 @@ class PlatformUserListApiIntegrationTest {
         .andExpect(
             jsonPath(
                 "$.data[?(@.email == '" + customer.getEmail() + "')].roles[0]",
-                hasItem("CUSTOMER")));
+                hasItem("CUSTOMER")))
+        .andExpect(
+            jsonPath(
+                "$.data[?(@.email == '" + customer.getEmail() + "')].status", hasItem("ACTIVE")))
+        .andExpect(
+            jsonPath(
+                "$.data[?(@.email == '" + suspendedManager.getEmail() + "')].status",
+                hasItem("SUSPENDED")));
   }
 
   @Test

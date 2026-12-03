@@ -794,6 +794,76 @@ class InspectionRecoveryFlowIntegrationTest {
         .andExpect(jsonPath("$.data.assignmentStatus").value("PENDING_ACCEPTANCE"));
   }
 
+  @Test
+  void dispatchAfterDeclineRedispatchesSameCrewOrRejectsUnchangedNoOp() throws Exception {
+    Instant start = Instant.now().plus(6, ChronoUnit.DAYS).truncatedTo(ChronoUnit.HOURS);
+    Instant end = start.plus(2, ChronoUnit.HOURS);
+    UUID declinedId = createInspection(inspector1Id, drone1Id, start, end, true);
+
+    mockMvc
+        .perform(
+            post("/api/v1/inspections/{id}/decline", declinedId)
+                .with(principal(inspector1Id, "INSPECTOR"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(Map.of("reason", "Schedule conflict"))))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.assignmentStatus").value("DECLINED"))
+        .andExpect(jsonPath("$.data.reassignmentRequired").value(true));
+
+    // Keeping the exact same window with no crew selection is rejected rather than returning a
+    // no-op 200.
+    mockMvc
+        .perform(
+            put("/api/v1/inspections/{id}/dispatch", declinedId)
+                .with(principal(managerId, "MANAGER"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        Map.of(
+                            "plannedStartAt", start.toString(),
+                            "plannedEndAt", end.toString()))))
+        .andExpect(status().isBadRequest());
+
+    // Re-selecting the same declined inspector+drone on a conflicting window returns 409 Conflict.
+    createInspection(inspector1Id, drone1Id, start, end, true);
+    mockMvc
+        .perform(
+            put("/api/v1/inspections/{id}/dispatch", declinedId)
+                .with(principal(managerId, "MANAGER"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        Map.of(
+                            "plannedStartAt", start.toString(),
+                            "plannedEndAt", end.toString(),
+                            "inspectorId", inspector1Id.toString(),
+                            "droneId", drone1Id.toString()))))
+        .andExpect(status().isConflict());
+
+    // Re-selecting the same declined inspector+drone on a free window resets DECLINED to
+    // PENDING_ACCEPTANCE.
+    Instant rescheduledStart = start.plus(1, ChronoUnit.DAYS);
+    Instant rescheduledEnd = rescheduledStart.plus(2, ChronoUnit.HOURS);
+    mockMvc
+        .perform(
+            put("/api/v1/inspections/{id}/dispatch", declinedId)
+                .with(principal(managerId, "MANAGER"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        Map.of(
+                            "plannedStartAt", rescheduledStart.toString(),
+                            "plannedEndAt", rescheduledEnd.toString(),
+                            "inspectorId", inspector1Id.toString(),
+                            "droneId", drone1Id.toString()))))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.inspectorId").value(inspector1Id.toString()))
+        .andExpect(jsonPath("$.data.droneId").value(drone1Id.toString()))
+        .andExpect(jsonPath("$.data.assignmentStatus").value("PENDING_ACCEPTANCE"))
+        .andExpect(jsonPath("$.data.reassignmentRequired").value(false))
+        .andExpect(jsonPath("$.data.declineReason").isEmpty());
+  }
+
   private UUID createUser(UserRole role, String label) {
     User user =
         new User(label + "-" + UUID.randomUUID() + "@test.org", label, null, UserStatus.ACTIVE);

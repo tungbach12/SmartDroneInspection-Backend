@@ -42,6 +42,7 @@ import org.springframework.transaction.annotation.Transactional;
 class InspectionFieldSessionServiceTest {
 
   private static final Instant PLANNED_START = Instant.now().plus(1, ChronoUnit.DAYS);
+  private static final Instant VALID_EXPIRY = Instant.now().plus(365, ChronoUnit.DAYS);
 
   @Autowired InspectionRepository inspections;
   @Autowired FieldSessionRepository sessions;
@@ -71,8 +72,7 @@ class InspectionFieldSessionServiceTest {
     reviewerId = createUser(UserRole.CUSTOMER, "reviewer");
     inspectorId = createUser(UserRole.INSPECTOR, "inspector");
     var pilotProfile = new com.smartdroneinspection.users.domain.InspectorProfile(inspectorId);
-    pilotProfile.updatePilotLicense(
-        "LIC-VALID-01", "CLASS_B", Instant.parse("2027-01-01T00:00:00Z"), "licenses/pilot.pdf");
+    pilotProfile.updatePilotLicense("LIC-VALID-01", "CLASS_B", VALID_EXPIRY, "licenses/pilot.pdf");
     jdbcTemplate.update(
         "INSERT INTO inspector_profiles (user_id, pilot_license_number, pilot_license_class, pilot_license_expires_at, pilot_license_file_key) VALUES (?, ?, ?, ?, ?)",
         inspectorId,
@@ -107,7 +107,7 @@ class InspectionFieldSessionServiceTest {
             null,
             "REG-VALID-01",
             "drones/registration.pdf",
-            Instant.parse("2027-01-01T00:00:00Z"));
+            VALID_EXPIRY);
     droneId = drones.saveAndFlush(readyDrone).getId();
     inspectionId = createReadyInspection();
     initialSessionCount =

@@ -73,6 +73,40 @@ class AdminUserServiceTest {
             eq("JUnit"),
             eq("test-correlation"));
     assertThat(response.user().email()).isEqualTo("customer@example.com");
+    assertThat(response.user().status()).isEqualTo("ACTIVE");
+  }
+
+  @Test
+  void includesAccountStatusInListedUserResponses() {
+    UUID actorId = UUID.randomUUID();
+    User adminActor =
+        new User(
+            "admin-actor@example.com",
+            "Admin Actor",
+            "{argon2}encoded-password",
+            com.smartdroneinspection.users.domain.enums.UserStatus.ACTIVE);
+    adminActor.addRole(UserRole.ADMIN);
+    ReflectionTestUtils.setField(adminActor, "id", actorId);
+
+    User suspendedManager =
+        new User(
+            "suspended@example.com",
+            "Suspended Manager",
+            "{argon2}encoded-password",
+            com.smartdroneinspection.users.domain.enums.UserStatus.SUSPENDED);
+    suspendedManager.addRole(UserRole.MANAGER);
+
+    when(users.findDetailedById(actorId)).thenReturn(Optional.of(adminActor));
+    when(users.findAllWithRoles()).thenReturn(List.of(adminActor, suspendedManager));
+
+    var listed = service.list(actorId);
+    assertThat(listed)
+        .extracting(
+            com.smartdroneinspection.users.api.dto.response.UserResponse::email,
+            com.smartdroneinspection.users.api.dto.response.UserResponse::status)
+        .containsExactlyInAnyOrder(
+            org.assertj.core.groups.Tuple.tuple("admin-actor@example.com", "ACTIVE"),
+            org.assertj.core.groups.Tuple.tuple("suspended@example.com", "SUSPENDED"));
   }
 
   @Test

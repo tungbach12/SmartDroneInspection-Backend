@@ -253,7 +253,9 @@ class ContractNotificationServiceTest {
     assertThat(saved.getBody())
         .contains("Pham Van Bay")
         .contains("Bridge A")
-        .contains("Drone / equipment issue")
+        .contains("(Sự cố Drone / thiết bị)")
+        .contains(" | ")
+        .contains("(Drone / equipment issue)")
         .contains("Battery swollen before takeoff");
     assertThat(saved.getTargetPath())
         .isEqualTo(
@@ -276,8 +278,33 @@ class ContractNotificationServiceTest {
     Notification second = secondCaptor.getAllValues().get(1);
     assertThat(second.getTitle()).contains("High priority").contains("Ưu tiên cao");
     assertThat(second.getBody())
+        .contains("Giấy phép bay / vùng trời")
         .contains("Flight permit / airspace")
         .contains("Permit delayed")
         .doesNotContain("21/12/2026");
+
+    UUID thirdMsgId = UUID.randomUUID();
+    service.recordPartnerHelpRequested(
+        new com.smartdroneinspection.contracts.events.PartnerHelpRequestedEvent(
+            requestId,
+            thirdMsgId,
+            inspectorId,
+            "Pham Van Bay",
+            managerId,
+            "Bridge A",
+            "[Cần hỗ trợ · KHẨN CẤP · Giấy phép bay / vùng trời] Bridge A\nThiếu phép bay",
+            now.plusSeconds(10)));
+
+    ArgumentCaptor<Notification> thirdCaptor = ArgumentCaptor.forClass(Notification.class);
+    verify(notificationRepository, times(3)).saveAndFlush(thirdCaptor.capture());
+    Notification third = thirdCaptor.getAllValues().get(2);
+    String[] parts = third.getBody().split(" \\| ", 2);
+    assertThat(parts).hasSize(2);
+    assertThat(parts[0])
+        .contains("Giấy phép bay / vùng trời")
+        .doesNotContain("Flight permit / airspace");
+    assertThat(parts[1])
+        .contains("Flight permit / airspace")
+        .doesNotContain("Giấy phép bay / vùng trời");
   }
 }

@@ -1229,6 +1229,14 @@ public class InspectionCreationService {
     boolean windowChanged =
         !Objects.equals(inspection.getPlannedStartAt(), plannedStartAt)
             || !Objects.equals(inspection.getPlannedEndAt(), plannedEndAt);
+    boolean wasReassignmentRequired = inspection.isReassignmentRequired();
+
+    if (wasReassignmentRequired && !windowChanged && !crewChanged && newInspectorId == null) {
+      throw new BusinessException(
+          HttpStatus.BAD_REQUEST,
+          "REASSIGNMENT_REQUIRED",
+          "Select an inspector or choose a different schedule window before saving.");
+    }
 
     UserAccess.ActiveUser targetInspector =
         validateInspectorForDispatch(
@@ -1249,9 +1257,10 @@ public class InspectionCreationService {
         newDroneId != null || (inspection.isPartnerAssignment() && inspectorChanged),
         "before the planned inspection start time.");
 
-    if ((crewChanged || !inspection.isReassignmentRequired())
-        && hasScheduleConflictExcluding(
-            inspection, targetInspector.id(), effectiveDroneId, plannedStartAt, plannedEndAt)) {
+    boolean assignmentUpdated = crewChanged || wasReassignmentRequired;
+
+    if (hasScheduleConflictExcluding(
+        inspection, targetInspector.id(), effectiveDroneId, plannedStartAt, plannedEndAt)) {
       throw new BusinessException(
           HttpStatus.CONFLICT,
           "SCHEDULE_CONFLICT",
@@ -1261,7 +1270,7 @@ public class InspectionCreationService {
     if (windowChanged) {
       inspection.updatePlannedWindow(plannedStartAt, plannedEndAt);
     }
-    if (crewChanged) {
+    if (assignmentUpdated) {
       inspection.reassign(targetInspector.id(), effectiveDroneId);
     }
     Inspection saved = inspections.saveAndFlush(inspection);
@@ -1272,12 +1281,12 @@ public class InspectionCreationService {
       if (windowChanged) {
         syncPort.syncRescheduleFromInspection(saved.getId(), plannedStartAt, plannedEndAt);
       }
-      if (crewChanged) {
+      if (assignmentUpdated) {
         syncPort.syncReassignFromInspection(saved.getId(), targetInspector.id(), effectiveDroneId);
       }
     }
 
-    if (crewChanged) {
+    if (assignmentUpdated) {
       eventPublisher.publishEvent(
           new InspectionAssignedEvent(
               saved.getId(),
@@ -1296,7 +1305,7 @@ public class InspectionCreationService {
                 Instant.now()));
       }
     }
-    if (windowChanged && !inspectorChanged) {
+    if (windowChanged && !assignmentUpdated) {
       eventPublisher.publishEvent(
           new InspectionRescheduledEvent(
               saved.getId(),

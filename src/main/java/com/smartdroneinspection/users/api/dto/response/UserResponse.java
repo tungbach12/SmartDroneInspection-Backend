@@ -19,7 +19,71 @@ public record UserResponse(
     String payoutBankName,
     String payoutBankAccountNumber,
     String payoutBankAccountHolder,
-    String payoutBankBranch) {
+    String payoutBankBranch,
+    String status) {
+
+  public UserResponse(
+      UUID id,
+      String email,
+      String fullName,
+      String phoneNumber,
+      String avatarUrl,
+      List<String> roles,
+      boolean visionFallbackEnabled,
+      String pilotLicenseNumber,
+      String pilotLicenseClass,
+      Instant pilotLicenseExpiresAt,
+      String pilotLicenseFileKey,
+      String payoutBankName,
+      String payoutBankAccountNumber,
+      String payoutBankAccountHolder,
+      String payoutBankBranch) {
+    this(
+        id,
+        email,
+        fullName,
+        phoneNumber,
+        avatarUrl,
+        roles,
+        visionFallbackEnabled,
+        pilotLicenseNumber,
+        pilotLicenseClass,
+        pilotLicenseExpiresAt,
+        pilotLicenseFileKey,
+        payoutBankName,
+        payoutBankAccountNumber,
+        payoutBankAccountHolder,
+        payoutBankBranch,
+        null);
+  }
+
+  public UserResponse(
+      UUID id,
+      String email,
+      String fullName,
+      String phoneNumber,
+      String avatarUrl,
+      List<String> roles,
+      boolean visionFallbackEnabled,
+      String status) {
+    this(
+        id,
+        email,
+        fullName,
+        phoneNumber,
+        avatarUrl,
+        roles,
+        visionFallbackEnabled,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        status);
+  }
 
   public UserResponse(
       UUID id,
