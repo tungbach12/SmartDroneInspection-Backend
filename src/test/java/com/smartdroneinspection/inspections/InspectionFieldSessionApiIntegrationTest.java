@@ -128,7 +128,9 @@ class InspectionFieldSessionApiIntegrationTest {
         .andExpect(jsonPath("$.data.inspectionId").value(inspectionId.toString()))
         .andExpect(jsonPath("$.data.inspectorUserId").doesNotExist())
         .andExpect(jsonPath("$.data.droneId").doesNotExist())
-        .andExpect(jsonPath("$.data.startedAt").exists());
+        .andExpect(jsonPath("$.data.startedAt").exists())
+        .andExpect(jsonPath("$.data.flights[0].flightNumber").value(1))
+        .andExpect(jsonPath("$.data.flights[0].flightLabel").value("Flight #1"));
 
     assertThat(statusOfInspection()).isEqualTo("IN_PROGRESS");
     assertThat(

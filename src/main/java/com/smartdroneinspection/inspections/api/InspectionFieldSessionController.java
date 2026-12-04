@@ -90,10 +90,11 @@ public class InspectionFieldSessionController {
             || (request.preFlightChecklistSnapshot() != null
                 && !request.preFlightChecklistSnapshot().isEmpty())
             || request.preFlightConditions() != null;
+    UUID actorId = subject(jwt);
     FieldSession started =
         hasStructuredPreFlight
             ? fieldSessions.start(
-                subject(jwt),
+                actorId,
                 inspectionId,
                 request.preFlightChecklistNote(),
                 Boolean.TRUE.equals(request.startNow()),
@@ -101,11 +102,16 @@ public class InspectionFieldSessionController {
                 request.preFlightChecklistSnapshot(),
                 request.preFlightConditions())
             : fieldSessions.start(
-                subject(jwt),
+                actorId,
                 inspectionId,
                 request.preFlightChecklistNote(),
                 Boolean.TRUE.equals(request.startNow()));
-    return ApiResponse.success(response(started, List.of()));
+    List<FieldSessionFlightResponse> sessionFlights =
+        droneHub != null
+            ? droneHub.listFlightsForSession(actorId, inspectionId, started.getId())
+            : List.of();
+    return ApiResponse.success(
+        response(started, sessionFlights != null ? sessionFlights : List.of()));
   }
 
   @PostMapping("/{sessionId}/completion")
