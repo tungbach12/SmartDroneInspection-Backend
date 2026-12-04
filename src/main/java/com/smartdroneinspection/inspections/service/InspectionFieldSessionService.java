@@ -325,7 +325,25 @@ public class InspectionFieldSessionService {
 
     inspection.moveTo(InspectionStatus.IN_PROGRESS);
     inspections.save(inspection);
-    return sessions.saveAndFlush(session);
+    FieldSession savedSession = sessions.saveAndFlush(session);
+    ensureInitialFlight(savedSession);
+    return savedSession;
+  }
+
+  private void ensureInitialFlight(FieldSession session) {
+    FieldSessionFlightRepository flightRepo =
+        flightsProvider != null ? flightsProvider.getIfAvailable() : null;
+    if (flightRepo == null || session.getId() == null) {
+      return;
+    }
+    if (flightRepo.findTopByFieldSessionIdOrderByFlightNumberDesc(session.getId()).isPresent()) {
+      return;
+    }
+    LocalDate defaultFlightDate =
+        session.getSessionDate() != null ? session.getSessionDate() : LocalDate.now();
+    flightRepo.saveAndFlush(
+        new FieldSessionFlight(
+            session.getId(), session.getInspectionId(), 1, defaultFlightDate, null));
   }
 
   @Transactional(readOnly = true)

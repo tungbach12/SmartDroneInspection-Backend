@@ -131,6 +131,12 @@ class InspectionFieldSessionServiceTest {
                 Long.class,
                 inspectionId))
         .isEqualTo(initialSessionCount + 1);
+    assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM field_session_flights WHERE field_session_id = ? AND flight_number = 1",
+                Long.class,
+                session.getId()))
+        .isEqualTo(1L);
   }
 
   @Test
