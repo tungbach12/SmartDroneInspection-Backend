@@ -295,6 +295,23 @@ class InspectionDroneHubServiceSessionTest {
         .isEqualTo("SurveyCo · S2 · DR-17");
   }
 
+  @Test
+  void issueBridgeTicketValidatesActiveSessionAndDelegatesToHub() {
+    SmartDroneHubPort.BridgeTicket ticket =
+        new SmartDroneHubPort.BridgeTicket("tk-123", 120, "/api/v1/ws/telemetry");
+    when(hub.issueBridgeTicket(actorId, inspectionId, sessionId)).thenReturn(ticket);
+
+    var issued = service.issueBridgeTicket(actorId, inspectionId, sessionId);
+    assertThat(issued).isEqualTo(ticket);
+
+    session = new FieldSession(inspectionId, FieldSession.FIELD_COMPLETED, Instant.now());
+    when(sessions.findByIdAndInspectionId(sessionId, inspectionId))
+        .thenReturn(Optional.of(session));
+    assertBusinessCode(
+        () -> service.issueBridgeTicket(actorId, inspectionId, sessionId),
+        "FIELD_SESSION_NOT_IN_PROGRESS");
+  }
+
   private static void assertBusinessCode(
       org.assertj.core.api.ThrowableAssert.ThrowingCallable callable, String code) {
     assertThatThrownBy(callable)

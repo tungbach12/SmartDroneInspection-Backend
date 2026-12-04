@@ -211,4 +211,34 @@ class InspectionFieldSessionControllerFlightLogTest {
                     "{\"reasonCode\":\"NO_MAVLINK_SUPPORT\",\"estimatedDurationMinutes\":0,\"notes\":\"\"}"))
         .andExpect(status().isBadRequest());
   }
+
+  @Test
+  void issuesBridgeTicketForInspectorSessionAndOptionalFlight() throws Exception {
+    UUID flightId = UUID.randomUUID();
+    when(droneHub.issueBridgeTicket(inspectorId, inspectionId, sessionId, null))
+        .thenReturn(new SmartDroneHubPort.BridgeTicket("tk-session", 120, "/api/v1/ws/telemetry"));
+    when(droneHub.issueBridgeTicket(inspectorId, inspectionId, sessionId, flightId))
+        .thenReturn(new SmartDroneHubPort.BridgeTicket("tk-flight", 120, "/api/v1/ws/telemetry"));
+
+    mockMvc
+        .perform(
+            post(
+                "/api/v1/inspections/{id}/field-sessions/{sessionId}/drone-hub/bridge-ticket",
+                inspectionId,
+                sessionId))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.ticket").value("tk-session"))
+        .andExpect(jsonPath("$.data.expiresInSeconds").value(120))
+        .andExpect(jsonPath("$.data.wsPath").value("/api/v1/ws/telemetry"));
+
+    mockMvc
+        .perform(
+            post(
+                    "/api/v1/inspections/{id}/field-sessions/{sessionId}/drone-hub/bridge-ticket",
+                    inspectionId,
+                    sessionId)
+                .param("flightId", flightId.toString()))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.ticket").value("tk-flight"));
+  }
 }

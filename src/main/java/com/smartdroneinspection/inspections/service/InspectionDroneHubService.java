@@ -215,6 +215,31 @@ public class InspectionDroneHubService {
     return hub.createMission(request);
   }
 
+  @Transactional(readOnly = true)
+  public SmartDroneHubPort.BridgeTicket issueBridgeTicket(
+      UUID actorId, UUID inspectionId, UUID sessionId) {
+    return issueBridgeTicket(actorId, inspectionId, sessionId, null);
+  }
+
+  @Transactional(readOnly = true)
+  public SmartDroneHubPort.BridgeTicket issueBridgeTicket(
+      UUID actorId, UUID inspectionId, UUID sessionId, UUID flightId) {
+    Scope scope = requireInspectorSession(actorId, inspectionId, sessionId);
+    FlightPermitPolicy.requireApprovedForFlight(scope.inspection(), null, Instant.now());
+    if (scope.inspection().getStatus() != InspectionStatus.IN_PROGRESS
+        || !scope.session().isInProgress()) {
+      throw failure(
+          HttpStatus.CONFLICT,
+          "FIELD_SESSION_NOT_IN_PROGRESS",
+          "The field session must be active before connecting SmartDroneHub.");
+    }
+    if (flightId != null) {
+      requireSessionFlight(inspectionId, sessionId, flightId);
+    }
+    UUID hubSlotId = flightId != null ? flightId : sessionId;
+    return hub.issueBridgeTicket(actorId, inspectionId, hubSlotId);
+  }
+
   @Transactional
   public SmartDroneHubPort.FlightReport importFlightLog(
       UUID actorId, UUID inspectionId, UUID sessionId, String fileName, InputStream input) {
