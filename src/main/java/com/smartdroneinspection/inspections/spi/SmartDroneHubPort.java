@@ -22,6 +22,13 @@ public interface SmartDroneHubPort {
     throw new UnsupportedOperationException("Snapshot capture is not supported by this adapter");
   }
 
+  default BridgeTicket issueBridgeTicket(UUID actorId, UUID inspectionId, UUID fieldSessionId) {
+    throw new UnsupportedOperationException(
+        "Remote bridge tickets are not supported by this adapter");
+  }
+
+  record BridgeTicket(String ticket, int expiresInSeconds, String wsPath) {}
+
   record CapturedMedia(
       String fileName,
       String contentType,

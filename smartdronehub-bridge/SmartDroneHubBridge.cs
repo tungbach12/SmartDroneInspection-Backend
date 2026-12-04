@@ -1,0 +1,1587 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Globalization;
+using System.IO;
+using System.IO.Pipes;
+using System.IO.Ports;
+using System.Net;
+using System.Net.Sockets;
+using System.Net.WebSockets;
+using System.Reflection;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+[assembly: AssemblyTitle("SmartDroneHub Bridge")]
+[assembly: AssemblyProduct("SmartDroneInspection Companion Telemetry Bridge")]
+[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyFileVersion("1.0.0.0")]
+
+namespace SmartDroneHubBridge
+{
+    internal static class Program
+    {
+        private const string MutexName = "Local\\SmartDroneHubBridge_SingleInstance_v1";
+        private const string PipeName = "SmartDroneHubBridge_IPC_v1";
+        private const string DefaultWsUrl = "wss://smartdroneinspection.duckdns.org/api/v1/ws/telemetry";
+        private const string DefaultPortalUrl = "https://smartdroneinspection.duckdns.org";
+
+        [STAThread]
+        private static int Main(string[] args)
+        {
+            ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | SecurityProtocolType.Tls11 | SecurityProtocolType.Tls;
+
+            bool noSelfCopy = false;
+            bool noRegister = false;
+            string initialUri = null;
+            for (int i = 0; i < args.Length; i++)
+            {
+                string arg = args[i] ?? "";
+                if (string.Equals(arg, "--self-test", StringComparison.OrdinalIgnoreCase))
+                {
+                    return SelfTests.Run();
+                }
+                if (string.Equals(arg, "--no-self-copy", StringComparison.OrdinalIgnoreCase))
+                {
+                    noSelfCopy = true;
+                }
+                else if (string.Equals(arg, "--no-register", StringComparison.OrdinalIgnoreCase))
+                {
+                    noRegister = true;
+                }
+                else if (arg.StartsWith("smartdronehub://", StringComparison.OrdinalIgnoreCase))
+                {
+                    initialUri = arg;
+                }
+            }
+
+            string targetExe = noRegister ? null : InstallHelper.EnsureInstalled(noSelfCopy, initialUri);
+            if (!string.IsNullOrEmpty(targetExe))
+            {
+                try
+                {
+                    string relaunchArgs = string.IsNullOrEmpty(initialUri) ? "" : "\"" + initialUri + "\"";
+                    Process.Start(new ProcessStartInfo(targetExe, relaunchArgs) { UseShellExecute = true });
+                    return 0;
+                }
+                catch
+                {
+                    // Fall through and run from current location if relaunch fails
+                }
+            }
+
+            bool createdNew;
+            using (Mutex mutex = new Mutex(true, MutexName, out createdNew))
+            {
+                if (!createdNew)
+                {
+                    if (!string.IsNullOrEmpty(initialUri))
+                    {
+                        SendUriToRunningInstance(initialUri);
+                    }
+                    else
+                    {
+                        SendUriToRunningInstance("smartdronehub://ping");
+                    }
+                    return 0;
+                }
+
+                Application.EnableVisualStyles();
+                Application.SetCompatibleTextRenderingDefault(false);
+                Application.Run(new BridgeApplicationContext(initialUri));
+                GC.KeepAlive(mutex);
+                return 0;
+            }
+        }
+
+        private static void SendUriToRunningInstance(string uri)
+        {
+            try
+            {
+                using (NamedPipeClientStream client = new NamedPipeClientStream(".", PipeName, PipeDirection.Out))
+                {
+                    client.Connect(2000);
+                    byte[] bytes = Encoding.UTF8.GetBytes(uri + "\n");
+                    client.Write(bytes, 0, bytes.Length);
+                    client.Flush();
+                }
+            }
+            catch
+            {
+                // Ignore transient IPC error if existing process is shutting down
+            }
+        }
+
+        internal static string ResolveDefaultWsUrl() { return DefaultWsUrl; }
+        internal static string ResolveDefaultPortalUrl() { return DefaultPortalUrl; }
+        internal static string ResolvePipeName() { return PipeName; }
+    }
+
+    internal static class InstallHelper
+    {
+        private const string ProtocolScheme = "smartdronehub";
+        private const string RunKeyPath = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+        private const string AppValueName = "SmartDroneHubBridge";
+
+        public static string EnsureInstalled(bool noSelfCopy, string initialUri)
+        {
+            string currentExe = Assembly.GetExecutingAssembly().Location;
+            string installDir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "SmartDroneHubBridge");
+            string installedExe = Path.Combine(installDir, "SmartDroneHubBridge.exe");
+
+            string registeredExe = currentExe;
+            if (!noSelfCopy && !PathsEqual(currentExe, installedExe))
+            {
+                try
+                {
+                    Directory.CreateDirectory(installDir);
+                    bool shouldCopy = !File.Exists(installedExe);
+                    if (!shouldCopy)
+                    {
+                        DateTime srcTime = File.GetLastWriteTimeUtc(currentExe);
+                        DateTime dstTime = File.GetLastWriteTimeUtc(installedExe);
+                        long srcLen = new FileInfo(currentExe).Length;
+                        long dstLen = new FileInfo(installedExe).Length;
+                        shouldCopy = srcTime > dstTime || srcLen != dstLen;
+                    }
+                    if (shouldCopy)
+                    {
+                        File.Copy(currentExe, installedExe, true);
+                    }
+                    registeredExe = installedExe;
+                    RegisterProtocolAndStartup(registeredExe);
+                    return installedExe;
+                }
+                catch
+                {
+                    registeredExe = File.Exists(installedExe) ? installedExe : currentExe;
+                }
+            }
+
+            RegisterProtocolAndStartup(registeredExe);
+            return null;
+        }
+
+        public static void RegisterProtocolAndStartup(string exePath)
+        {
+            try
+            {
+                using (RegistryKey schemeKey = Registry.CurrentUser.CreateSubKey("Software\\Classes\\" + ProtocolScheme))
+                {
+                    if (schemeKey != null)
+                    {
+                        schemeKey.SetValue("", "URL:SmartDroneHub Protocol");
+                        schemeKey.SetValue("URL Protocol", "");
+                        using (RegistryKey cmdKey = schemeKey.CreateSubKey("shell\\open\\command"))
+                        {
+                            if (cmdKey != null)
+                            {
+                                cmdKey.SetValue("", "\"" + exePath + "\" \"%1\"");
+                            }
+                        }
+                    }
+                }
+            }
+            catch
+            {
+                // Registry write failures should not crash telemetry bridge
+            }
+
+            try
+            {
+                if (!HasStartupDisabledFlag())
+                {
+                    SetAutoStartEnabled(true, exePath);
+                }
+            }
+            catch
+            {
+                // Non-fatal
+            }
+        }
+
+        public static bool IsAutoStartEnabled()
+        {
+            try
+            {
+                using (RegistryKey runKey = Registry.CurrentUser.OpenSubKey(RunKeyPath, false))
+                {
+                    return runKey != null && runKey.GetValue(AppValueName) != null;
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        public static void SetAutoStartEnabled(bool enabled, string exePath)
+        {
+            string target = string.IsNullOrEmpty(exePath) ? Assembly.GetExecutingAssembly().Location : exePath;
+            using (RegistryKey runKey = Registry.CurrentUser.CreateSubKey(RunKeyPath))
+            {
+                if (runKey != null)
+                {
+                    if (enabled)
+                    {
+                        runKey.SetValue(AppValueName, "\"" + target + "\"");
+                        ClearStartupDisabledFlag();
+                    }
+                    else
+                    {
+                        runKey.DeleteValue(AppValueName, false);
+                        SetStartupDisabledFlag();
+                    }
+                }
+            }
+        }
+
+        private static string PrefFilePath()
+        {
+            return Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "SmartDroneHubBridge",
+                "autostart.disabled");
+        }
+
+        private static bool HasStartupDisabledFlag()
+        {
+            return File.Exists(PrefFilePath());
+        }
+
+        private static void SetStartupDisabledFlag()
+        {
+            string path = PrefFilePath();
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            File.WriteAllText(path, "1");
+        }
+
+        private static void ClearStartupDisabledFlag()
+        {
+            string path = PrefFilePath();
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
+
+        private static bool PathsEqual(string a, string b)
+        {
+            return string.Equals(Path.GetFullPath(a), Path.GetFullPath(b), StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    internal static class SecurityPolicy
+    {
+        private static readonly HashSet<string> AllowedBrowserOrigins = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "https://smartdroneinspection.duckdns.org",
+            "http://localhost:3000",
+            "http://localhost:5173",
+            "http://127.0.0.1:3000",
+            "http://127.0.0.1:5173",
+            "http://127.0.0.1:18080"
+        };
+
+        private static readonly HashSet<string> AllowedWsHosts = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "smartdroneinspection.duckdns.org",
+            "localhost",
+            "127.0.0.1"
+        };
+
+        public static bool IsAllowedOrigin(string origin)
+        {
+            if (string.IsNullOrEmpty(origin))
+            {
+                return false;
+            }
+            return AllowedBrowserOrigins.Contains(origin.Trim());
+        }
+
+        public static string ValidateAndBuildWsUri(string rawWsUrl, string ticket, string resumeToken)
+        {
+            string baseUrl = string.IsNullOrEmpty(rawWsUrl) ? Program.ResolveDefaultWsUrl() : rawWsUrl.Trim();
+            Uri parsed;
+            if (!Uri.TryCreate(baseUrl, UriKind.Absolute, out parsed))
+            {
+                return null;
+            }
+            if (!AllowedWsHosts.Contains(parsed.Host))
+            {
+                return null;
+            }
+            bool isLocal = string.Equals(parsed.Host, "localhost", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(parsed.Host, "127.0.0.1", StringComparison.Ordinal);
+            if (!isLocal && !string.Equals(parsed.Scheme, "wss", StringComparison.OrdinalIgnoreCase))
+            {
+                return null;
+            }
+            if (isLocal && !string.Equals(parsed.Scheme, "ws", StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(parsed.Scheme, "wss", StringComparison.OrdinalIgnoreCase))
+            {
+                return null;
+            }
+            if (!parsed.AbsolutePath.StartsWith("/api/v1/ws/", StringComparison.OrdinalIgnoreCase))
+            {
+                return null;
+            }
+
+            string cleanBase = parsed.GetLeftPart(UriPartial.Path);
+            if (!string.IsNullOrEmpty(resumeToken))
+            {
+                return cleanBase + "?resumeToken=" + Uri.EscapeDataString(resumeToken);
+            }
+            if (string.IsNullOrEmpty(ticket))
+            {
+                return null;
+            }
+            return cleanBase + "?ticket=" + Uri.EscapeDataString(ticket);
+        }
+    }
+
+    internal sealed class TelemetrySnapshot
+    {
+        public bool Connected;
+        public string SourceLabel;
+        public double? Latitude;
+        public double? Longitude;
+        public double? AltitudeMeters;
+        public double? GroundSpeedMps;
+        public double? HeadingDeg;
+        public int? BatteryPercent;
+        public string FlightMode;
+        public bool? Armed;
+        public int? CurrentWaypoint;
+        public DateTime LastHeartbeatUtc;
+    }
+
+    internal sealed class MavlinkParser
+    {
+        private readonly List<byte> _buffer = new List<byte>(4096);
+
+        public void Feed(byte[] data, int count, Action<MavlinkMessage> onMessage)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                _buffer.Add(data[i]);
+            }
+
+            while (_buffer.Count > 0)
+            {
+                byte stx = _buffer[0];
+                if (stx == 0xFE)
+                {
+                    if (_buffer.Count < 8)
+                    {
+                        break;
+                    }
+                    int payloadLen = _buffer[1];
+                    int frameLen = 8 + payloadLen;
+                    if (_buffer.Count < frameLen)
+                    {
+                        break;
+                    }
+                    byte sysId = _buffer[3];
+                    byte compId = _buffer[4];
+                    int msgId = _buffer[5];
+                    byte[] payload = new byte[payloadLen];
+                    _buffer.CopyTo(6, payload, 0, payloadLen);
+                    _buffer.RemoveRange(0, frameLen);
+                    onMessage(new MavlinkMessage(sysId, compId, msgId, payload));
+                }
+                else if (stx == 0xFD)
+                {
+                    if (_buffer.Count < 12)
+                    {
+                        break;
+                    }
+                    int payloadLen = _buffer[1];
+                    int incompatFlags = _buffer[2];
+                    int sigLen = (incompatFlags & 0x01) != 0 ? 13 : 0;
+                    int frameLen = 12 + payloadLen + sigLen;
+                    if (_buffer.Count < frameLen)
+                    {
+                        break;
+                    }
+                    byte sysId = _buffer[5];
+                    byte compId = _buffer[6];
+                    int msgId = _buffer[7] | (_buffer[8] << 8) | (_buffer[9] << 16);
+                    byte[] payload = new byte[payloadLen];
+                    _buffer.CopyTo(10, payload, 0, payloadLen);
+                    _buffer.RemoveRange(0, frameLen);
+                    onMessage(new MavlinkMessage(sysId, compId, msgId, payload));
+                }
+                else
+                {
+                    int next = -1;
+                    for (int i = 1; i < _buffer.Count; i++)
+                    {
+                        if (_buffer[i] == 0xFE || _buffer[i] == 0xFD)
+                        {
+                            next = i;
+                            break;
+                        }
+                    }
+                    if (next < 0)
+                    {
+                        _buffer.Clear();
+                    }
+                    else
+                    {
+                        _buffer.RemoveRange(0, next);
+                    }
+                }
+            }
+
+            if (_buffer.Count > 16384)
+            {
+                _buffer.Clear();
+            }
+        }
+
+        public static byte[] BuildRequestDataStreamV1(byte seq, byte targetSys, byte targetComp, ushort rateHz)
+        {
+            // MAVLink v1 message 66 (REQUEST_DATA_STREAM), payload 6 bytes, CRC_EXTRA = 148
+            byte[] packet = new byte[14];
+            packet[0] = 0xFE;
+            packet[1] = 6;
+            packet[2] = seq;
+            packet[3] = 255;
+            packet[4] = 190;
+            packet[5] = 66;
+            packet[6] = (byte)(rateHz & 0xFF);
+            packet[7] = (byte)((rateHz >> 8) & 0xFF);
+            packet[8] = targetSys;
+            packet[9] = targetComp;
+            packet[10] = 0; // MAV_DATA_STREAM_ALL
+            packet[11] = 1; // start
+
+            ushort crc = 0xFFFF;
+            for (int i = 1; i <= 11; i++)
+            {
+                crc = CrcAccumulate(packet[i], crc);
+            }
+            crc = CrcAccumulate(148, crc);
+            packet[12] = (byte)(crc & 0xFF);
+            packet[13] = (byte)((crc >> 8) & 0xFF);
+            return packet;
+        }
+
+        private static ushort CrcAccumulate(byte data, ushort crc)
+        {
+            byte tmp = (byte)(data ^ (byte)(crc & 0xFF));
+            tmp ^= (byte)(tmp << 4);
+            return (ushort)((crc >> 8) ^ (tmp << 8) ^ (tmp << 3) ^ (tmp >> 4));
+        }
+    }
+
+    internal sealed class MavlinkMessage
+    {
+        public readonly byte SysId;
+        public readonly byte CompId;
+        public readonly int MsgId;
+        public readonly byte[] Payload;
+
+        public MavlinkMessage(byte sysId, byte compId, int msgId, byte[] payload)
+        {
+            SysId = sysId;
+            CompId = compId;
+            MsgId = msgId;
+            Payload = payload;
+        }
+
+        public byte ReadByte(int offset)
+        {
+            return offset < Payload.Length ? Payload[offset] : (byte)0;
+        }
+
+        public sbyte ReadSByte(int offset)
+        {
+            return unchecked((sbyte)ReadByte(offset));
+        }
+
+        public ushort ReadUInt16(int offset)
+        {
+            return (ushort)(ReadByte(offset) | (ReadByte(offset + 1) << 8));
+        }
+
+        public short ReadInt16(int offset)
+        {
+            return unchecked((short)ReadUInt16(offset));
+        }
+
+        public uint ReadUInt32(int offset)
+        {
+            return (uint)(ReadByte(offset)
+                | (ReadByte(offset + 1) << 8)
+                | (ReadByte(offset + 2) << 16)
+                | (ReadByte(offset + 3) << 24));
+        }
+
+        public int ReadInt32(int offset)
+        {
+            return unchecked((int)ReadUInt32(offset));
+        }
+
+        public float ReadSingle(int offset)
+        {
+            byte[] raw = new byte[4];
+            for (int i = 0; i < 4; i++)
+            {
+                raw[i] = ReadByte(offset + i);
+            }
+            return BitConverter.ToSingle(raw, 0);
+        }
+    }
+
+    internal sealed class TelemetryState
+    {
+        private readonly object _lock = new object();
+        private double? _lat;
+        private double? _lon;
+        private double? _alt;
+        private double? _speed;
+        private double? _heading;
+        private int? _battery;
+        private string _flightMode;
+        private bool? _armed;
+        private int? _waypoint;
+        private DateTime _lastHeartbeatUtc = DateTime.MinValue;
+        private string _sourceLabel;
+        private byte _lastTargetSys = 1;
+        private byte _lastTargetComp = 1;
+
+        public void Apply(MavlinkMessage msg, string sourceLabel)
+        {
+            lock (_lock)
+            {
+                if (msg.MsgId == 0) // HEARTBEAT
+                {
+                    uint customMode = msg.ReadUInt32(0);
+                    byte mavType = msg.ReadByte(4);
+                    byte autopilot = msg.ReadByte(5);
+                    byte baseMode = msg.ReadByte(6);
+
+                    // Ignore GCS (Mission Planner) heartbeats
+                    if (mavType == 6 || autopilot == 8 || msg.SysId == 255)
+                    {
+                        return;
+                    }
+
+                    _lastTargetSys = msg.SysId;
+                    _lastTargetComp = msg.CompId;
+                    _flightMode = ResolveModeName(mavType, autopilot, customMode);
+                    _armed = (baseMode & 128) != 0;
+                    _lastHeartbeatUtc = DateTime.UtcNow;
+                    _sourceLabel = sourceLabel;
+                }
+                else if (msg.MsgId == 33) // GLOBAL_POSITION_INT
+                {
+                    double lat = msg.ReadInt32(4) / 1e7;
+                    double lon = msg.ReadInt32(8) / 1e7;
+                    if (IsValidGps(lat, lon))
+                    {
+                        _lat = lat;
+                        _lon = lon;
+                    }
+                    _alt = Math.Round(msg.ReadInt32(16) / 1000.0, 2);
+                    int vx = msg.ReadInt16(20);
+                    int vy = msg.ReadInt16(22);
+                    _speed = Math.Round(Math.Sqrt((double)vx * vx + (double)vy * vy) / 100.0, 2);
+                    ushort hdg = msg.ReadUInt16(26);
+                    _heading = hdg == 65535 ? (double?)null : Math.Round(hdg / 100.0, 1);
+                }
+                else if (msg.MsgId == 74) // VFR_HUD
+                {
+                    float gs = msg.ReadSingle(4);
+                    float alt = msg.ReadSingle(8);
+                    short hdg = msg.ReadInt16(16);
+                    if (!float.IsNaN(gs) && !float.IsInfinity(gs))
+                    {
+                        _speed = Math.Round(gs, 2);
+                    }
+                    _heading = Math.Round((double)hdg, 1);
+                    if (!_alt.HasValue && !float.IsNaN(alt) && !float.IsInfinity(alt))
+                    {
+                        _alt = Math.Round(alt, 2);
+                    }
+                }
+                else if (msg.MsgId == 1) // SYS_STATUS
+                {
+                    int rem = msg.ReadSByte(30);
+                    _battery = rem < 0 ? (int?)null : rem;
+                }
+                else if (msg.MsgId == 42) // MISSION_CURRENT
+                {
+                    _waypoint = msg.ReadUInt16(0);
+                }
+            }
+        }
+
+        public TelemetrySnapshot Snapshot()
+        {
+            lock (_lock)
+            {
+                bool connected = _lastHeartbeatUtc != DateTime.MinValue
+                    && (DateTime.UtcNow - _lastHeartbeatUtc).TotalSeconds <= 5.0;
+                return new TelemetrySnapshot
+                {
+                    Connected = connected,
+                    SourceLabel = connected ? _sourceLabel : null,
+                    Latitude = connected ? _lat : null,
+                    Longitude = connected ? _lon : null,
+                    AltitudeMeters = connected ? _alt : null,
+                    GroundSpeedMps = connected ? _speed : null,
+                    HeadingDeg = connected ? _heading : null,
+                    BatteryPercent = connected ? _battery : null,
+                    FlightMode = connected ? _flightMode : null,
+                    Armed = connected ? _armed : null,
+                    CurrentWaypoint = connected ? _waypoint : null,
+                    LastHeartbeatUtc = _lastHeartbeatUtc
+                };
+            }
+        }
+
+        public void GetTargetIds(out byte sysId, out byte compId)
+        {
+            lock (_lock)
+            {
+                sysId = _lastTargetSys;
+                compId = _lastTargetComp;
+            }
+        }
+
+        public static bool IsValidGps(double lat, double lon)
+        {
+            if (double.IsNaN(lat) || double.IsInfinity(lat) || double.IsNaN(lon) || double.IsInfinity(lon))
+            {
+                return false;
+            }
+            if (Math.Abs(lat) > 90.0 || Math.Abs(lon) > 180.0)
+            {
+                return false;
+            }
+            return !(Math.Abs(lat) < 1e-6 && Math.Abs(lon) < 1e-6);
+        }
+
+        public static string ResolveModeName(byte mavType, byte autopilot, uint customMode)
+        {
+            if (autopilot == 3) // ArduPilotMega
+            {
+                if (mavType == 1) // Fixed wing
+                {
+                    switch (customMode)
+                    {
+                        case 0: return "MANUAL";
+                        case 1: return "CIRCLE";
+                        case 2: return "STABILIZE";
+                        case 5: return "FBWA";
+                        case 6: return "FBWB";
+                        case 10: return "AUTO";
+                        case 11: return "RTL";
+                        case 12: return "LOITER";
+                        case 15: return "GUIDED";
+                        case 17: return "QSTABILIZE";
+                        case 18: return "QHOVER";
+                        case 19: return "QLOITER";
+                        case 20: return "QLAND";
+                        case 21: return "QRTL";
+                    }
+                }
+                else
+                {
+                    switch (customMode)
+                    {
+                        case 0: return "STABILIZE";
+                        case 1: return "ACRO";
+                        case 2: return "ALT_HOLD";
+                        case 3: return "AUTO";
+                        case 4: return "GUIDED";
+                        case 5: return "LOITER";
+                        case 6: return "RTL";
+                        case 7: return "CIRCLE";
+                        case 9: return "LAND";
+                        case 11: return "DRIFT";
+                        case 13: return "SPORT";
+                        case 14: return "FLIP";
+                        case 15: return "AUTOTUNE";
+                        case 16: return "POSHOLD";
+                        case 17: return "BRAKE";
+                        case 18: return "THROW";
+                        case 20: return "GUIDED_NOGPS";
+                        case 21: return "SMART_RTL";
+                    }
+                }
+            }
+            return "MODE_" + customMode.ToString(CultureInfo.InvariantCulture);
+        }
+    }
+
+    internal static class JsonHelper
+    {
+        public static string Escape(string s)
+        {
+            if (s == null) return "null";
+            StringBuilder sb = new StringBuilder(s.Length + 4);
+            sb.Append('"');
+            for (int i = 0; i < s.Length; i++)
+            {
+                char c = s[i];
+                if (c == '\\') sb.Append("\\\\");
+                else if (c == '"') sb.Append("\\\"");
+                else if (c == '\n') sb.Append("\\n");
+                else if (c == '\r') sb.Append("\\r");
+                else if (c == '\t') sb.Append("\\t");
+                else sb.Append(c);
+            }
+            sb.Append('"');
+            return sb.ToString();
+        }
+
+        public static string FormatNullableDouble(double? v, int decimals)
+        {
+            if (!v.HasValue || double.IsNaN(v.Value) || double.IsInfinity(v.Value)) return "null";
+            return Math.Round(v.Value, decimals).ToString(CultureInfo.InvariantCulture);
+        }
+
+        public static string FormatNullableInt(int? v)
+        {
+            return v.HasValue ? v.Value.ToString(CultureInfo.InvariantCulture) : "null";
+        }
+
+        public static string FormatNullableBool(bool? v)
+        {
+            return v.HasValue ? (v.Value ? "true" : "false") : "null";
+        }
+
+        public static string BuildStatusJson(TelemetrySnapshot snap, bool streaming, string preferredSerial)
+        {
+            return "{"
+                + "\"installed\":true,"
+                + "\"version\":\"1.0.0\","
+                + "\"mavlinkConnected\":" + (snap.Connected ? "true" : "false") + ","
+                + "\"mavlinkSource\":" + Escape(snap.SourceLabel) + ","
+                + "\"streaming\":" + (streaming ? "true" : "false") + ","
+                + "\"flightMode\":" + Escape(snap.FlightMode) + ","
+                + "\"armed\":" + FormatNullableBool(snap.Armed) + ","
+                + "\"batteryPercent\":" + FormatNullableInt(snap.BatteryPercent) + ","
+                + "\"latitude\":" + FormatNullableDouble(snap.Latitude, 6) + ","
+                + "\"longitude\":" + FormatNullableDouble(snap.Longitude, 6) + ","
+                + "\"altitudeMeters\":" + FormatNullableDouble(snap.AltitudeMeters, 2) + ","
+                + "\"serialPort\":" + Escape(preferredSerial)
+                + "}";
+        }
+
+        public static string BuildTelemetryFrameJson(TelemetrySnapshot snap)
+        {
+            return "{"
+                + "\"type\":\"TELEMETRY\","
+                + "\"connected\":" + (snap.Connected ? "true" : "false") + ","
+                + "\"latitude\":" + FormatNullableDouble(snap.Latitude, 6) + ","
+                + "\"longitude\":" + FormatNullableDouble(snap.Longitude, 6) + ","
+                + "\"altitudeMeters\":" + FormatNullableDouble(snap.AltitudeMeters, 2) + ","
+                + "\"groundSpeedMps\":" + FormatNullableDouble(snap.GroundSpeedMps, 2) + ","
+                + "\"headingDeg\":" + FormatNullableDouble(snap.HeadingDeg, 1) + ","
+                + "\"batteryPercent\":" + FormatNullableInt(snap.BatteryPercent) + ","
+                + "\"flightMode\":" + Escape(snap.FlightMode) + ","
+                + "\"armed\":" + FormatNullableBool(snap.Armed) + ","
+                + "\"currentWaypoint\":" + FormatNullableInt(snap.CurrentWaypoint)
+                + "}";
+        }
+
+        public static string ExtractJsonString(string json, string key)
+        {
+            if (string.IsNullOrEmpty(json)) return null;
+            Match m = Regex.Match(json, "\"" + Regex.Escape(key) + "\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"");
+            if (!m.Success) return null;
+            return Regex.Unescape(m.Groups[1].Value);
+        }
+    }
+
+    internal sealed class BridgeApplicationContext : ApplicationContext
+    {
+        private readonly NotifyIcon _trayIcon;
+        private readonly ToolStripMenuItem _statusItem;
+        private readonly ToolStripMenuItem _telemetryItem;
+        private readonly ToolStripMenuItem _serialMenuItem;
+        private readonly ToolStripMenuItem _autoStartItem;
+        private readonly System.Windows.Forms.Timer _uiTimer;
+        private readonly TelemetryState _telemetry = new TelemetryState();
+        private readonly CancellationTokenSource _shutdownCts = new CancellationTokenSource();
+        private readonly object _streamLock = new object();
+
+        private CancellationTokenSource _streamCts;
+        private volatile bool _isStreaming;
+        private volatile string _selectedSerialPort;
+        private volatile string _lastConnectionError;
+        private Icon _iconGray;
+        private Icon _iconAmber;
+        private Icon _iconGreen;
+        private int _lastTrayState = -1;
+
+        public BridgeApplicationContext(string initialUri)
+        {
+            _iconGray = CreateStatusIcon(Color.FromArgb(140, 146, 154));
+            _iconAmber = CreateStatusIcon(Color.FromArgb(245, 158, 11));
+            _iconGreen = CreateStatusIcon(Color.FromArgb(22, 163, 74));
+
+            _statusItem = new ToolStripMenuItem("Status: Waiting for Mission Planner / Drone");
+            _statusItem.Enabled = false;
+            _telemetryItem = new ToolStripMenuItem("Telemetry: —");
+            _telemetryItem.Enabled = false;
+
+            _serialMenuItem = new ToolStripMenuItem("USB / Serial Port");
+            RefreshSerialMenu();
+
+            _autoStartItem = new ToolStripMenuItem("Start automatically with Windows");
+            _autoStartItem.Checked = InstallHelper.IsAutoStartEnabled();
+            _autoStartItem.Click += OnToggleAutoStart;
+
+            ToolStripMenuItem disconnectItem = new ToolStripMenuItem("Stop Active Stream");
+            disconnectItem.Click += delegate { StopStream(); };
+
+            ToolStripMenuItem openPortalItem = new ToolStripMenuItem("Open SmartDroneInspection Web");
+            openPortalItem.Click += delegate
+            {
+                try { Process.Start(new ProcessStartInfo(Program.ResolveDefaultPortalUrl()) { UseShellExecute = true }); } catch { }
+            };
+
+            ToolStripMenuItem exitItem = new ToolStripMenuItem("Exit");
+            exitItem.Click += OnExit;
+
+            ContextMenuStrip menu = new ContextMenuStrip();
+            menu.Items.Add(_statusItem);
+            menu.Items.Add(_telemetryItem);
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(_serialMenuItem);
+            menu.Items.Add(_autoStartItem);
+            menu.Items.Add(disconnectItem);
+            menu.Items.Add(openPortalItem);
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(exitItem);
+            menu.Opening += delegate { RefreshSerialMenu(); };
+
+            _trayIcon = new NotifyIcon();
+            _trayIcon.Icon = _iconGray;
+            _trayIcon.Text = "SmartDroneHub Bridge - Ready";
+            _trayIcon.ContextMenuStrip = menu;
+            _trayIcon.Visible = true;
+
+            _uiTimer = new System.Windows.Forms.Timer();
+            _uiTimer.Interval = 1000;
+            _uiTimer.Tick += delegate { UpdateTrayStatus(); };
+            _uiTimer.Start();
+
+            StartBackgroundWorkers();
+
+            if (!string.IsNullOrEmpty(initialUri))
+            {
+                HandleDeepLink(initialUri);
+            }
+            else
+            {
+                ShowBalloon("SmartDroneHub Bridge is running", "Listening for Mission Planner (UDP 127.0.0.1:14551) and local SITL (TCP 5762).");
+            }
+        }
+
+        private void StartBackgroundWorkers()
+        {
+            Task.Run(delegate { RunUdpListener(_shutdownCts.Token); });
+            Task.Run(delegate { RunTcpSitlProbeLoop(_shutdownCts.Token); });
+            Task.Run(delegate { RunSerialWorkerLoop(_shutdownCts.Token); });
+            Task.Run(delegate { RunLocalHttpServer(_shutdownCts.Token); });
+            Task.Run(delegate { RunNamedPipeServer(_shutdownCts.Token); });
+        }
+
+        private void RunUdpListener(CancellationToken token)
+        {
+            while (!token.IsCancellationRequested)
+            {
+                UdpClient udp = null;
+                try
+                {
+                    udp = new UdpClient(new IPEndPoint(IPAddress.Loopback, 14551));
+                    udp.Client.ReceiveTimeout = 1000;
+                    MavlinkParser parser = new MavlinkParser();
+                    IPEndPoint remote = new IPEndPoint(IPAddress.Any, 0);
+                    while (!token.IsCancellationRequested)
+                    {
+                        try
+                        {
+                            byte[] data = udp.Receive(ref remote);
+                            parser.Feed(data, data.Length, delegate(MavlinkMessage msg)
+                            {
+                                _telemetry.Apply(msg, "UDP:14551");
+                            });
+                        }
+                        catch (SocketException ex)
+                        {
+                            if (ex.SocketErrorCode != SocketError.TimedOut)
+                            {
+                                throw;
+                            }
+                        }
+                    }
+                }
+                catch
+                {
+                    Thread.Sleep(2000);
+                }
+                finally
+                {
+                    if (udp != null) { try { udp.Close(); } catch { } }
+                }
+            }
+        }
+
+        private void RunTcpSitlProbeLoop(CancellationToken token)
+        {
+            int[] ports = new int[] { 5762, 5763 };
+            int portIndex = 0;
+            byte seq = 0;
+            while (!token.IsCancellationRequested)
+            {
+                // Yield to UDP if live UDP telemetry is already flowing
+                TelemetrySnapshot cur = _telemetry.Snapshot();
+                if (cur.Connected && cur.SourceLabel != null && !cur.SourceLabel.StartsWith("TCP:", StringComparison.Ordinal))
+                {
+                    Thread.Sleep(2000);
+                    continue;
+                }
+
+                int port = ports[portIndex % ports.Length];
+                portIndex++;
+                TcpClient client = null;
+                try
+                {
+                    client = new TcpClient();
+                    IAsyncResult ar = client.BeginConnect(IPAddress.Loopback, port, null, null);
+                    if (!ar.AsyncWaitHandle.WaitOne(800))
+                    {
+                        client.Close();
+                        Thread.Sleep(1500);
+                        continue;
+                    }
+                    client.EndConnect(ar);
+                    client.ReceiveTimeout = 1500;
+                    NetworkStream stream = client.GetStream();
+                    MavlinkParser parser = new MavlinkParser();
+                    byte[] buf = new byte[2048];
+                    DateTime lastReq = DateTime.MinValue;
+                    DateTime lastMsg = DateTime.UtcNow;
+
+                    while (!token.IsCancellationRequested)
+                    {
+                        if ((DateTime.UtcNow - lastReq).TotalSeconds >= 8.0)
+                        {
+                            byte sysId, compId;
+                            _telemetry.GetTargetIds(out sysId, out compId);
+                            byte[] req = MavlinkParser.BuildRequestDataStreamV1(seq++, sysId, compId, 4);
+                            stream.Write(req, 0, req.Length);
+                            lastReq = DateTime.UtcNow;
+                        }
+                        try
+                        {
+                            int n = stream.Read(buf, 0, buf.Length);
+                            if (n <= 0) break;
+                            lastMsg = DateTime.UtcNow;
+                            parser.Feed(buf, n, delegate(MavlinkMessage msg)
+                            {
+                                _telemetry.Apply(msg, "TCP:" + port.ToString(CultureInfo.InvariantCulture));
+                            });
+                        }
+                        catch (IOException)
+                        {
+                            if ((DateTime.UtcNow - lastMsg).TotalSeconds >= 5.0)
+                            {
+                                break;
+                            }
+                        }
+                    }
+                }
+                catch
+                {
+                    Thread.Sleep(1500);
+                }
+                finally
+                {
+                    if (client != null) { try { client.Close(); } catch { } }
+                }
+            }
+        }
+
+        private void RunSerialWorkerLoop(CancellationToken token)
+        {
+            while (!token.IsCancellationRequested)
+            {
+                string portName = _selectedSerialPort;
+                if (string.IsNullOrEmpty(portName))
+                {
+                    Thread.Sleep(1000);
+                    continue;
+                }
+
+                SerialPort serial = null;
+                try
+                {
+                    serial = new SerialPort(portName, 57600, Parity.None, 8, StopBits.One);
+                    serial.ReadTimeout = 1000;
+                    serial.Open();
+                    MavlinkParser parser = new MavlinkParser();
+                    byte[] buf = new byte[1024];
+                    byte seq = 0;
+                    DateTime lastReq = DateTime.MinValue;
+
+                    while (!token.IsCancellationRequested && string.Equals(_selectedSerialPort, portName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        if ((DateTime.UtcNow - lastReq).TotalSeconds >= 8.0)
+                        {
+                            byte sysId, compId;
+                            _telemetry.GetTargetIds(out sysId, out compId);
+                            byte[] req = MavlinkParser.BuildRequestDataStreamV1(seq++, sysId, compId, 4);
+                            serial.Write(req, 0, req.Length);
+                            lastReq = DateTime.UtcNow;
+                        }
+                        try
+                        {
+                            int n = serial.Read(buf, 0, buf.Length);
+                            if (n > 0)
+                            {
+                                parser.Feed(buf, n, delegate(MavlinkMessage msg)
+                                {
+                                    _telemetry.Apply(msg, portName);
+                                });
+                            }
+                        }
+                        catch (TimeoutException)
+                        {
+                        }
+                    }
+                }
+                catch
+                {
+                    Thread.Sleep(2000);
+                }
+                finally
+                {
+                    if (serial != null) { try { serial.Close(); serial.Dispose(); } catch { } }
+                }
+            }
+        }
+
+        private void RunLocalHttpServer(CancellationToken token)
+        {
+            HttpListener listener = new HttpListener();
+            listener.Prefixes.Add("http://127.0.0.1:18551/");
+            try
+            {
+                listener.Start();
+            }
+            catch
+            {
+                return;
+            }
+
+            while (!token.IsCancellationRequested)
+            {
+                try
+                {
+                    HttpListenerContext ctx = listener.GetContext();
+                    Task.Run(delegate { HandleHttpRequest(ctx); });
+                }
+                catch
+                {
+                    if (token.IsCancellationRequested) break;
+                    Thread.Sleep(500);
+                }
+            }
+            try { listener.Stop(); } catch { }
+        }
+
+        private void HandleHttpRequest(HttpListenerContext ctx)
+        {
+            HttpListenerRequest req = ctx.Request;
+            HttpListenerResponse resp = ctx.Response;
+            try
+            {
+                string origin = req.Headers["Origin"];
+                if (SecurityPolicy.IsAllowedOrigin(origin))
+                {
+                    resp.Headers["Access-Control-Allow-Origin"] = origin;
+                    resp.Headers["Vary"] = "Origin";
+                }
+                resp.Headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS";
+                resp.Headers["Access-Control-Allow-Headers"] = "Content-Type";
+                resp.Headers["Access-Control-Allow-Private-Network"] = "true";
+
+                if (string.Equals(req.HttpMethod, "OPTIONS", StringComparison.OrdinalIgnoreCase))
+                {
+                    resp.StatusCode = 204;
+                    resp.Close();
+                    return;
+                }
+
+                string path = req.Url != null ? req.Url.AbsolutePath : "/";
+                if (string.Equals(req.HttpMethod, "GET", StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(path, "/status", StringComparison.OrdinalIgnoreCase))
+                {
+                    string body = JsonHelper.BuildStatusJson(_telemetry.Snapshot(), _isStreaming, _selectedSerialPort);
+                    WriteJson(resp, 200, body);
+                    return;
+                }
+
+                if (string.Equals(req.HttpMethod, "POST", StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(path, "/connect", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!string.IsNullOrEmpty(origin) && !SecurityPolicy.IsAllowedOrigin(origin))
+                    {
+                        WriteJson(resp, 403, "{\"error\":\"ORIGIN_FORBIDDEN\"}");
+                        return;
+                    }
+                    string body;
+                    using (StreamReader reader = new StreamReader(req.InputStream, Encoding.UTF8))
+                    {
+                        body = reader.ReadToEnd();
+                    }
+                    string ticket = JsonHelper.ExtractJsonString(body, "ticket");
+                    string wsUrl = JsonHelper.ExtractJsonString(body, "wsUrl");
+                    string fullWsUri = SecurityPolicy.ValidateAndBuildWsUri(wsUrl, ticket, null);
+                    if (string.IsNullOrEmpty(fullWsUri))
+                    {
+                        WriteJson(resp, 400, "{\"error\":\"INVALID_BRIDGE_REQUEST\"}");
+                        return;
+                    }
+                    StartStream(wsUrl, ticket);
+                    WriteJson(resp, 202, "{\"accepted\":true}");
+                    return;
+                }
+
+                if (string.Equals(req.HttpMethod, "POST", StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(path, "/disconnect", StringComparison.OrdinalIgnoreCase))
+                {
+                    StopStream();
+                    WriteJson(resp, 200, "{\"disconnected\":true}");
+                    return;
+                }
+
+                WriteJson(resp, 404, "{\"error\":\"NOT_FOUND\"}");
+            }
+            catch
+            {
+                try { resp.StatusCode = 500; resp.Close(); } catch { }
+            }
+        }
+
+        private static void WriteJson(HttpListenerResponse resp, int status, string json)
+        {
+            byte[] bytes = Encoding.UTF8.GetBytes(json);
+            resp.StatusCode = status;
+            resp.ContentType = "application/json; charset=utf-8";
+            resp.ContentLength64 = bytes.Length;
+            resp.OutputStream.Write(bytes, 0, bytes.Length);
+            resp.Close();
+        }
+
+        private void RunNamedPipeServer(CancellationToken token)
+        {
+            while (!token.IsCancellationRequested)
+            {
+                try
+                {
+                    using (NamedPipeServerStream server = new NamedPipeServerStream(Program.ResolvePipeName(), PipeDirection.In))
+                    {
+                        server.WaitForConnection();
+                        using (StreamReader reader = new StreamReader(server, Encoding.UTF8))
+                        {
+                            string line = reader.ReadLine();
+                            if (!string.IsNullOrEmpty(line))
+                            {
+                                HandleDeepLink(line.Trim());
+                            }
+                        }
+                    }
+                }
+                catch
+                {
+                    if (token.IsCancellationRequested) break;
+                    Thread.Sleep(500);
+                }
+            }
+        }
+
+        private void HandleDeepLink(string rawUri)
+        {
+            Uri uri;
+            if (!Uri.TryCreate(rawUri, UriKind.Absolute, out uri))
+            {
+                return;
+            }
+            if (!string.Equals(uri.Scheme, "smartdronehub", StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+            if (string.Equals(uri.Host, "ping", StringComparison.OrdinalIgnoreCase))
+            {
+                ShowBalloon("SmartDroneHub Bridge is active", "Ready for 1-click connection from the web portal.");
+                return;
+            }
+            if (!string.Equals(uri.Host, "connect", StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+            string ticket = GetQueryParam(uri.Query, "ticket");
+            string wsUrl = GetQueryParam(uri.Query, "wsUrl");
+            if (!string.IsNullOrEmpty(ticket))
+            {
+                StartStream(wsUrl, ticket);
+            }
+        }
+
+        private static string GetQueryParam(string query, string key)
+        {
+            if (string.IsNullOrEmpty(query)) return null;
+            string q = query.StartsWith("?", StringComparison.Ordinal) ? query.Substring(1) : query;
+            string[] pairs = q.Split('&');
+            for (int i = 0; i < pairs.Length; i++)
+            {
+                int eq = pairs[i].IndexOf('=');
+                if (eq <= 0) continue;
+                string k = Uri.UnescapeDataString(pairs[i].Substring(0, eq));
+                if (string.Equals(k, key, StringComparison.Ordinal))
+                {
+                    return Uri.UnescapeDataString(pairs[i].Substring(eq + 1).Replace('+', ' '));
+                }
+            }
+            return null;
+        }
+
+        private void StartStream(string baseWsUrl, string ticket)
+        {
+            string validated = SecurityPolicy.ValidateAndBuildWsUri(baseWsUrl, ticket, null);
+            if (string.IsNullOrEmpty(validated))
+            {
+                _lastConnectionError = "Rejected invalid server URL or ticket";
+                return;
+            }
+
+            CancellationTokenSource streamCts;
+            lock (_streamLock)
+            {
+                if (_streamCts != null)
+                {
+                    try { _streamCts.Cancel(); } catch { }
+                    _streamCts.Dispose();
+                }
+                _streamCts = CancellationTokenSource.CreateLinkedTokenSource(_shutdownCts.Token);
+                streamCts = _streamCts;
+                _isStreaming = true;
+                _lastConnectionError = null;
+            }
+
+            Task.Run(delegate { StreamWebSocketLoop(baseWsUrl, ticket, streamCts.Token); });
+        }
+
+        private void StopStream()
+        {
+            lock (_streamLock)
+            {
+                if (_streamCts != null)
+                {
+                    try { _streamCts.Cancel(); } catch { }
+                    _streamCts.Dispose();
+                    _streamCts = null;
+                }
+                _isStreaming = false;
+            }
+        }
+
+        private void StreamWebSocketLoop(string baseWsUrl, string initialTicket, CancellationToken token)
+        {
+            string resumeToken = null;
+            bool usedInitialTicket = false;
+            bool sessionEnded = false;
+
+            while (!token.IsCancellationRequested && !sessionEnded)
+            {
+                string connectUri = !usedInitialTicket
+                    ? SecurityPolicy.ValidateAndBuildWsUri(baseWsUrl, initialTicket, null)
+                    : SecurityPolicy.ValidateAndBuildWsUri(baseWsUrl, null, resumeToken);
+
+                if (string.IsNullOrEmpty(connectUri))
+                {
+                    break;
+                }
+                usedInitialTicket = true;
+
+                ClientWebSocket ws = new ClientWebSocket();
+                try
+                {
+                    ws.Options.KeepAliveInterval = TimeSpan.FromSeconds(20);
+                    ws.ConnectAsync(new Uri(connectUri), token).GetAwaiter().GetResult();
+                    _lastConnectionError = null;
+                    ShowBalloon("Connected to SmartDroneInspection", "Streaming live MAVLink telemetry securely over HTTPS/WSS.");
+
+                    Task receiveTask = Task.Run(delegate
+                    {
+                        byte[] recvBuf = new byte[4096];
+                        while (ws.State == WebSocketState.Open && !token.IsCancellationRequested)
+                        {
+                            ArraySegment<byte> seg = new ArraySegment<byte>(recvBuf);
+                            WebSocketReceiveResult res = ws.ReceiveAsync(seg, token).GetAwaiter().GetResult();
+                            if (res.MessageType == WebSocketMessageType.Close)
+                            {
+                                break;
+                            }
+                            string text = Encoding.UTF8.GetString(recvBuf, 0, res.Count);
+                            string msgType = JsonHelper.ExtractJsonString(text, "type");
+                            if (string.Equals(msgType, "CONNECTED", StringComparison.OrdinalIgnoreCase))
+                            {
+                                string rt = JsonHelper.ExtractJsonString(text, "resumeToken");
+                                if (!string.IsNullOrEmpty(rt))
+                                {
+                                    resumeToken = rt;
+                                }
+                            }
+                            else if (string.Equals(msgType, "SESSION_COMPLETED", StringComparison.OrdinalIgnoreCase)
+                                || string.Equals(msgType, "SESSION_REPLACED", StringComparison.OrdinalIgnoreCase)
+                                || string.Equals(msgType, "SESSION_CLEARED", StringComparison.OrdinalIgnoreCase))
+                            {
+                                sessionEnded = true;
+                                break;
+                            }
+                        }
+                    });
+
+                    DateTime lastPing = DateTime.UtcNow;
+                    while (ws.State == WebSocketState.Open && !token.IsCancellationRequested && !sessionEnded && !receiveTask.IsCompleted)
+                    {
+                        TelemetrySnapshot snap = _telemetry.Snapshot();
+                        string frameJson = JsonHelper.BuildTelemetryFrameJson(snap);
+                        byte[] payload = Encoding.UTF8.GetBytes(frameJson);
+                        ws.SendAsync(new ArraySegment<byte>(payload), WebSocketMessageType.Text, true, token).GetAwaiter().GetResult();
+
+                        if ((DateTime.UtcNow - lastPing).TotalSeconds >= 20.0)
+                        {
+                            byte[] ping = Encoding.UTF8.GetBytes("{\"type\":\"PING\"}");
+                            ws.SendAsync(new ArraySegment<byte>(ping), WebSocketMessageType.Text, true, token).GetAwaiter().GetResult();
+                            lastPing = DateTime.UtcNow;
+                        }
+                        Thread.Sleep(500);
+                    }
+
+                    if (ws.State == WebSocketState.Open)
+                    {
+                        try { ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "Done", CancellationToken.None).GetAwaiter().GetResult(); } catch { }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    if (!token.IsCancellationRequested && !sessionEnded)
+                    {
+                        _lastConnectionError = ex.Message;
+                        Thread.Sleep(2000);
+                    }
+                }
+                finally
+                {
+                    try { ws.Dispose(); } catch { }
+                }
+
+                if (string.IsNullOrEmpty(resumeToken))
+                {
+                    break;
+                }
+            }
+
+            lock (_streamLock)
+            {
+                if (_streamCts != null && _streamCts.Token == token)
+                {
+                    _isStreaming = false;
+                }
+            }
+        }
+
+        private void RefreshSerialMenu()
+        {
+            _serialMenuItem.DropDownItems.Clear();
+            ToolStripMenuItem noneItem = new ToolStripMenuItem("Disabled (use UDP 14551 / SITL TCP)");
+            noneItem.Checked = string.IsNullOrEmpty(_selectedSerialPort);
+            noneItem.Click += delegate { _selectedSerialPort = null; };
+            _serialMenuItem.DropDownItems.Add(noneItem);
+
+            string[] ports = new string[0];
+            try { ports = SerialPort.GetPortNames(); } catch { }
+            for (int i = 0; i < ports.Length; i++)
+            {
+                string p = ports[i];
+                ToolStripMenuItem item = new ToolStripMenuItem(p + " (57600 baud)");
+                item.Checked = string.Equals(_selectedSerialPort, p, StringComparison.OrdinalIgnoreCase);
+                item.Click += delegate { _selectedSerialPort = p; };
+                _serialMenuItem.DropDownItems.Add(item);
+            }
+        }
+
+        private void UpdateTrayStatus()
+        {
+            TelemetrySnapshot snap = _telemetry.Snapshot();
+            int nextState = (_isStreaming && snap.Connected) ? 2 : (snap.Connected ? 1 : 0);
+            if (nextState != _lastTrayState)
+            {
+                _lastTrayState = nextState;
+                _trayIcon.Icon = nextState == 2 ? _iconGreen : (nextState == 1 ? _iconAmber : _iconGray);
+            }
+
+            if (_isStreaming)
+            {
+                _statusItem.Text = snap.Connected
+                    ? "Status: Streaming live (" + (snap.SourceLabel ?? "MAVLink") + ")"
+                    : "Status: Connected to Web, waiting for Drone heartbeat";
+            }
+            else if (snap.Connected)
+            {
+                _statusItem.Text = "Status: Drone ready (" + (snap.SourceLabel ?? "MAVLink") + ")";
+            }
+            else if (!string.IsNullOrEmpty(_lastConnectionError))
+            {
+                _statusItem.Text = "Status: Connection error (retrying...)";
+            }
+            else
+            {
+                _statusItem.Text = "Status: Waiting for Mission Planner (UDP 14551) / SITL";
+            }
+
+            if (snap.Connected)
+            {
+                string mode = snap.FlightMode ?? "—";
+                string bat = snap.BatteryPercent.HasValue ? snap.BatteryPercent.Value.ToString(CultureInfo.InvariantCulture) + "%" : "—";
+                string alt = snap.AltitudeMeters.HasValue ? snap.AltitudeMeters.Value.ToString("0.0", CultureInfo.InvariantCulture) + "m" : "—";
+                _telemetryItem.Text = "Telemetry: " + mode + " | Alt " + alt + " | Bat " + bat;
+            }
+            else
+            {
+                _telemetryItem.Text = "Telemetry: —";
+            }
+
+            string tip = _isStreaming ? "SmartDroneHub: Streaming" : (snap.Connected ? "SmartDroneHub: Drone Ready" : "SmartDroneHub: Waiting");
+            _trayIcon.Text = tip.Length > 63 ? tip.Substring(0, 63) : tip;
+        }
+
+        private void ShowBalloon(string title, string text)
+        {
+            try
+            {
+                _trayIcon.ShowBalloonTip(2500, title, text, ToolTipIcon.Info);
+            }
+            catch
+            {
+            }
+        }
+
+        private void OnToggleAutoStart(object sender, EventArgs e)
+        {
+            bool next = !_autoStartItem.Checked;
+            InstallHelper.SetAutoStartEnabled(next, null);
+            _autoStartItem.Checked = next;
+        }
+
+        private void OnExit(object sender, EventArgs e)
+        {
+            _shutdownCts.Cancel();
+            StopStream();
+            _uiTimer.Stop();
+            _trayIcon.Visible = false;
+            _trayIcon.Dispose();
+            ExitThread();
+        }
+
+        private static Icon CreateStatusIcon(Color dotColor)
+        {
+            Bitmap bmp = new Bitmap(16, 16);
+            using (Graphics g = Graphics.FromImage(bmp))
+            {
+                g.Clear(Color.Transparent);
+                using (SolidBrush bg = new SolidBrush(Color.FromArgb(24, 24, 27)))
+                {
+                    g.FillEllipse(bg, 1, 1, 14, 14);
+                }
+                using (SolidBrush fg = new SolidBrush(dotColor))
+                {
+                    g.FillEllipse(fg, 4, 4, 8, 8);
+                }
+            }
+            return Icon.FromHandle(bmp.GetHicon());
+        }
+    }
+
+    internal static class SelfTests
+    {
+        public static int Run()
+        {
+            // 1. Validate wsUrl allowlist
+            string okProd = SecurityPolicy.ValidateAndBuildWsUri("wss://smartdroneinspection.duckdns.org/api/v1/ws/telemetry", "tk-1", null);
+            if (okProd != "wss://smartdroneinspection.duckdns.org/api/v1/ws/telemetry?ticket=tk-1") return 10;
+            string okResume = SecurityPolicy.ValidateAndBuildWsUri(null, null, "rt-2");
+            if (okResume != "wss://smartdroneinspection.duckdns.org/api/v1/ws/telemetry?resumeToken=rt-2") return 11;
+            if (SecurityPolicy.ValidateAndBuildWsUri("wss://evil.example.com/api/v1/ws/telemetry", "tk-1", null) != null) return 12;
+            if (SecurityPolicy.ValidateAndBuildWsUri("ws://smartdroneinspection.duckdns.org/api/v1/ws/telemetry", "tk-1", null) != null) return 13;
+
+            // 2. Validate MAVLink v1 GCS ignore + v2 zero-trimmed HEARTBEAT + GLOBAL_POSITION_INT + SYS_STATUS
+            TelemetryState state = new TelemetryState();
+            MavlinkParser parser = new MavlinkParser();
+
+            // GCS heartbeat (v1, sysid=255, type=6, autopilot=8) must be ignored
+            byte[] gcsHb = new byte[] { 0xFE, 9, 0, 255, 190, 0, 0, 0, 0, 0, 6, 8, 0, 3, 3, 0, 0 };
+            parser.Feed(gcsHb, gcsHb.Length, delegate(MavlinkMessage m) { state.Apply(m, "UDP:14551"); });
+            if (state.Snapshot().Connected) return 20;
+
+            // Aircraft v2 HEARTBEAT truncated at 8 bytes (custom_mode=4 GUIDED, type=2, autopilot=3, base_mode=128+81=209 armed)
+            byte[] acHb = new byte[] { 0xFD, 8, 0, 0, 1, 1, 1, 0, 0, 0, 4, 0, 0, 0, 2, 3, 209, 4, 0, 0 };
+            parser.Feed(acHb, acHb.Length, delegate(MavlinkMessage m) { state.Apply(m, "UDP:14551"); });
+            TelemetrySnapshot s1 = state.Snapshot();
+            if (!s1.Connected || s1.FlightMode != "GUIDED" || s1.Armed != true) return 21;
+
+            // GLOBAL_POSITION_INT (v1 msg 33): lat=107626220 (10.762622), lon=1066601720 (106.660172), rel_alt=25000 (25m), vx=300, vy=400 (5.0 m/s), hdg=9000 (90.0 deg)
+            byte[] gpiPayload = new byte[28];
+            Array.Copy(BitConverter.GetBytes(107626220), 0, gpiPayload, 4, 4);
+            Array.Copy(BitConverter.GetBytes(1066601720), 0, gpiPayload, 8, 4);
+            Array.Copy(BitConverter.GetBytes(25000), 0, gpiPayload, 16, 4);
+            Array.Copy(BitConverter.GetBytes((short)300), 0, gpiPayload, 20, 2);
+            Array.Copy(BitConverter.GetBytes((short)400), 0, gpiPayload, 22, 2);
+            Array.Copy(BitConverter.GetBytes((ushort)9000), 0, gpiPayload, 26, 2);
+            byte[] gpiFrame = new byte[8 + 28];
+            gpiFrame[0] = 0xFE; gpiFrame[1] = 28; gpiFrame[3] = 1; gpiFrame[4] = 1; gpiFrame[5] = 33;
+            Array.Copy(gpiPayload, 0, gpiFrame, 6, 28);
+            parser.Feed(gpiFrame, gpiFrame.Length, delegate(MavlinkMessage m) { state.Apply(m, "UDP:14551"); });
+
+            // SYS_STATUS (v1 msg 1): battery_remaining=87 at offset 30
+            byte[] sysFrame = new byte[8 + 31];
+            sysFrame[0] = 0xFE; sysFrame[1] = 31; sysFrame[3] = 1; sysFrame[4] = 1; sysFrame[5] = 1;
+            sysFrame[6 + 30] = 87;
+            parser.Feed(sysFrame, sysFrame.Length, delegate(MavlinkMessage m) { state.Apply(m, "UDP:14551"); });
+
+            TelemetrySnapshot s2 = state.Snapshot();
+            if (Math.Abs(s2.Latitude.Value - 10.762622) > 1e-6) return 22;
+            if (Math.Abs(s2.Longitude.Value - 106.660172) > 1e-6) return 23;
+            if (Math.Abs(s2.AltitudeMeters.Value - 25.0) > 0.01) return 24;
+            if (Math.Abs(s2.GroundSpeedMps.Value - 5.0) > 0.01) return 25;
+            if (Math.Abs(s2.HeadingDeg.Value - 90.0) > 0.1) return 26;
+            if (s2.BatteryPercent != 87) return 27;
+
+            // Verify REQUEST_DATA_STREAM packet length & header
+            byte[] req = MavlinkParser.BuildRequestDataStreamV1(0, 1, 1, 4);
+            if (req.Length != 14 || req[0] != 0xFE || req[5] != 66) return 30;
+
+            Console.WriteLine("SELF_TEST_OK");
+            return 0;
+        }
+    }
+}

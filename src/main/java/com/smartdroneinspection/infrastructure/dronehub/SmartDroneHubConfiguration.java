@@ -1,11 +1,13 @@
 package com.smartdroneinspection.infrastructure.dronehub;
 
+import com.smartdroneinspection.inspections.spi.SmartDroneHubPort;
 import java.net.http.HttpClient;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.web.client.RestClient;
+import tools.jackson.databind.ObjectMapper;
 
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties(SmartDroneHubProperties.class)
@@ -37,7 +39,33 @@ class SmartDroneHubConfiguration {
   }
 
   @Bean
-  SmartDroneHubClient smartDroneHubClient(RestClient smartDroneHubRestClient) {
-    return new SmartDroneHubClient(smartDroneHubRestClient);
+  TelemetryBridgeTicketStore telemetryBridgeTicketStore() {
+    return new TelemetryBridgeTicketStore();
+  }
+
+  @Bean
+  RemoteTelemetrySessionStore remoteTelemetrySessionStore(ObjectMapper objectMapper) {
+    return new RemoteTelemetrySessionStore(objectMapper);
+  }
+
+  @Bean
+  TelemetryHandshakeInterceptor telemetryHandshakeInterceptor(
+      TelemetryBridgeTicketStore ticketStore, RemoteTelemetrySessionStore sessionStore) {
+    return new TelemetryHandshakeInterceptor(ticketStore, sessionStore);
+  }
+
+  @Bean
+  TelemetryIngestWebSocketHandler telemetryIngestWebSocketHandler(
+      ObjectMapper objectMapper, RemoteTelemetrySessionStore sessionStore) {
+    return new TelemetryIngestWebSocketHandler(objectMapper, sessionStore);
+  }
+
+  @Bean
+  SmartDroneHubPort smartDroneHubPort(
+      RestClient smartDroneHubRestClient,
+      RemoteTelemetrySessionStore remoteStore,
+      TelemetryBridgeTicketStore ticketStore) {
+    return new RoutingSmartDroneHubPort(
+        new SmartDroneHubClient(smartDroneHubRestClient), remoteStore, ticketStore);
   }
 }

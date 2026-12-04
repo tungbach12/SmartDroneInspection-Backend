@@ -8,6 +8,7 @@ import com.smartdroneinspection.inspections.api.dto.request.StartFieldSessionReq
 import com.smartdroneinspection.inspections.api.dto.response.EvidenceResponse;
 import com.smartdroneinspection.inspections.api.dto.response.FieldSessionFlightResponse;
 import com.smartdroneinspection.inspections.api.dto.response.FieldSessionResponse;
+import com.smartdroneinspection.inspections.api.dto.response.SmartDroneHubBridgeTicketResponse;
 import com.smartdroneinspection.inspections.api.dto.response.SmartDroneHubFlightReportResponse;
 import com.smartdroneinspection.inspections.api.dto.response.SmartDroneHubMissionResponse;
 import com.smartdroneinspection.inspections.api.dto.response.SmartDroneHubTelemetryResponse;
@@ -204,6 +205,20 @@ public class InspectionFieldSessionController {
             ? droneHub.start(subject(jwt), inspectionId, sessionId, telemetrySource, flightId)
             : droneHub.start(subject(jwt), inspectionId, sessionId, telemetrySource);
     return ApiResponse.success(missionResponse(mission));
+  }
+
+  @PostMapping("/{sessionId}/drone-hub/bridge-ticket")
+  @PreAuthorize("hasRole('INSPECTOR')")
+  public ApiResponse<SmartDroneHubBridgeTicketResponse> issueDroneHubBridgeTicket(
+      @AuthenticationPrincipal Jwt jwt,
+      @PathVariable UUID inspectionId,
+      @PathVariable UUID sessionId,
+      @RequestParam(required = false) UUID flightId) {
+    SmartDroneHubPort.BridgeTicket ticket =
+        droneHub.issueBridgeTicket(subject(jwt), inspectionId, sessionId, flightId);
+    return ApiResponse.success(
+        new SmartDroneHubBridgeTicketResponse(
+            ticket.ticket(), ticket.expiresInSeconds(), ticket.wsPath()));
   }
 
   @PostMapping("/{sessionId}/drone-hub/complete")
