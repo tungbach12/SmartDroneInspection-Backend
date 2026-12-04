@@ -37,8 +37,7 @@ class DroneKnowledgeClientTest {
     AtomicReference<String> authHeader = new AtomicReference<>();
     AtomicReference<String> requestBody = new AtomicReference<>();
     String expectedNote =
-        "The facade crack is visible within the marked region. Reference TCVN 9343:2012 advises"
-            + " classify visible cracks by width.";
+        "The facade crack is visible within the marked region. Measure and record its width.";
     startServer(
         exchange -> {
           path.set(exchange.getRequestURI().getPath());
@@ -57,6 +56,7 @@ class DroneKnowledgeClientTest {
         .contains("\"model\":\"draft-model\"")
         .contains("\"stream\":false")
         .contains("Vietnamese")
+        .contains("Omit citations, standard names and")
         .contains("Facade crack")
         .contains("[0.1, 0.2, 0.4, 0.6]")
         .contains("TCVN 9343:2012")

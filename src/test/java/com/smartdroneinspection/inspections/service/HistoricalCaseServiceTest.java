@@ -329,14 +329,15 @@ class HistoricalCaseServiceTest {
   }
 
   @Test
-  void deterministicNoteIsCompactGroundedAndCitesTheTopReferences() {
+  void deterministicNoteUsesGroundedGuidanceWithoutCitations() {
     String note =
         HistoricalCaseService.synthesizeDeterministicNote(
             draftCommand("en", "Facade crack", "HIGH", "Crack observed near the mid-span."));
 
     assertThat(note).contains("High-severity Facade crack is observed within the marked region.");
     assertThat(note).contains("Crack observed near the mid-span.");
-    assertThat(note).contains("Per TCVN 9343:2012, classify visible cracks by width");
+    assertThat(note).contains("Classify visible cracks by width.");
+    assertThat(note).doesNotContain("TCVN 9343:2012", "comparable case");
     assertThat(note).doesNotContain("Inspector's current note:");
     assertThat(note).doesNotContain("recorded published");
     assertThat(note).doesNotContain(ORGANIZATION_ID.toString());
@@ -352,7 +353,8 @@ class HistoricalCaseServiceTest {
     assertThat(note)
         .contains("Ghi nhận Facade crack ở mức độ cao trong vùng đã đánh dấu.")
         .contains("Vết nứt đã thấy tại vị trí giữa nhịp.")
-        .contains("Theo tiêu chuẩn TCVN 9343:2012, cần")
+        .contains("Cần classify visible cracks by width.")
+        .doesNotContain("TCVN 9343:2012", "ca tương tự")
         .doesNotContain("Ghi chú hiện tại của kiểm viên:")
         .doesNotContain("published");
   }
@@ -383,6 +385,7 @@ class HistoricalCaseServiceTest {
     assertThat(note)
         .contains("Medium-severity abscission is observed within the marked region.")
         .contains("plan a follow-up inspection.")
+        .doesNotContain("EN 1504-9")
         .doesNotContain("Inspector's current note:")
         .doesNotContain("follow-up inspect;")
         .doesNotContain("recorded published");
