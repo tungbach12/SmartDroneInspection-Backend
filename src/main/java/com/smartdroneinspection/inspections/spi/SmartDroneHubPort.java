@@ -27,6 +27,8 @@ public interface SmartDroneHubPort {
         "Remote bridge tickets are not supported by this adapter");
   }
 
+  default void clearMission(UUID inspectionId, UUID fieldSessionId) {}
+
   record BridgeTicket(String ticket, int expiresInSeconds, String wsPath) {}
 
   record CapturedMedia(

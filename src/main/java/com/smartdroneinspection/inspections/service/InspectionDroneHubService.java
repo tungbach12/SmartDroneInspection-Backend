@@ -164,14 +164,32 @@ public class InspectionDroneHubService {
     FieldSessionFlight flight = requireSessionFlight(inspectionId, sessionId, flightId);
     flights.delete(flight);
     flights.flush();
-    FieldSessionFlight latestReported =
+    List<FieldSessionFlight> remaining =
         flights.findByFieldSessionIdOrderByFlightNumberAsc(sessionId).stream()
-            .filter(remaining -> !flightId.equals(remaining.getId()))
+            .filter(candidate -> !flightId.equals(candidate.getId()))
+            .toList();
+    FieldSessionFlight latestReported =
+        remaining.stream()
             .filter(FieldSessionFlight::hasPersistedReport)
             .reduce((first, second) -> second)
             .orElse(null);
     scope.session().syncFlightReportFrom(latestReported);
     sessions.saveAndFlush(scope.session());
+    clearHubSlotQuietly(inspectionId, flightId);
+    if (remaining.isEmpty()) {
+      clearHubSlotQuietly(inspectionId, sessionId);
+    }
+  }
+
+  private void clearHubSlotQuietly(UUID inspectionId, UUID slotId) {
+    if (hub == null || slotId == null) {
+      return;
+    }
+    try {
+      hub.clearMission(inspectionId, slotId);
+    } catch (RuntimeException ignored) {
+      // Deleting persisted flight records must never fail if companion hub cleanup is unreachable.
+    }
   }
 
   @Transactional(readOnly = true)

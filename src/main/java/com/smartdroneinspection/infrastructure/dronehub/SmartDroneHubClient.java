@@ -185,6 +185,22 @@ public class SmartDroneHubClient implements SmartDroneHubPort {
     }
   }
 
+  @Override
+  public void clearMission(UUID inspectionId, UUID fieldSessionId) {
+    try {
+      client
+          .delete()
+          .uri(
+              "/api/v1/missions/{inspectionId}/field-sessions/{fieldSessionId}",
+              inspectionId,
+              fieldSessionId)
+          .retrieve()
+          .toBodilessEntity();
+    } catch (RestClientException ignored) {
+      // Missing mission slots (404) or offline companion container must never block flight cleanup.
+    }
+  }
+
   private static CapturedMedia toCapturedMedia(MediaPayload payload) {
     byte[] bytes = java.util.Base64.getDecoder().decode(payload.contentBase64());
     return new CapturedMedia(

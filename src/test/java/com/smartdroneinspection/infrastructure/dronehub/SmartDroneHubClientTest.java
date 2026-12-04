@@ -142,6 +142,26 @@ class SmartDroneHubClientTest {
         .isEqualTo("fake-media-bytes");
   }
 
+  @Test
+  void clearsMissionSlotAndIgnoresMissingRemoteSlot() throws Exception {
+    AtomicReference<String> method = new AtomicReference<>();
+    AtomicReference<String> path = new AtomicReference<>();
+    UUID inspectionId = UUID.randomUUID();
+    UUID sessionId = UUID.randomUUID();
+    startServer(
+        exchange -> {
+          method.set(exchange.getRequestMethod());
+          path.set(exchange.getRequestURI().getPath());
+          respond(exchange, 404, "{\"detail\":\"Mission not found\"}");
+        });
+
+    client().clearMission(inspectionId, sessionId);
+
+    assertThat(method.get()).isEqualTo("DELETE");
+    assertThat(path.get())
+        .isEqualTo("/api/v1/missions/" + inspectionId + "/field-sessions/" + sessionId);
+  }
+
   private SmartDroneHubClient client() {
     return new SmartDroneHubClient(
         RestClient.builder().baseUrl("http://localhost:" + server.getAddress().getPort()).build());
