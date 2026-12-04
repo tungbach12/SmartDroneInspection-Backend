@@ -241,10 +241,7 @@ public class HistoricalCaseService {
     return tag.equals("vi") || tag.startsWith("vi-") ? "vi" : "en";
   }
 
-  /**
-   * Deterministic fallback: a compact two-to-three sentence note built strictly from the finding
-   * and the top retrieved references. It invents no measurements and quotes no identifiers.
-   */
+  /** Drafts a compact observation and follow-up. The response carries references separately. */
   static String synthesizeDeterministicNote(DraftFindingNoteCommand command) {
     boolean vietnamese = "vi".equals(normalizeLocale(command.locale()));
     String defect = cleanText(command.defectLabel(), "defect");
@@ -275,9 +272,13 @@ public class HistoricalCaseService {
       note.append(' ').append(asSentence(existing));
     }
 
-    String reference = referenceSentence(command, vietnamese);
-    if (!reference.isEmpty()) {
-      note.append(' ').append(reference);
+    GuidelineReference guideline =
+        command.guidelines() == null || command.guidelines().isEmpty()
+            ? null
+            : command.guidelines().getFirst();
+    String action = guideline == null ? "" : conciseAction(guideline.guidance());
+    if (!action.isEmpty()) {
+      note.append(' ').append(vietnamese ? "Cần " + action : capitalize(action)).append('.');
     } else if (existing.isEmpty()) {
       note.append(' ')
           .append(
@@ -286,53 +287,6 @@ public class HistoricalCaseService {
                   : "Document the affected area and verify substrate condition before planning remediation.");
     }
     return note.toString();
-  }
-
-  private static String referenceSentence(DraftFindingNoteCommand command, boolean vietnamese) {
-    GuidelineReference guideline =
-        command.guidelines() == null || command.guidelines().isEmpty()
-            ? null
-            : command.guidelines().getFirst();
-    CaseReference matchedCase =
-        command.cases() == null || command.cases().isEmpty() ? null : command.cases().getFirst();
-
-    String standardCode = guideline == null ? "" : cleanText(guideline.standardCode(), "");
-    String action = guideline == null ? "" : conciseAction(guideline.guidance());
-    String rawOutcome = matchedCase == null ? "" : cleanText(matchedCase.outcome(), "");
-    String outcome = isWorkflowStatusOnly(rawOutcome) ? "" : rawOutcome.toLowerCase(Locale.ROOT);
-
-    if (!standardCode.isEmpty() && !action.isEmpty() && !outcome.isEmpty()) {
-      return vietnamese
-          ? "Theo tiêu chuẩn "
-              + standardCode
-              + ", cần "
-              + action
-              + "; một ca tương tự trước đây ghi nhận kết quả "
-              + outcome
-              + "."
-          : "Per "
-              + standardCode
-              + ", "
-              + action
-              + "; a comparable case was recorded as "
-              + outcome
-              + ".";
-    }
-    if (!standardCode.isEmpty() && !action.isEmpty()) {
-      return vietnamese
-          ? "Theo tiêu chuẩn " + standardCode + ", cần " + action + "."
-          : "Per " + standardCode + ", " + action + ".";
-    }
-    if (!outcome.isEmpty()) {
-      String label =
-          matchedCase == null
-              ? ""
-              : cleanText(matchedCase.defectLabel(), "defect").toLowerCase(Locale.ROOT);
-      return vietnamese
-          ? "Một ca tương tự về " + label + " trước đây ghi nhận kết quả " + outcome + "."
-          : "A comparable " + label + " case was recorded as " + outcome + ".";
-    }
-    return "";
   }
 
   private static String regionPhrase(
@@ -383,19 +337,6 @@ public class HistoricalCaseService {
       return "";
     }
     return cleaned;
-  }
-
-  private static boolean isWorkflowStatusOnly(String outcome) {
-    if (outcome == null || outcome.isBlank()) {
-      return true;
-    }
-    String lower = outcome.trim().toLowerCase(Locale.ROOT);
-    return lower.equals("published")
-        || lower.equals("approved")
-        || lower.equals("submitted")
-        || lower.equals("draft")
-        || lower.equals("returned")
-        || lower.equals("superseded");
   }
 
   private static String severityLabelVi(String severity) {
