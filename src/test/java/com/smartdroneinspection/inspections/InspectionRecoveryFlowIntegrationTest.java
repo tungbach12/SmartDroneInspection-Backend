@@ -17,6 +17,15 @@ import com.smartdroneinspection.assets.domain.Drone;
 import com.smartdroneinspection.assets.repository.AssetCategoryRepository;
 import com.smartdroneinspection.assets.repository.AssetRepository;
 import com.smartdroneinspection.assets.repository.DroneRepository;
+import com.smartdroneinspection.contracts.domain.ServiceRequest;
+import com.smartdroneinspection.contracts.domain.ServiceRequest.RequestType;
+import com.smartdroneinspection.contracts.domain.ServiceRequest.ServiceRequestStatus;
+import com.smartdroneinspection.contracts.domain.ServiceRequestOccurrence;
+import com.smartdroneinspection.contracts.domain.ServiceRequestOccurrence.OccurrenceStatus;
+import com.smartdroneinspection.contracts.domain.ServiceRequestQuote;
+import com.smartdroneinspection.contracts.repository.ServiceRequestOccurrenceRepository;
+import com.smartdroneinspection.contracts.repository.ServiceRequestQuoteRepository;
+import com.smartdroneinspection.contracts.repository.ServiceRequestRepository;
 import com.smartdroneinspection.inspections.domain.FieldSession;
 import com.smartdroneinspection.inspections.domain.Inspection;
 import com.smartdroneinspection.inspections.domain.InspectorReliabilityEvent.EventType;
@@ -24,6 +33,7 @@ import com.smartdroneinspection.inspections.domain.enums.InspectionStatus;
 import com.smartdroneinspection.inspections.repository.FieldSessionRepository;
 import com.smartdroneinspection.inspections.repository.InspectionRepository;
 import com.smartdroneinspection.inspections.repository.InspectorReliabilityEventRepository;
+import com.smartdroneinspection.inspections.service.InspectionAssignmentTimeoutMonitor;
 import com.smartdroneinspection.inspections.service.InspectionLifecycleMonitor;
 import com.smartdroneinspection.users.domain.InspectorProfile;
 import com.smartdroneinspection.users.domain.User;
@@ -33,6 +43,9 @@ import com.smartdroneinspection.users.repository.InspectorProfileRepository;
 import com.smartdroneinspection.users.repository.UserRepository;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.Map;
 import java.util.UUID;
@@ -65,6 +78,10 @@ class InspectionRecoveryFlowIntegrationTest {
   @Autowired FieldSessionRepository sessions;
   @Autowired InspectorReliabilityEventRepository reliabilityEvents;
   @Autowired InspectionLifecycleMonitor lifecycleMonitor;
+  @Autowired InspectionAssignmentTimeoutMonitor assignmentTimeoutMonitor;
+  @Autowired ServiceRequestRepository requests;
+  @Autowired ServiceRequestQuoteRepository quotes;
+  @Autowired ServiceRequestOccurrenceRepository occurrences;
   @Autowired JdbcTemplate jdbcTemplate;
 
   private final ObjectMapper objectMapper = new ObjectMapper();
@@ -106,6 +123,142 @@ class InspectionRecoveryFlowIntegrationTest {
             .getId();
     drone1Id = createPartnerDrone(inspector1Id, "DRN-1", new BigDecimal("1.5"));
     drone2Id = createPartnerDrone(inspector2Id, "DRN-2", new BigDecimal("1.5"));
+  }
+
+  @Test
+  void unacceptedAssignmentAtDefaultDeadlineReopensRequestAndFreesSchedule() {
+    Instant start = Instant.now().plus(2, ChronoUnit.DAYS).truncatedTo(ChronoUnit.HOURS);
+    Instant end = start.plus(2, ChronoUnit.HOURS);
+    UUID inspectionId = createInspection(inspector1Id, drone1Id, start, end, true);
+    Inspection inspection = inspections.findById(inspectionId).orElseThrow();
+    inspection.markPendingAcceptance();
+    inspections.saveAndFlush(inspection);
+    ServiceRequestOccurrence occurrence = createAssignedOccurrence(inspectionId, start, end);
+
+    Instant deadline = inspection.getAssignmentRequestedAt().plus(24, ChronoUnit.HOURS);
+    assignmentTimeoutMonitor.expireUnacceptedAssignments(deadline.minusSeconds(1));
+    assertThat(occurrence.getStatus()).isEqualTo(OccurrenceStatus.ASSIGNED);
+    assertThat(inspections.hasPlatformPartnerScheduleConflict(inspector1Id, drone1Id, start, end))
+        .isTrue();
+
+    assignmentTimeoutMonitor.expireUnacceptedAssignments(deadline);
+    assertThat(inspection.getStatus()).isEqualTo(InspectionStatus.CANCELLED);
+    assertThat(requests.findById(occurrence.getRequestId()).orElseThrow().getStatus())
+        .isEqualTo(ServiceRequestStatus.CONTRACT_SIGNED);
+    assertThat(occurrence.getStatus()).isEqualTo(OccurrenceStatus.PENDING_ASSIGNMENT);
+    assertThat(occurrence.getInspectorId()).isNull();
+    assertThat(occurrence.getDroneId()).isNull();
+    assertThat(occurrence.getInspectionId()).isNull();
+    assertThat(inspections.hasPlatformPartnerScheduleConflict(inspector1Id, drone1Id, start, end))
+        .isFalse();
+    assertThat(occurrences.hasScheduleConflict(inspector1Id, drone1Id, start, end)).isFalse();
+  }
+
+  @Test
+  void declinedInspectionReleasesBothResourcesForAnotherContractDispatch() throws Exception {
+    ZoneId zone = ZoneId.of("Asia/Ho_Chi_Minh");
+    Instant start = LocalDate.now(zone).plusDays(2).atTime(8, 0).atZone(zone).toInstant();
+    Instant end = start.plus(2, ChronoUnit.HOURS);
+    UUID inspectionId = createInspection(inspector1Id, drone1Id, start, end, true);
+    ServiceRequestOccurrence declined = createAssignedOccurrence(inspectionId, start, end);
+    ServiceRequest otherRequest = createSignedRequest(start, end);
+    ServiceRequestOccurrence next =
+        occurrences.saveAndFlush(new ServiceRequestOccurrence(otherRequest.getId(), 1, start, end));
+
+    assertThat(occurrences.hasScheduleConflict(inspector1Id, drone2Id, start, end)).isTrue();
+    assertThat(occurrences.hasScheduleConflict(inspector2Id, drone1Id, start, end)).isTrue();
+
+    mockMvc
+        .perform(
+            post("/api/v1/inspections/{id}/decline", inspectionId)
+                .with(principal(inspector1Id, "INSPECTOR"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(Map.of("reason", "Schedule conflict"))))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.reassignmentRequired").value(true))
+        .andExpect(jsonPath("$.data.declineReason").value("Schedule conflict"));
+
+    assertThat(inspections.hasPlatformPartnerScheduleConflict(inspector1Id, drone1Id, start, end))
+        .isFalse();
+    assertThat(occurrences.hasScheduleConflict(inspector1Id, drone2Id, start, end)).isFalse();
+    assertThat(occurrences.hasScheduleConflict(inspector2Id, drone1Id, start, end)).isFalse();
+    assertThat(
+            occurrences.hasScheduleConflictExcludingInspection(
+                inspector1Id, drone1Id, start, end, UUID.randomUUID()))
+        .isFalse();
+    assertThat(occurrences.findAssignedWindowsInRangeExcludingInspection(start, end, null))
+        .extracting(ServiceRequestOccurrence::getId)
+        .doesNotContain(declined.getId());
+
+    mockMvc
+        .perform(
+            post(
+                    "/api/v1/contracts/requests/{requestId}/occurrences/{occurrenceId}/assign",
+                    otherRequest.getId(),
+                    next.getId())
+                .with(principal(managerId, "MANAGER"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        Map.of(
+                            "inspectorId",
+                            inspector1Id,
+                            "droneId",
+                            drone1Id,
+                            "plannedStartAt",
+                            start.toString(),
+                            "plannedEndAt",
+                            end.toString()))))
+        .andExpect(status().isOk());
+
+    assertThat(next.getStatus()).isEqualTo(OccurrenceStatus.ASSIGNED);
+    assertThat(next.getInspectorId()).isEqualTo(inspector1Id);
+    assertThat(next.getDroneId()).isEqualTo(drone1Id);
+    assertThat(occurrences.hasScheduleConflict(inspector1Id, drone1Id, start, end)).isTrue();
+    assertThat(declined.getInspectionId()).isEqualTo(inspectionId);
+  }
+
+  private ServiceRequestOccurrence createAssignedOccurrence(
+      UUID inspectionId, Instant start, Instant end) {
+    ServiceRequest request = createSignedRequest(start, end);
+    request.markAssigned();
+    requests.saveAndFlush(request);
+    ServiceRequestOccurrence occurrence =
+        new ServiceRequestOccurrence(request.getId(), 1, start, end);
+    occurrence.assign(inspector1Id, drone1Id, inspectionId, managerId);
+    return occurrences.saveAndFlush(occurrence);
+  }
+
+  private ServiceRequest createSignedRequest(Instant start, Instant end) {
+    LocalDate requestedDate = start.atZone(ZoneId.of("Asia/Ho_Chi_Minh")).toLocalDate();
+    ServiceRequest request =
+        new ServiceRequest(
+            customerId,
+            assetId,
+            customerId,
+            "Bridge inspection",
+            requestedDate,
+            requestedDate,
+            "Asia/Ho_Chi_Minh",
+            LocalTime.of(8, 0),
+            LocalTime.of(10, 0),
+            RequestType.ONE_TIME,
+            null,
+            null,
+            null,
+            null);
+    request.claimByManager(managerId, Instant.now());
+    request.markQuoted();
+    requests.saveAndFlush(request);
+    BigDecimal price = new BigDecimal("10000000");
+    ServiceRequestQuote quote =
+        quotes.saveAndFlush(
+            new ServiceRequestQuote(
+                request.getId(), "Bridge inspection", start, end, price, managerId));
+    request.acceptQuote(quote, customerId);
+    request.recordSignedContract("contracts/signed.pdf");
+    request.initializeDepositTerms(BigDecimal.ZERO, price);
+    return requests.saveAndFlush(request);
   }
 
   @Test
