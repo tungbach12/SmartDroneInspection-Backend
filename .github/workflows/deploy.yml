@@ -1,72 +1,63 @@
 name: Deploy
 
-# Manual dispatch while GitHub-hosted Actions runners are billing-locked on the account.
 on:
+  push:
+    branches:
+      - main
   workflow_dispatch:
+
+concurrency:
+  group: deploy-vps2-backend
+  cancel-in-progress: false
 
 jobs:
   deploy:
     name: Deploy to VPS2 (smartdroneinspection.duckdns.org)
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, arm64, vps2, sdi-backend]
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Tailscale
-        uses: tailscale/github-action@v4
-        with:
-          authkey: ${{ secrets.TS_AUTH_KEY }}
-          tags: tag:ci
-          ping: 100.120.66.114
-
-      - name: Setup SSH key
-        run: |
-          mkdir -p ~/.ssh
-          echo "${{ secrets.VPS_SSH_KEY }}" > ~/.ssh/deploy_key
-          chmod 600 ~/.ssh/deploy_key
-          ssh-keyscan -H 100.120.66.114 >> ~/.ssh/known_hosts
-
       - name: Deploy backend and infrastructure (docker compose)
         run: |
-          ssh -i ~/.ssh/deploy_key -p 2222 -o StrictHostKeyChecking=no ubuntu@100.120.66.114 '
-            set -e
-            # Keep all container mutations serialised across independent frontend/backend deploys.
-            command -v flock >/dev/null 2>&1 || { echo "flock(1) is required to serialise deploys"; exit 1; }
-            exec 9>/tmp/sdi-deploy.lock
-            flock -w 900 9 || { echo "Timed out waiting for the deploy lock"; exit 1; }
-            echo "Acquired deploy lock"
-            cd ~/repos/backend
-            git fetch --depth 1 origin main
-            git reset --hard origin/main
-            # Dump before touching anything: migrations V24-V26 are a destructive schema reset
-            # (legacy marketplace tables are dropped, roles are rewritten) and there is no
-            # down-migration. If the deploy fails, this is the only way back.
-            mkdir -p ~/db_backups
-            if docker ps --format '{{.Names}}' | grep -qx smartdroneinspection-postgres; then
-              docker exec smartdroneinspection-postgres pg_dump -U postgres smartdroneinspection \
-                > ~/db_backups/pre-deploy-$(date -u +%Y%m%d-%H%M%S).sql \
-                && echo "Pre-deploy database backup written to ~/db_backups"
+          set -euo pipefail
+          # Keep all container mutations serialised across independent frontend/backend deploys.
+          command -v flock >/dev/null 2>&1 || { echo "flock(1) is required to serialise deploys"; exit 1; }
+          exec 9>/tmp/sdi-deploy.lock
+          flock -w 900 9 || { echo "Timed out waiting for the deploy lock"; exit 1; }
+          echo "Acquired deploy lock"
+          cd ~/repos/backend
+          git fetch --depth 1 origin main
+          git reset --hard origin/main
+          # Dump before touching anything: migrations V24-V26 are a destructive schema reset
+          # (legacy marketplace tables are dropped, roles are rewritten) and there is no
+          # down-migration. If the deploy fails, this is the only way back.
+          mkdir -p ~/db_backups
+          if docker ps --format '{{.Names}}' | grep -qx smartdroneinspection-postgres; then
+            tmp_dump=$(mktemp ~/db_backups/.pre-deploy.XXXXXX.sql)
+            if docker exec smartdroneinspection-postgres pg_dump -U postgres smartdroneinspection > "$tmp_dump"; then
+              mv "$tmp_dump" ~/db_backups/pre-deploy-$(date -u +%Y%m%d-%H%M%S).sql
+              echo "Pre-deploy database backup written to ~/db_backups"
+            else
+              rm -f "$tmp_dump"
+              exit 1
             fi
-            # Do not use --remove-orphans: the existing frontend is migrated by its own deploy.
-            docker compose up -d --build
-            docker image prune -f
-            echo "Backend and infrastructure deployed at $(date -u +%FT%TZ)"
-          '
+          fi
+          # Do not use --remove-orphans: the existing frontend is migrated by its own deploy.
+          docker compose up -d --build
+          docker image prune -f
+          echo "Backend and infrastructure deployed at $(date -u +%FT%TZ)"
 
       - name: Smoke check
         run: |
-          ssh -i ~/.ssh/deploy_key -p 2222 -o StrictHostKeyChecking=no ubuntu@100.120.66.114 '
-            # The backend now runs Flyway V24-V26 on boot, which takes longer than a fixed
-            # sleep on a cold container. Poll the health endpoint instead of guessing.
-            healthy=false
-            for i in $(seq 1 60); do
-              if curl -fsS http://127.0.0.1:18081/actuator/health >/dev/null 2>&1; then
-                echo "Backend healthy after ${i}0s"
-                healthy=true
-                break
-              fi
-              sleep 10
-            done
-            test "$healthy" = true
-            curl -fsS http://127.0.0.1:18081/actuator/health | head -c 200; echo
-          '
+          set -euo pipefail
+          # The backend now runs Flyway on boot, which takes longer than a fixed
+          # sleep on a cold container. Poll the health endpoint instead of guessing.
+          healthy=false
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:18081/actuator/health >/dev/null 2>&1; then
+              echo "Backend healthy after ${i}0s"
+              healthy=true
+              break
+            fi
+            sleep 10
+          done
+          test "$healthy" = true
+          curl -fsS http://127.0.0.1:18081/actuator/health | head -c 200; echo
