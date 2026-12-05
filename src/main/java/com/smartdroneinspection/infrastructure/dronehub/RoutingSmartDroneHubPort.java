@@ -64,4 +64,10 @@ class RoutingSmartDroneHubPort implements SmartDroneHubPort {
   public CapturedMedia captureSnapshot(UUID inspectionId, UUID fieldSessionId) {
     return legacyClient.captureSnapshot(inspectionId, fieldSessionId);
   }
+
+  @Override
+  public void clearMission(UUID inspectionId, UUID fieldSessionId) {
+    remoteStore.clearSession(inspectionId, fieldSessionId);
+    legacyClient.clearMission(inspectionId, fieldSessionId);
+  }
 }

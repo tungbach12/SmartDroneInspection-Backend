@@ -563,6 +563,14 @@ def get_mission_telemetry(inspection_id: UUID, field_session_id: UUID) -> dict[s
     return {"success": True, "message": "Success", "data": read_telemetry(mission).model_dump(mode="json")}
 
 
+@app.delete("/api/v1/missions/{inspection_id}/field-sessions/{field_session_id}")
+def delete_mission(inspection_id: UUID, field_session_id: UUID) -> dict[str, Any]:
+    mission = missions.pop((inspection_id, field_session_id), None)
+    if mission is not None and mission.task and not mission.task.done():
+        mission.task.cancel()
+    return {"success": True, "message": "Cleared", "data": None}
+
+
 @app.post("/api/v1/missions/{inspection_id}/field-sessions/{field_session_id}/stop")
 def stop_demo_mission(inspection_id: UUID, field_session_id: UUID) -> dict[str, Any]:
     mission = missions.get((inspection_id, field_session_id))

@@ -3,6 +3,8 @@ package com.smartdroneinspection.inspections.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.smartdroneinspection.assets.domain.Asset;
@@ -225,6 +227,13 @@ class MultiFlightSessionServiceTest {
     assertThat(session.hasFlightReport()).isTrue();
     assertThat(session.getTelemetrySource()).isEqualTo("MANUAL_DECLARATION");
     assertThat(session.getFlightDurationSeconds()).isEqualTo(180);
+    verify(hub, org.mockito.Mockito.times(2)).clearMission(inspectionId, flight1Id);
+    verify(hub, never()).clearMission(inspectionId, sessionId);
+
+    when(flights.findByFieldSessionIdOrderByFlightNumberAsc(sessionId))
+        .thenReturn(java.util.List.of());
+    service.deleteFlight(actorId, inspectionId, sessionId, flight1Id);
+    verify(hub).clearMission(inspectionId, sessionId);
   }
 
   private static void setFlightId(FieldSessionFlight flight, UUID id) {
