@@ -346,7 +346,7 @@ class DashboardAnalyticsServiceTest {
         .thenAnswer(
             inv -> {
               Class<?> type = inv.getArgument(1);
-              if (type == BigDecimal.class) return BigDecimal.valueOf(500_000L);
+              if (type == BigDecimal.class) return BigDecimal.valueOf(237_003_421L);
               if (type == Boolean.class) return Boolean.FALSE;
               return 3L;
             });
@@ -424,12 +424,31 @@ class DashboardAnalyticsServiceTest {
     DashboardAnalyticsResponse response = service.getAnalytics(adminId, "ADMIN");
 
     assertThat(response.summaryCards()).hasSize(4);
+    assertThat(response.summaryCards())
+        .filteredOn(card -> card.id().equals("platform_volume"))
+        .singleElement()
+        .satisfies(card -> assertThat(card.value()).isEqualTo("237,003,421 ₫"));
     assertThat(response.pipelineStages()).hasSize(5);
     assertThat(response.serviceHealth()).hasSize(4);
     assertThat(response.actionItems()).hasSize(3);
     assertThat(response.actionItems())
+        .filteredOn(item -> item.category().equals("MF1"))
+        .extracting(item -> item.subtitle())
+        .containsExactly("Partner inspector application", "Drone registration application");
+    assertThat(response.actionItems())
         .noneMatch(item -> "/admin/customer-airspace".equals(item.link()));
     assertThat(response.queueTable().rows()).hasSize(1);
+
+    DashboardAnalyticsResponse vietnamese =
+        service.getAnalytics(adminId, "ADMIN", Locale.forLanguageTag("vi-VN"));
+    assertThat(vietnamese.summaryCards())
+        .filteredOn(card -> card.id().equals("platform_volume"))
+        .singleElement()
+        .satisfies(card -> assertThat(card.value()).isEqualTo("237.003.421 ₫"));
+    assertThat(vietnamese.actionItems())
+        .filteredOn(item -> item.category().equals("MF1"))
+        .extracting(item -> item.subtitle())
+        .containsExactly("Hồ sơ đăng ký kiểm định viên đối tác", "Hồ sơ đăng ký drone");
   }
 
   @Test
@@ -516,13 +535,13 @@ class DashboardAnalyticsServiceTest {
 
     DashboardAnalyticsResponse adminEn = service.getAnalytics(multiRoleId, "ADMIN", Locale.ENGLISH);
     assertThat(adminEn.summaryCards().getFirst().label()).isEqualTo("Active users");
-    assertThat(adminEn.summaryCards().get(3).value()).isEqualTo("25.0M ₫");
+    assertThat(adminEn.summaryCards().get(3).value()).isEqualTo("25,000,000 ₫");
     assertThat(adminEn.performanceChart().headerLabel()).startsWith("WEEKLY AI ACTIVITY");
     assertThat(adminEn.serviceHealth().getFirst().detail()).isEqualTo("Operational");
 
     DashboardAnalyticsResponse adminVi = service.getAnalytics(multiRoleId, "ADMIN", vi);
     assertThat(adminVi.summaryCards().getFirst().label()).isEqualTo("Người dùng hoạt động");
-    assertThat(adminVi.summaryCards().get(3).value()).isEqualTo("25.0 tr ₫");
+    assertThat(adminVi.summaryCards().get(3).value()).isEqualTo("25.000.000 ₫");
     assertThat(adminVi.performanceChart().headerLabel()).startsWith("HOẠT ĐỘNG AI THEO TUẦN");
     assertThat(adminVi.serviceHealth().getFirst().detail()).isEqualTo("Hoạt động");
 
