@@ -1,6 +1,7 @@
 package com.smartdroneinspection.notifications.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -297,6 +298,32 @@ class InspectionNotificationServiceTest {
         .filteredOn(n -> "FIELD_SESSION_FORCE_ABORTED".equals(n.getEventType()))
         .singleElement()
         .satisfies(n -> assertThat(n.getRecipientUserId()).isEqualTo(inspectorId));
+  }
+
+  @Test
+  void assignmentTimeoutNotifiesAssignedManagerAndInspectorWithTheirOwnLinks() {
+    UUID inspectionId = UUID.randomUUID();
+    UUID inspectorId = UUID.randomUUID();
+    UUID requestId = UUID.randomUUID();
+    UUID managerId = UUID.randomUUID();
+
+    service.recordAssignmentAcceptanceTimeout(
+        inspectionId, inspectorId, requestId, managerId, 24, Instant.now());
+
+    ArgumentCaptor<Notification> captor = ArgumentCaptor.forClass(Notification.class);
+    verify(notificationRepository, org.mockito.Mockito.times(2)).saveAndFlush(captor.capture());
+    verify(userAccess, never()).listActiveManagers();
+
+    assertThat(captor.getAllValues())
+        .allSatisfy(
+            notification -> {
+              assertThat(notification.getEventType()).isEqualTo("INSPECTION_ASSIGNMENT_TIMEOUT");
+              assertThat(notification.getBody()).contains("24 hours");
+            })
+        .extracting(Notification::getRecipientUserId, Notification::getTargetPath)
+        .containsExactlyInAnyOrder(
+            tuple(managerId, "/manager/contracts?requestId=" + requestId),
+            tuple(inspectorId, "/operations/inspections"));
   }
 
   @Test

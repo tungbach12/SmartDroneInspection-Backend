@@ -228,6 +228,23 @@ class ServiceRequestPartnerChatServiceTest {
   }
 
   @Test
+  void customerAndAdminCannotReadAssignedPartnerChat() {
+    UUID adminId = UUID.randomUUID();
+    when(users.findActiveUser(adminId))
+        .thenReturn(Optional.of(user(adminId, Roles.ADMIN, "Platform Admin")));
+
+    assertThatThrownBy(() -> service.getThread(customerId, requestId, inspectorId))
+        .isInstanceOf(BusinessException.class)
+        .extracting(ex -> ((BusinessException) ex).status())
+        .isEqualTo(HttpStatus.FORBIDDEN);
+
+    assertThatThrownBy(() -> service.getThread(adminId, requestId, inspectorId))
+        .isInstanceOf(BusinessException.class)
+        .extracting(ex -> ((BusinessException) ex).status())
+        .isEqualTo(HttpStatus.FORBIDDEN);
+  }
+
+  @Test
   void declinedAssignmentExcludesInspectorFromPartnerChat() {
     when(assignment.findAssignmentState(inspectionId))
         .thenReturn(

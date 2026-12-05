@@ -185,11 +185,27 @@ public interface ServiceRequestOccurrenceRepository
   Optional<ServiceRequestOccurrence> findWithLockByPayoutOrderCode(
       @Param("payoutOrderCode") Long payoutOrderCode);
 
+  // Decline preserves the occurrence link for reassignment and audit history.
+  String RESERVED_OCCURRENCE =
+      """
+      occurrence.status = 'ASSIGNED'
+      and not exists (
+        select 1 from inspections inspection
+        where inspection.id = occurrence.inspection_id
+          and inspection.assignment_status = 'DECLINED'
+      )
+      """;
+
   @Query(
-      "select count(occurrence) > 0 from ServiceRequestOccurrence occurrence "
-          + "where (occurrence.inspectorId = :inspectorId or occurrence.droneId = :droneId) "
-          + "and occurrence.status = com.smartdroneinspection.contracts.domain.ServiceRequestOccurrence.OccurrenceStatus.ASSIGNED "
-          + "and occurrence.plannedStartAt < :end and occurrence.plannedEndAt > :start")
+      nativeQuery = true,
+      value =
+          """
+          select count(*) > 0 from service_request_occurrences occurrence
+          where (occurrence.inspector_id = :inspectorId or occurrence.drone_id = :droneId)
+            and occurrence.planned_start_at < :end and occurrence.planned_end_at > :start
+            and
+          """
+              + RESERVED_OCCURRENCE)
   boolean hasScheduleConflict(
       @Param("inspectorId") UUID inspectorId,
       @Param("droneId") UUID droneId,
@@ -197,11 +213,16 @@ public interface ServiceRequestOccurrenceRepository
       @Param("end") java.time.Instant end);
 
   @Query(
-      "select count(occurrence) > 0 from ServiceRequestOccurrence occurrence "
-          + "where (occurrence.inspectionId is null or occurrence.inspectionId <> :excludeInspectionId) "
-          + "and (occurrence.inspectorId = :inspectorId or occurrence.droneId = :droneId) "
-          + "and occurrence.status = com.smartdroneinspection.contracts.domain.ServiceRequestOccurrence.OccurrenceStatus.ASSIGNED "
-          + "and occurrence.plannedStartAt < :end and occurrence.plannedEndAt > :start")
+      nativeQuery = true,
+      value =
+          """
+          select count(*) > 0 from service_request_occurrences occurrence
+          where (occurrence.inspection_id is null or occurrence.inspection_id <> :excludeInspectionId)
+            and (occurrence.inspector_id = :inspectorId or occurrence.drone_id = :droneId)
+            and occurrence.planned_start_at < :end and occurrence.planned_end_at > :start
+            and
+          """
+              + RESERVED_OCCURRENCE)
   boolean hasScheduleConflictExcludingInspection(
       @Param("inspectorId") UUID inspectorId,
       @Param("droneId") UUID droneId,
@@ -210,12 +231,17 @@ public interface ServiceRequestOccurrenceRepository
       @Param("excludeInspectionId") UUID excludeInspectionId);
 
   @Query(
-      "select occurrence from ServiceRequestOccurrence occurrence "
-          + "where (:excludeInspectionId is null or occurrence.inspectionId is null or occurrence.inspectionId <> :excludeInspectionId) "
-          + "and occurrence.status = com.smartdroneinspection.contracts.domain.ServiceRequestOccurrence.OccurrenceStatus.ASSIGNED "
-          + "and occurrence.plannedStartAt is not null and occurrence.plannedEndAt is not null "
-          + "and occurrence.plannedStartAt < :to and occurrence.plannedEndAt > :from "
-          + "order by occurrence.plannedStartAt asc")
+      nativeQuery = true,
+      value =
+          """
+          select occurrence.* from service_request_occurrences occurrence
+          where (cast(:excludeInspectionId as uuid) is null
+            or occurrence.inspection_id is distinct from :excludeInspectionId)
+            and occurrence.planned_start_at < :to and occurrence.planned_end_at > :from
+            and
+          """
+              + RESERVED_OCCURRENCE
+              + "order by occurrence.planned_start_at asc")
   List<ServiceRequestOccurrence> findAssignedWindowsInRangeExcludingInspection(
       @Param("from") java.time.Instant from,
       @Param("to") java.time.Instant to,
