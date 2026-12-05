@@ -70,6 +70,10 @@ class DashboardAnalyticsServiceTest {
     assertThat(response.summaryCards()).hasSize(4);
     assertThat(response.pipelineStages()).hasSize(6);
     assertThat(response.summaryCards().getFirst().id()).isEqualTo("pending_quotes");
+    assertThat(response.summaryCards())
+        .filteredOn(card -> card.id().equals("paid_revenue"))
+        .singleElement()
+        .satisfies(card -> assertThat(card.value()).isEqualTo("0 ₫"));
     // No query may reference the organizations table dropped by V43.
     verifyNoOrganizationsQuery();
   }
@@ -165,7 +169,7 @@ class DashboardAnalyticsServiceTest {
               if (type == BigDecimal.class) {
                 String sql = inv.getArgument(0);
                 return sql.contains("date_trunc")
-                    ? BigDecimal.valueOf(1_250_000_000L)
+                    ? BigDecimal.valueOf(1_250_003_421L)
                     : BigDecimal.valueOf(25_500_000L);
               }
               return 5L;
@@ -296,6 +300,10 @@ class DashboardAnalyticsServiceTest {
     DashboardAnalyticsResponse response = service.getAnalytics(managerId, "MANAGER");
 
     assertThat(response.summaryCards()).hasSize(4);
+    assertThat(response.summaryCards())
+        .filteredOn(card -> card.id().equals("paid_revenue"))
+        .singleElement()
+        .satisfies(card -> assertThat(card.value()).isEqualTo("1,250,003,421 ₫"));
     assertThat(response.secondaryPerformanceChart()).isNotNull();
     assertThat(response.actionItems()).hasSizeGreaterThanOrEqualTo(5);
     assertThat(response.upcomingSchedule()).hasSize(1);
@@ -318,6 +326,13 @@ class DashboardAnalyticsServiceTest {
                     .contains("i.status = 'SCHEDULED'")
                     .contains("fs.status = 'ABORTED'")
                     .contains("NOT EXISTS"));
+
+    DashboardAnalyticsResponse vietnamese =
+        service.getAnalytics(managerId, "MANAGER", Locale.forLanguageTag("vi-VN"));
+    assertThat(vietnamese.summaryCards())
+        .filteredOn(card -> card.id().equals("paid_revenue"))
+        .singleElement()
+        .satisfies(card -> assertThat(card.value()).isEqualTo("1.250.003.421 ₫"));
   }
 
   @Test
