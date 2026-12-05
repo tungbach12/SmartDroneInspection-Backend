@@ -46,6 +46,11 @@ public interface InspectionRepository
       @Param("id") UUID id, @Param("inspectorId") UUID inspectorId);
 
   @Lock(LockModeType.PESSIMISTIC_WRITE)
+  @QueryHints(
+      value = {
+        @QueryHint(name = "jakarta.persistence.cache.storeMode", value = "REFRESH"),
+        @QueryHint(name = "jakarta.persistence.cache.retrieveMode", value = "BYPASS")
+      })
   @Query(
       "select inspection from Inspection inspection where inspection.id = :id "
           + "and inspection.inspectorId = :inspectorId")
@@ -251,6 +256,11 @@ public interface InspectionRepository
   List<Inspection> findPendingAcceptanceExpiredBefore(@Param("cutoff") java.time.Instant cutoff);
 
   @Lock(LockModeType.PESSIMISTIC_WRITE)
+  @QueryHints(
+      value = {
+        @QueryHint(name = "jakarta.persistence.cache.storeMode", value = "REFRESH"),
+        @QueryHint(name = "jakarta.persistence.cache.retrieveMode", value = "BYPASS")
+      })
   @Query("select i from Inspection i where i.id = :id")
   Optional<Inspection> findWithLockById(@Param("id") UUID id);
 

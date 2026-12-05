@@ -28,7 +28,6 @@ import com.smartdroneinspection.shared.exception.BusinessException;
 import com.smartdroneinspection.users.UserAccess;
 import com.smartdroneinspection.users.UserAccess.ActiveUser;
 import jakarta.persistence.EntityManager;
-import jakarta.persistence.LockModeType;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -439,12 +438,11 @@ public class InspectionFieldSessionService {
                         "Only an active Manager may force-abort a field session."));
     Inspection inspection =
         inspections
-            .findById(inspectionId)
+            .findWithLockById(inspectionId)
             .orElseThrow(
                 () ->
                     new BusinessException(
                         HttpStatus.NOT_FOUND, "INSPECTION_NOT_FOUND", "Inspection was not found."));
-    entityManager.refresh(inspection, LockModeType.PESSIMISTIC_WRITE);
 
     FieldSession session =
         sessions
@@ -782,15 +780,12 @@ public class InspectionFieldSessionService {
   }
 
   private Inspection lockInspection(UUID inspectionId, UUID inspectorId) {
-    Inspection inspection =
-        inspections
-            .findAssignedByInspectorWithLock(inspectionId, inspectorId)
-            .orElseThrow(
-                () ->
-                    new BusinessException(
-                        HttpStatus.NOT_FOUND, "INSPECTION_NOT_FOUND", "Inspection was not found."));
-    entityManager.refresh(inspection, LockModeType.PESSIMISTIC_WRITE);
-    return inspection;
+    return inspections
+        .findAssignedByInspectorWithLock(inspectionId, inspectorId)
+        .orElseThrow(
+            () ->
+                new BusinessException(
+                    HttpStatus.NOT_FOUND, "INSPECTION_NOT_FOUND", "Inspection was not found."));
   }
 
   private void requireInspector(UUID inspectorId) {

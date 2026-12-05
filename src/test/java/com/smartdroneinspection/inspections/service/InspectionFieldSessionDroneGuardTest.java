@@ -176,6 +176,7 @@ class InspectionFieldSessionDroneGuardTest {
     when(inspections.findAssignedByInspectorWithLock(inspectionId, inspectorId))
         .thenReturn(Optional.of(inProgressInspection));
     when(inspections.findById(inspectionId)).thenReturn(Optional.of(inProgressInspection));
+    when(inspections.findWithLockById(inspectionId)).thenReturn(Optional.of(inProgressInspection));
     when(sessions.findByIdAndInspectionId(secondSessionId, inspectionId))
         .thenReturn(Optional.of(secondSession));
     when(sessions.findByInspectionIdOrderByCreatedAtAsc(inspectionId))
@@ -199,6 +200,8 @@ class InspectionFieldSessionDroneGuardTest {
 
     sessionService.forceAbort(managerId, inspectionId, thirdSessionId, "Hung session");
     assertThat(inProgressInspection.getStatus()).isEqualTo(InspectionStatus.FIELD_COMPLETED);
+    verify(inspections).findWithLockById(inspectionId);
+    verify(entityManager, never()).refresh(any(), any(jakarta.persistence.LockModeType.class));
 
     // Without a prior FIELD_COMPLETED session, abort returns to SCHEDULED and sets windowExpired
     // accurately
