@@ -352,7 +352,7 @@ public class DashboardAnalyticsService {
             new DashboardMetricDto(
                 "paid_revenue",
                 text(vi, "Doanh thu tháng này", "Monthly revenue"),
-                formatVndCompact(paidRevenueMonth, vi),
+                formatWholeVnd(paidRevenueMonth, vi),
                 paidInvoicesCount + " " + text(vi, "hóa đơn đã thu", "paid invoices"),
                 true,
                 text(vi, "lũy kế năm ", "YTD ") + formatVndCompact(paidRevenueYear, vi),
@@ -1512,9 +1512,13 @@ public class DashboardAnalyticsService {
     if (amount.compareTo(million) >= 0) {
       return amount.divide(million, 1, RoundingMode.HALF_UP) + (vi ? " tr ₫" : "M ₫");
     }
-    NumberFormat nf =
-        NumberFormat.getNumberInstance(vi ? Locale.forLanguageTag("vi-VN") : Locale.US);
-    return nf.format(amount.longValue()) + " ₫";
+    return formatWholeVnd(amount, vi);
+  }
+
+  private static String formatWholeVnd(BigDecimal amount, boolean vi) {
+    NumberFormat format =
+        NumberFormat.getIntegerInstance(vi ? Locale.forLanguageTag("vi-VN") : Locale.US);
+    return format.format(amount.toBigInteger()) + " ₫";
   }
 
   private BigDecimal queryDecimal(String sql, Object... args) {
