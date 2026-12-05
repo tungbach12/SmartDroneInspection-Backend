@@ -147,7 +147,7 @@ public class DashboardAnalyticsService {
                 "users"),
             new DashboardMetricDto(
                 "mf1_pending",
-                text(vi, "Hồ sơ chờ thẩm định", "Pending MF1 reviews"),
+                text(vi, "Hồ sơ chờ xét duyệt", "Applications awaiting review"),
                 String.valueOf(mf1Pending),
                 mf1Pending == 0
                     ? text(vi, "Đã xử lý", "All clear")
@@ -166,7 +166,7 @@ public class DashboardAnalyticsService {
             new DashboardMetricDto(
                 "platform_volume",
                 text(vi, "Tổng giao dịch nền tảng", "Platform volume"),
-                formatVndCompact(platformGmv, vi),
+                formatWholeVnd(platformGmv, vi),
                 failedEvidenceCount == 0
                     ? text(vi, "Hệ thống ổn định", "System healthy")
                     : failedEvidenceCount + " " + text(vi, "tệp lỗi", "failed files"),
@@ -1117,7 +1117,7 @@ public class DashboardAnalyticsService {
             pct(activeDrones, totalDrones),
             "#10B981"),
         new PipelineStageDto(
-            text(vi, "Hồ sơ MF1 chờ duyệt", "Pending MF1 reviews"),
+            text(vi, "Hồ sơ chờ xét duyệt", "Applications awaiting review"),
             pendingInspectors + pendingDrones + pendingCustomers,
             pct(
                 pendingInspectors + pendingDrones + pendingCustomers,
@@ -1331,7 +1331,7 @@ public class DashboardAnalyticsService {
                 "MF1",
                 (String) r.get("full_name"),
                 formatLicenseClass(String.valueOf(r.get("pilot_license_class")), vi),
-                text(vi, "Hồ sơ đối tác Inspector", "Inspector partner application"),
+                text(vi, "Hồ sơ đăng ký kiểm định viên đối tác", "Partner inspector application"),
                 "PENDING_REVIEW",
                 "warning",
                 "/admin/onboarding-reviews"));
@@ -1347,7 +1347,7 @@ public class DashboardAnalyticsService {
                 "MF1",
                 model != null ? model.split("\\[")[0].trim() : "Drone",
                 (String) r.get("serial_number"),
-                text(vi, "Hồ sơ đăng ký Drone", "Drone registration application"),
+                text(vi, "Hồ sơ đăng ký drone", "Drone registration application"),
                 "PENDING",
                 "warning",
                 "/admin/drone-registrations"));
