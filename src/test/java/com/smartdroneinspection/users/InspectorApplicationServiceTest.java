@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.smartdroneinspection.shared.exception.AuthException;
@@ -31,6 +32,9 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.beans.factory.ObjectProvider;
@@ -142,6 +146,37 @@ class InspectorApplicationServiceTest {
     verify(events).publishEvent(new InspectorApplicationSubmittedEvent(application.getId()));
     verify(users).findByNormalizedEmail(email);
     org.mockito.Mockito.verifyNoMoreInteractions(users);
+  }
+
+  @ParameterizedTest
+  @NullSource
+  @ValueSource(strings = "2020-01-01T00:00:00Z")
+  void missingOrExpiredLicenseIsRejectedBeforeOtpVerification(String expiry) {
+    var request =
+        new InspectorApplicationSubmissionRequest(
+            "pilot@example.test",
+            "Pilot",
+            null,
+            "123456789",
+            "Hanoi",
+            "LIC-1",
+            "Class A",
+            expiry == null ? null : Instant.parse(expiry),
+            "license-scan.pdf",
+            "citizen-id-front.jpg",
+            "citizen-id-back.jpg",
+            "CorrectHorse9!",
+            "challenge",
+            "123456");
+
+    assertThatThrownBy(() -> service.submit(request, null, null, null))
+        .isInstanceOfSatisfying(
+            AuthException.class,
+            error -> {
+              assertThat(error.status()).isEqualTo(HttpStatus.BAD_REQUEST);
+              assertThat(error.code()).isEqualTo("INVALID_PILOT_LICENSE_EXPIRY");
+            });
+    verifyNoInteractions(applications, otp, documents);
   }
 
   @Test

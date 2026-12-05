@@ -15,6 +15,7 @@ import com.smartdroneinspection.users.repository.InspectorApplicationRepository;
 import com.smartdroneinspection.users.repository.InspectorProfileRepository;
 import com.smartdroneinspection.users.repository.UserRepository;
 import java.io.IOException;
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.beans.factory.ObjectProvider;
@@ -86,6 +87,13 @@ public class InspectorApplicationService {
     if (users.findByNormalizedEmail(email).isPresent()) {
       throw new AuthException(
           HttpStatus.CONFLICT, "EMAIL_ALREADY_EXISTS", "Email is already registered.");
+    }
+    if (request.pilotLicenseExpiresAt() == null
+        || !request.pilotLicenseExpiresAt().isAfter(Instant.now())) {
+      throw new AuthException(
+          HttpStatus.BAD_REQUEST,
+          "INVALID_PILOT_LICENSE_EXPIRY",
+          "Pilot license expiry must be in the future.");
     }
     applications.findByNormalizedEmail(email).ifPresent(this::purgePreviousRejectedApplication);
     if (applications.existsByNormalizedEmail(email)) {
