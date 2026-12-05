@@ -230,6 +230,20 @@ class InspectionFieldSessionServiceTest {
   }
 
   @Test
+  void forceAbortSucceedsFromColdPersistenceContextWhenFlightPermitExists() {
+    FieldSession started = service.start(inspectorId, inspectionId, "Pre-flight ready");
+    UUID managerId = createUser(UserRole.MANAGER, "cold-ctx-manager");
+    entityManager.flush();
+    entityManager.clear();
+
+    FieldSession aborted =
+        service.forceAbort(managerId, inspectionId, started.getId(), "Hung session");
+
+    assertThat(aborted.getStatus()).isEqualTo("ABORTED");
+    assertThat(statusOfInspection()).isEqualTo("SCHEDULED");
+  }
+
+  @Test
   void anotherInspectorCannotStartThisSession() {
     UUID otherInspectorId = createUser(UserRole.INSPECTOR, "other-inspector");
 
