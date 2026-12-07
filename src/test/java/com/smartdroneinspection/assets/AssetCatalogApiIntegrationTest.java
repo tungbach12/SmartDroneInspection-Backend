@@ -173,9 +173,10 @@ class AssetCatalogApiIntegrationTest {
                     .content(
                         "{\"templateType\":\"CATEGORY_INSPECTION_ITEM\",\"categoryId\":\""
                             + fixture.categoryId()
-                            + "\",\"label\":\"Curtain wall silicone sealant\",\"sortOrder\":1}"))
+                            + "\",\"label\":\"Curtain wall silicone sealant\",\"sortOrder\":1,\"defaultUnitPriceVnd\":2500000}"))
             .andExpect(status().isCreated())
             .andExpect(jsonPath("$.data.label").value("Curtain wall silicone sealant"))
+            .andExpect(jsonPath("$.data.defaultUnitPriceVnd").value(2500000))
             .andReturn()
             .getResponse()
             .getContentAsString();
@@ -188,9 +189,20 @@ class AssetCatalogApiIntegrationTest {
                 .with(admin(fixture.adminId()))
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(
-                    "{\"label\":\"Curtain wall & structural glazing\",\"sortOrder\":2,\"active\":true}"))
+                    "{\"label\":\"Curtain wall & structural glazing\",\"sortOrder\":2,\"active\":true,\"defaultUnitPriceVnd\":3000000}"))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.data.label").value("Curtain wall & structural glazing"));
+        .andExpect(jsonPath("$.data.label").value("Curtain wall & structural glazing"))
+        .andExpect(jsonPath("$.data.defaultUnitPriceVnd").value(3000000));
+
+    mockMvc
+        .perform(
+            put("/api/v1/asset-categories/checklist-templates/{templateId}", templateId)
+                .with(admin(fixture.adminId()))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    "{\"label\":\"Curtain wall & structural glazing\",\"sortOrder\":2,\"active\":true,\"clearDefaultUnitPrice\":true}"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.defaultUnitPriceVnd").isEmpty());
 
     mockMvc
         .perform(

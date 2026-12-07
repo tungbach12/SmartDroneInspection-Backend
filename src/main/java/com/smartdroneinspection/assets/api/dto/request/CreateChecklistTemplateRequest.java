@@ -1,7 +1,9 @@
 package com.smartdroneinspection.assets.api.dto.request;
 
+import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
+import java.math.BigDecimal;
 import java.util.UUID;
 
 public record CreateChecklistTemplateRequest(
@@ -15,10 +17,23 @@ public record CreateChecklistTemplateRequest(
     @Size(max = 120) String referenceThreshold,
     Boolean safetyCritical,
     Integer sortOrder,
-    Boolean required) {
+    Boolean required,
+    @DecimalMin("0") BigDecimal defaultUnitPriceVnd) {
 
   public CreateChecklistTemplateRequest(
       String templateType, UUID categoryId, String label, Integer sortOrder, Boolean required) {
-    this(templateType, categoryId, null, label, null, null, null, null, null, sortOrder, required);
+    this(
+        templateType,
+        categoryId,
+        null,
+        label,
+        null,
+        null,
+        null,
+        null,
+        null,
+        sortOrder,
+        required,
+        null);
   }
 }
