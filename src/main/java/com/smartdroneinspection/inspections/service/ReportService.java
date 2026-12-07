@@ -1085,7 +1085,9 @@ public class ReportService {
               item.getFieldSessionId() == null ? null : item.getFieldSessionId().toString(),
               content,
               sourceVideoName,
-              item.getSourceTimestampSeconds()));
+              item.getSourceTimestampSeconds(),
+              item.getLatitude(),
+              item.getLongitude()));
     }
 
     return new ReportRenderPort.RenderContext(

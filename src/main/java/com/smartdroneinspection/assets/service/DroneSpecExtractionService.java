@@ -50,11 +50,11 @@ public class DroneSpecExtractionService {
           Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
   private static final Pattern REG_NO_PATTERN =
       Pattern.compile(
-          "(?:registration(?:\\s*(?:no|number|#))?|số\\s*(?:đăng\\s*ký|dk|hiệu))\\s*[:\\-]?\\s*([A-Z0-9Đđ][A-Z0-9\\-/]{2,31})",
+          "(?:registration(?:\\s*(?:no|number|#))?|certificate(?:\\s*(?:no|number|#))?|số\\s*(?:đăng\\s*ký|dk|hiệu)|số\\s*giấy\\s*(?:chứng\\s*nhận|phép))\\s*[:\\-]?\\s*([A-Z0-9Đđ][A-Z0-9\\-/]{2,31})",
           Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
   private static final Pattern EXPIRY_PATTERN =
       Pattern.compile(
-          "(?:expir(?:y|es|ation)(?:\\s*date)?|valid\\s*(?:until|to)|ngày\\s*hết\\s*hạn|hiệu\\s*lực\\s*đến)\\s*[:\\-]?\\s*(\\d{4}-\\d{2}-\\d{2}|\\d{1,2}[/-]\\d{1,2}[/-]\\d{4})",
+          "(?:expir(?:y|es|ation)(?:\\s*date)?|expires\\s*on|valid\\s*(?:until|to)|ngày\\s*hết\\s*hạn|có\\s*giá\\s*trị\\s*đến|hiệu\\s*lực\\s*đến)\\s*[:\\-]?\\s*(\\d{4}-\\d{2}-\\d{2}|\\d{1,2}[/-]\\d{1,2}[/-]\\d{4})",
           Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
   private static final Pattern MODEL_PATTERN =
       Pattern.compile(
@@ -110,32 +110,37 @@ public class DroneSpecExtractionService {
   public DroneSpecExtractionResponse extract(
       UUID inspectorId, MultipartFile file, String clientOcrText) {
     requireInspector(inspectorId);
-    ValidatedUpload upload = EvidenceUploadValidator.validate(file);
+    ValidatedUpload upload = EvidenceUploadValidator.validateExtractionDocument(file);
     boolean isPdf = ".pdf".equals(upload.extension());
+    boolean isDocx = ".docx".equals(upload.extension());
     List<String> notices = new ArrayList<>();
 
-    String pdfText = "";
+    String extractedDocText = "";
     byte[] visionImage = upload.content();
     String visionContentType = upload.contentType();
     if (isPdf) {
       PdfInspection pdf = inspectPdf(upload.content(), visionPort.isPresent());
-      pdfText = pdf.text();
+      extractedDocText = pdf.text();
       if (pdf.pageOnePng() != null) {
         visionImage = pdf.pageOnePng();
         visionContentType = "image/png";
       } else if (visionPort.isPresent()) {
         notices.add("Could not render PDF page for visual inspection; using embedded PDF text.");
       }
+    } else if (isDocx) {
+      extractedDocText = DocxTextExtractor.extractText(upload.content());
     }
 
     String filename = file != null ? file.getOriginalFilename() : null;
     String documentText =
-        !pdfText.isBlank() ? pdfText : (clientOcrText == null ? "" : clientOcrText.trim());
+        !extractedDocText.isBlank()
+            ? extractedDocText
+            : (clientOcrText == null ? "" : clientOcrText.trim());
     ExtractedSpecs textExtracted = parseTextSpecs(documentText);
 
     ExtractedSpecs visionExtracted = null;
     boolean visionSucceeded = false;
-    if (visionPort.isPresent() && !"application/pdf".equals(visionContentType)) {
+    if (visionPort.isPresent() && !isDocx && !"application/pdf".equals(visionContentType)) {
       try {
         visionExtracted = visionPort.get().extract(visionImage, visionContentType, documentText);
         visionSucceeded = true;
@@ -224,15 +229,31 @@ public class DroneSpecExtractionService {
     if (cameraSensor != null) suggestedFields.add("cameraSensor");
     if (!mergedFeatures.isEmpty()) suggestedFields.add("features");
 
-    if (visionPort.isEmpty() && !isPdf && suggestedFields.isEmpty()) {
+    if (visionPort.isEmpty() && !isPdf && !isDocx && suggestedFields.isEmpty()) {
       notices.add(
-          "Could not read clear text from this image automatically. Enable Vision AI (`COMPATIBLE_VISION_ENABLED=true`) or upload a clearer photo / PDF.");
+          "Could not read clear text from this image automatically. Enable Vision AI (`COMPATIBLE_VISION_ENABLED=true`) or upload a clearer photo / PDF / DOCX.");
+    }
+
+    List<String> validationWarnings = new ArrayList<>();
+    boolean documentExpired = expiry != null && !expiry.isAfter(LocalDate.now());
+    if (documentExpired) {
+      validationWarnings.add("DOCUMENT_EXPIRED");
+    }
+    if (preset.isPresent() && textExtracted.mtowKg() != null) {
+      BigDecimal presetMtow = preset.get().mtowKg();
+      if (presetMtow != null && presetMtow.signum() > 0) {
+        BigDecimal delta = textExtracted.mtowKg().subtract(presetMtow).abs();
+        if (delta.compareTo(presetMtow.multiply(new BigDecimal("0.30"))) > 0) {
+          validationWarnings.add("MTOW_MISMATCH_WITH_MODEL_PRESET");
+        }
+      }
     }
 
     String source =
         resolveSource(
             visionSucceeded,
             isPdf,
+            isDocx,
             !documentText.isBlank(),
             preset.isPresent(),
             suggestedFields.isEmpty());
@@ -254,7 +275,9 @@ public class DroneSpecExtractionService {
         source,
         preset.map(DronePresetResponse::model).orElse(null),
         List.copyOf(suggestedFields),
-        List.copyOf(notices));
+        List.copyOf(notices),
+        List.copyOf(validationWarnings),
+        documentExpired);
   }
 
   static ExtractedSpecs parseTextSpecs(String rawText) {
@@ -341,10 +364,17 @@ public class DroneSpecExtractionService {
   }
 
   private static String resolveSource(
-      boolean visionOk, boolean isPdf, boolean hasText, boolean hasPreset, boolean emptyResult) {
+      boolean visionOk,
+      boolean isPdf,
+      boolean isDocx,
+      boolean hasText,
+      boolean hasPreset,
+      boolean emptyResult) {
     if (emptyResult) return "NONE";
     if (visionOk && hasPreset) return "VISION_AND_PRESET";
     if (visionOk) return "VISION_AI";
+    if (isDocx && hasText && hasPreset) return "DOCX_TEXT_AND_PRESET";
+    if (isDocx && hasText) return "DOCX_TEXT";
     if (isPdf && hasText && hasPreset) return "PDF_TEXT_AND_PRESET";
     if (isPdf && hasText) return "PDF_TEXT";
     if (hasText && hasPreset) return "OCR_TEXT_AND_PRESET";

@@ -14,6 +14,8 @@ import com.smartdroneinspection.inspections.repository.FieldSessionRepository;
 import com.smartdroneinspection.inspections.repository.InspectionRepository;
 import com.smartdroneinspection.inspections.spi.InspectionReportAccess;
 import com.smartdroneinspection.inspections.spi.SmartDroneHubPort;
+import com.smartdroneinspection.shared.api.AirspaceZoneAdvisor;
+import com.smartdroneinspection.shared.api.PlatformOperationsPolicyPort;
 import com.smartdroneinspection.shared.auth.Roles;
 import com.smartdroneinspection.shared.exception.BusinessException;
 import com.smartdroneinspection.users.UserAccess;
@@ -24,8 +26,11 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -44,6 +49,29 @@ public class InspectionDroneHubService {
   private final EvidenceService evidenceService;
   private final FlightLogParser flightLogParser;
   private final InspectionReportAccess reportAccess;
+  private final FlightAirspaceMonitorService airspaceMonitor;
+  private final ConcurrentHashMap<UUID, ActiveHubStream> activeHubStreams =
+      new ConcurrentHashMap<>();
+  private AirspaceZoneAdvisor airspaceAdvisor;
+  private PlatformOperationsPolicyPort operationsPolicy;
+  private java.util.Optional<com.smartdroneinspection.shared.api.PlatformAuditPort> auditPort =
+      java.util.Optional.empty();
+
+  @Autowired
+  void setAuditPort(
+      java.util.Optional<com.smartdroneinspection.shared.api.PlatformAuditPort> auditPort) {
+    this.auditPort = auditPort != null ? auditPort : java.util.Optional.empty();
+  }
+
+  @Autowired
+  void setAirspacePolicyPorts(
+      ObjectProvider<AirspaceZoneAdvisor> airspaceAdvisorProvider,
+      ObjectProvider<PlatformOperationsPolicyPort> operationsPolicyProvider) {
+    this.airspaceAdvisor =
+        airspaceAdvisorProvider != null ? airspaceAdvisorProvider.getIfAvailable() : null;
+    this.operationsPolicy =
+        operationsPolicyProvider != null ? operationsPolicyProvider.getIfAvailable() : null;
+  }
 
   public InspectionDroneHubService(
       InspectionRepository inspections,
@@ -51,7 +79,7 @@ public class InspectionDroneHubService {
       AssetRepository assets,
       UserAccess userAccess,
       SmartDroneHubPort hub) {
-    this(inspections, sessions, assets, userAccess, hub, null, null, null, null);
+    this(inspections, sessions, assets, userAccess, hub, null, null, null, null, null);
   }
 
   public InspectionDroneHubService(
@@ -71,6 +99,30 @@ public class InspectionDroneHubService {
         evidenceService,
         flightLogParser,
         null,
+        null,
+        null);
+  }
+
+  public InspectionDroneHubService(
+      InspectionRepository inspections,
+      FieldSessionRepository sessions,
+      AssetRepository assets,
+      UserAccess userAccess,
+      SmartDroneHubPort hub,
+      EvidenceService evidenceService,
+      FlightLogParser flightLogParser,
+      FieldSessionFlightRepository flights,
+      InspectionReportAccess reportAccess) {
+    this(
+        inspections,
+        sessions,
+        assets,
+        userAccess,
+        hub,
+        evidenceService,
+        flightLogParser,
+        flights,
+        reportAccess,
         null);
   }
 
@@ -84,7 +136,8 @@ public class InspectionDroneHubService {
       EvidenceService evidenceService,
       FlightLogParser flightLogParser,
       FieldSessionFlightRepository flights,
-      InspectionReportAccess reportAccess) {
+      InspectionReportAccess reportAccess,
+      ObjectProvider<FlightAirspaceMonitorService> airspaceMonitorProvider) {
     this.inspections = inspections;
     this.sessions = sessions;
     this.assets = assets;
@@ -94,6 +147,8 @@ public class InspectionDroneHubService {
     this.flightLogParser = flightLogParser;
     this.flights = flights;
     this.reportAccess = reportAccess;
+    this.airspaceMonitor =
+        airspaceMonitorProvider != null ? airspaceMonitorProvider.getIfAvailable() : null;
   }
 
   @Transactional(readOnly = true)
@@ -182,6 +237,9 @@ public class InspectionDroneHubService {
   }
 
   private void clearHubSlotQuietly(UUID inspectionId, UUID slotId) {
+    if (slotId != null) {
+      activeHubStreams.remove(slotId);
+    }
     if (hub == null || slotId == null) {
       return;
     }
@@ -230,7 +288,9 @@ public class InspectionDroneHubService {
             asset.getLongitude(),
             Inspection.resolveInspectionItems(scope.inspection(), asset.getInspectionItems()),
             normalizeTelemetrySource(telemetrySource));
-    return hub.createMission(request);
+    SmartDroneHubPort.Mission mission = hub.createMission(request);
+    activeHubStreams.put(hubSlotId, new ActiveHubStream(inspectionId, Instant.now()));
+    return mission;
   }
 
   @Transactional(readOnly = true)
@@ -387,9 +447,36 @@ public class InspectionDroneHubService {
           note,
           serializedTrace);
       flights.saveAndFlush(target);
+      if (airspaceMonitor != null) {
+        airspaceMonitor.evaluateImportedFlightTrace(inspectionId, sessionId, target.getId(), trace);
+      }
+      recordFlightAudit(
+          actorId,
+          target.getId(),
+          "FLIGHT_LOG_IMPORTED",
+          "RECORDED",
+          "inspectionId=" + inspectionId + ",source=" + source);
       return toPersistedFlightReport(scope.session(), target);
     }
+    if (airspaceMonitor != null) {
+      airspaceMonitor.evaluateImportedFlightTrace(inspectionId, sessionId, null, trace);
+    }
+    recordFlightAudit(
+        actorId,
+        scope.session().getId(),
+        "FLIGHT_LOG_IMPORTED",
+        "RECORDED",
+        "inspectionId=" + inspectionId + ",source=" + source);
     return toPersistedFlightReport(scope.session());
+  }
+
+  private void recordFlightAudit(
+      UUID actorId, UUID entityId, String action, String outcome, String detail) {
+    if (auditPort.isPresent() && actorId != null && entityId != null) {
+      auditPort
+          .get()
+          .recordPlatformAction(actorId, "FLIGHT_LOG", entityId, action, outcome, detail);
+    }
   }
 
   @Transactional
@@ -514,7 +601,15 @@ public class InspectionDroneHubService {
           "Live telemetry is available only while the Inspector session is active.");
     }
     UUID hubSlotId = flightId != null ? flightId : sessionId;
-    return hub.missionTelemetry(inspectionId, hubSlotId);
+    SmartDroneHubPort.Telemetry raw = hub.missionTelemetry(inspectionId, hubSlotId);
+    if (raw != null
+        && !"MISSION_PLANNER_MAVLINK".equals(raw.telemetrySource())
+        && raw.connected()
+        && !"LANDED".equals(raw.missionState())
+        && !"ABORTED".equals(raw.missionState())) {
+      activeHubStreams.putIfAbsent(hubSlotId, new ActiveHubStream(inspectionId, Instant.now()));
+    }
+    return enrichTelemetry(raw);
   }
 
   @Transactional
@@ -534,6 +629,8 @@ public class InspectionDroneHubService {
           "FIELD_SESSION_NOT_IN_PROGRESS",
           "Live telemetry can only be completed while the Inspector session is active.");
     }
+    UUID hubSlotId = flightId != null ? flightId : sessionId;
+    activeHubStreams.remove(hubSlotId);
     return fetchAndPersistHubFlightReport(
         inspectionId, sessionId, flightId, session, Instant.now());
   }
@@ -1084,6 +1181,69 @@ public class InspectionDroneHubService {
   private static BusinessException failure(HttpStatus status, String code, String detail) {
     return new BusinessException(status, code, detail);
   }
+
+  @Scheduled(fixedDelay = 1000)
+  void relayActiveLegacyStreams() {
+    if (activeHubStreams.isEmpty() || hub == null || airspaceMonitor == null) {
+      return;
+    }
+    Instant cutoff = Instant.now().minus(Duration.ofMinutes(30));
+    activeHubStreams.forEach(
+        (slotId, stream) -> {
+          if (stream.startedAt().isBefore(cutoff)) {
+            activeHubStreams.remove(slotId);
+            return;
+          }
+          try {
+            SmartDroneHubPort.Telemetry telemetry =
+                hub.missionTelemetry(stream.inspectionId(), slotId);
+            if (telemetry == null) {
+              return;
+            }
+            if ("MISSION_PLANNER_MAVLINK".equals(telemetry.telemetrySource())) {
+              // Remote WebSocket sessions already push directly via
+              // TelemetryIngestWebSocketHandler.
+              activeHubStreams.remove(slotId);
+              return;
+            }
+            airspaceMonitor.onLiveTelemetry(telemetry);
+            if ("LANDED".equals(telemetry.missionState())
+                || "ABORTED".equals(telemetry.missionState())) {
+              activeHubStreams.remove(slotId);
+            }
+          } catch (RuntimeException ex) {
+            activeHubStreams.remove(slotId);
+          }
+        });
+  }
+
+  private SmartDroneHubPort.Telemetry enrichTelemetry(SmartDroneHubPort.Telemetry raw) {
+    if (raw == null) {
+      return null;
+    }
+    int bufferMeters =
+        airspaceMonitor != null
+            ? airspaceMonitor.resolveProximityBufferMeters()
+            : (operationsPolicy != null
+                ? operationsPolicy.getGeofenceProximityBufferMeters()
+                : PlatformOperationsPolicyPort.DEFAULT_GEOFENCE_PROXIMITY_BUFFER_METERS);
+    AirspaceZoneAdvisor.AirspaceProximityAssessment assessment = raw.airspaceProximity();
+    if (assessment == null
+        && raw.latitude() != null
+        && raw.longitude() != null
+        && airspaceAdvisor != null) {
+      assessment =
+          airspaceAdvisor.evaluateTelemetryPoint(raw.latitude(), raw.longitude(), bufferMeters);
+    }
+    if (assessment == raw.airspaceProximity()
+        && java.util.Objects.equals(raw.geofenceProximityBufferMeters(), bufferMeters)) {
+      return raw;
+    }
+    SmartDroneHubPort.Telemetry enriched = raw.withAirspaceContext(assessment, bufferMeters);
+    return enriched != null ? enriched : raw;
+  }
+
+  private record ActiveHubStream(UUID inspectionId, Instant startedAt) {}
 
   private record Scope(Inspection inspection, FieldSession session, ActiveUser actor) {}
 }

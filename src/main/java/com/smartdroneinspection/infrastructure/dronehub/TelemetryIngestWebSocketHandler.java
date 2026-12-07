@@ -101,12 +101,15 @@ class TelemetryIngestWebSocketHandler extends TextWebSocketHandler {
   private static TelemetryFrame parseFrame(JsonNode node) {
     return new TelemetryFrame(
         node.path("connected").asBoolean(true),
+        nullableText(node, "signalState"),
         nullableDouble(node, "latitude"),
         nullableDouble(node, "longitude"),
         nullableDouble(node, "altitudeMeters"),
         nullableDouble(node, "groundSpeedMps"),
         nullableDouble(node, "headingDeg"),
         nullableInt(node, "batteryPercent"),
+        nullableInt(node, "gpsFixType"),
+        nullableInt(node, "satellitesVisible"),
         nullableText(node, "flightMode"),
         nullableBoolean(node, "armed"),
         nullableInt(node, "currentWaypoint"));

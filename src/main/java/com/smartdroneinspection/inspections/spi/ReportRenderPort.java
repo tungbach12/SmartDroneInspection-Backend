@@ -128,7 +128,33 @@ public interface ReportRenderPort {
       String fieldSessionId,
       byte[] content,
       String sourceVideoFileName,
-      Double sourceTimestampSeconds) {
+      Double sourceTimestampSeconds,
+      java.math.BigDecimal latitude,
+      java.math.BigDecimal longitude) {
+    public EvidenceView(
+        String id,
+        String fileName,
+        String contentType,
+        String captureTime,
+        String componentLocation,
+        String fieldSessionId,
+        byte[] content,
+        String sourceVideoFileName,
+        Double sourceTimestampSeconds) {
+      this(
+          id,
+          fileName,
+          contentType,
+          captureTime,
+          componentLocation,
+          fieldSessionId,
+          content,
+          sourceVideoFileName,
+          sourceTimestampSeconds,
+          null,
+          null);
+    }
+
     public EvidenceView(
         String id,
         String fileName,
@@ -145,6 +171,8 @@ public interface ReportRenderPort {
           componentLocation,
           fieldSessionId,
           content,
+          null,
+          null,
           null,
           null);
     }

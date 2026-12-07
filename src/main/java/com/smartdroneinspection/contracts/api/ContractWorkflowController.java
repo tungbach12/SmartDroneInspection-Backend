@@ -428,20 +428,74 @@ public class ContractWorkflowController {
         workflow.recordOccurrencePayout(actorId(jwt), requestId, occurrenceId, request));
   }
 
+  public ApiResponse<FinanceHistoryPageResponse> customerFinanceHistory(
+      Jwt jwt, int page, int size) {
+    return ApiResponse.success(workflow.customerFinanceHistory(actorId(jwt), page, size));
+  }
+
   @GetMapping("/finance-history/customer")
   public ApiResponse<FinanceHistoryPageResponse> customerFinanceHistory(
       @AuthenticationPrincipal Jwt jwt,
       @RequestParam(defaultValue = "0") int page,
-      @RequestParam(defaultValue = "20") int size) {
-    return ApiResponse.success(workflow.customerFinanceHistory(actorId(jwt), page, size));
+      @RequestParam(defaultValue = "20") int size,
+      @RequestParam(required = false) String status,
+      @RequestParam(required = false) String kind,
+      @RequestParam(required = false) String method,
+      @RequestParam(required = false) String search,
+      @RequestParam(required = false)
+          @org.springframework.format.annotation.DateTimeFormat(
+              iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE)
+          java.time.LocalDate from,
+      @RequestParam(required = false)
+          @org.springframework.format.annotation.DateTimeFormat(
+              iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE)
+          java.time.LocalDate to) {
+    if (isBlank(status)
+        && isBlank(kind)
+        && isBlank(method)
+        && isBlank(search)
+        && from == null
+        && to == null) {
+      return customerFinanceHistory(jwt, page, size);
+    }
+    return ApiResponse.success(
+        workflow.customerFinanceHistory(
+            actorId(jwt), page, size, status, kind, method, search, from, to));
+  }
+
+  public ApiResponse<FinanceHistoryPageResponse> inspectorFinanceHistory(
+      Jwt jwt, int page, int size) {
+    return ApiResponse.success(workflow.inspectorFinanceHistory(actorId(jwt), page, size));
   }
 
   @GetMapping("/finance-history/inspector")
   public ApiResponse<FinanceHistoryPageResponse> inspectorFinanceHistory(
       @AuthenticationPrincipal Jwt jwt,
       @RequestParam(defaultValue = "0") int page,
-      @RequestParam(defaultValue = "20") int size) {
-    return ApiResponse.success(workflow.inspectorFinanceHistory(actorId(jwt), page, size));
+      @RequestParam(defaultValue = "20") int size,
+      @RequestParam(required = false) String status,
+      @RequestParam(required = false) String kind,
+      @RequestParam(required = false) String method,
+      @RequestParam(required = false) String search,
+      @RequestParam(required = false)
+          @org.springframework.format.annotation.DateTimeFormat(
+              iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE)
+          java.time.LocalDate from,
+      @RequestParam(required = false)
+          @org.springframework.format.annotation.DateTimeFormat(
+              iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE)
+          java.time.LocalDate to) {
+    if (isBlank(status)
+        && isBlank(kind)
+        && isBlank(method)
+        && isBlank(search)
+        && from == null
+        && to == null) {
+      return inspectorFinanceHistory(jwt, page, size);
+    }
+    return ApiResponse.success(
+        workflow.inspectorFinanceHistory(
+            actorId(jwt), page, size, status, kind, method, search, from, to));
   }
 
   @GetMapping("/finance-history/customer/{occurrenceId}")
@@ -456,16 +510,47 @@ public class ContractWorkflowController {
     return ApiResponse.success(workflow.inspectorFinanceHistoryDetail(actorId(jwt), occurrenceId));
   }
 
+  public ApiResponse<ManagerFinanceHistoryResponse> managerFinanceHistory(
+      Jwt jwt, int page, int size, String scope) {
+    if ("PAYOUTS".equalsIgnoreCase(scope) || "REVENUE".equalsIgnoreCase(scope)) {
+      return ApiResponse.success(workflow.managerFinanceHistory(actorId(jwt), page, size, scope));
+    }
+    return ApiResponse.success(workflow.managerFinanceHistory(actorId(jwt), page, size));
+  }
+
   @GetMapping("/finance-history/manager")
   public ApiResponse<ManagerFinanceHistoryResponse> managerFinanceHistory(
       @AuthenticationPrincipal Jwt jwt,
       @RequestParam(defaultValue = "0") int page,
       @RequestParam(defaultValue = "20") int size,
-      @RequestParam(defaultValue = "ALL") String scope) {
-    if ("PAYOUTS".equalsIgnoreCase(scope) || "REVENUE".equalsIgnoreCase(scope)) {
-      return ApiResponse.success(workflow.managerFinanceHistory(actorId(jwt), page, size, scope));
+      @RequestParam(defaultValue = "ALL") String scope,
+      @RequestParam(required = false) String status,
+      @RequestParam(required = false) String kind,
+      @RequestParam(required = false) String method,
+      @RequestParam(required = false) String search,
+      @RequestParam(required = false)
+          @org.springframework.format.annotation.DateTimeFormat(
+              iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE)
+          java.time.LocalDate from,
+      @RequestParam(required = false)
+          @org.springframework.format.annotation.DateTimeFormat(
+              iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE)
+          java.time.LocalDate to) {
+    if (isBlank(status)
+        && isBlank(kind)
+        && isBlank(method)
+        && isBlank(search)
+        && from == null
+        && to == null) {
+      return managerFinanceHistory(jwt, page, size, scope);
     }
-    return ApiResponse.success(workflow.managerFinanceHistory(actorId(jwt), page, size));
+    return ApiResponse.success(
+        workflow.managerFinanceHistory(
+            actorId(jwt), page, size, scope, status, kind, method, search, from, to));
+  }
+
+  private static boolean isBlank(String value) {
+    return value == null || value.isBlank();
   }
 
   @GetMapping("/finance-history/manager/{occurrenceId}")

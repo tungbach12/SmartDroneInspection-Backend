@@ -55,6 +55,15 @@ public class PlatformOperationsSettingsService implements PlatformOperationsPoli
         .orElse(DEFAULT_API_REQUEST_TIMEOUT_SECONDS);
   }
 
+  @Override
+  @Transactional(readOnly = true)
+  public int getGeofenceProximityBufferMeters() {
+    return repository
+        .findFirstByOrderByUpdatedAtDesc()
+        .map(PlatformOperationsSettings::getGeofenceProximityBufferMeters)
+        .orElse(DEFAULT_GEOFENCE_PROXIMITY_BUFFER_METERS);
+  }
+
   @Transactional(readOnly = true)
   public PlatformOperationsSettingsResponse getSettings(UUID actorId) {
     requireAdmin(actorId);
@@ -82,6 +91,21 @@ public class PlatformOperationsSettingsService implements PlatformOperationsPoli
       int assignmentAcceptanceTimeoutHours,
       Integer serviceRequestLeadDays,
       Integer apiRequestTimeoutSeconds) {
+    return updateSettings(
+        actorId,
+        assignmentAcceptanceTimeoutHours,
+        serviceRequestLeadDays,
+        apiRequestTimeoutSeconds,
+        null);
+  }
+
+  @Transactional
+  public PlatformOperationsSettingsResponse updateSettings(
+      UUID actorId,
+      int assignmentAcceptanceTimeoutHours,
+      Integer serviceRequestLeadDays,
+      Integer apiRequestTimeoutSeconds,
+      Integer geofenceProximityBufferMeters) {
     requireAdmin(actorId);
     PlatformOperationsSettings settings = repository.findFirstByOrderByUpdatedAtDesc().orElse(null);
     int resolvedLeadDays =
@@ -96,13 +120,27 @@ public class PlatformOperationsSettingsService implements PlatformOperationsPoli
             : settings != null
                 ? settings.getApiRequestTimeoutSeconds()
                 : DEFAULT_API_REQUEST_TIMEOUT_SECONDS;
+    int resolvedBufferMeters =
+        geofenceProximityBufferMeters != null
+            ? geofenceProximityBufferMeters
+            : settings != null
+                ? settings.getGeofenceProximityBufferMeters()
+                : DEFAULT_GEOFENCE_PROXIMITY_BUFFER_METERS;
     if (settings == null) {
       settings =
           new PlatformOperationsSettings(
-              assignmentAcceptanceTimeoutHours, resolvedLeadDays, resolvedTimeoutSeconds, actorId);
+              assignmentAcceptanceTimeoutHours,
+              resolvedLeadDays,
+              resolvedTimeoutSeconds,
+              resolvedBufferMeters,
+              actorId);
     } else {
       settings.updateSettings(
-          assignmentAcceptanceTimeoutHours, resolvedLeadDays, resolvedTimeoutSeconds, actorId);
+          assignmentAcceptanceTimeoutHours,
+          resolvedLeadDays,
+          resolvedTimeoutSeconds,
+          resolvedBufferMeters,
+          actorId);
     }
     return PlatformOperationsSettingsResponse.from(repository.saveAndFlush(settings));
   }

@@ -53,15 +53,19 @@ class RuntimePersistenceInventoryTest {
           "inspector_applications",
           "otp_challenges",
           "service_requests",
+          "service_request_assets",
           "service_request_messages",
           "service_request_message_attachments",
           "service_request_partner_messages",
           "service_request_partner_message_attachments",
           "service_request_quotes",
+          "service_request_quote_items",
           "service_request_occurrences",
           "service_invoices",
           "service_payments",
           "gateway_inbound_transactions",
+          "airspace_zones",
+          "flight_airspace_violations",
           "inspector_payouts",
           "service_refunds",
           "inspector_receivables",
@@ -103,15 +107,19 @@ class RuntimePersistenceInventoryTest {
           "notifications",
           "platform_ai_settings",
           "service_requests",
+          "service_request_assets",
           "service_request_messages",
           "service_request_message_attachments",
           "service_request_partner_messages",
           "service_request_partner_message_attachments",
           "service_request_quotes",
+          "service_request_quote_items",
           "service_request_occurrences",
           "service_invoices",
           "service_payments",
           "gateway_inbound_transactions",
+          "airspace_zones",
+          "flight_airspace_violations",
           "inspector_payouts",
           "service_refunds",
           "inspector_receivables",
@@ -159,8 +167,8 @@ class RuntimePersistenceInventoryTest {
             .stream()
             .collect(Collectors.toSet());
 
-    assertThat(TARGET_APPLICATION_TABLES).hasSize(53);
-    assertThat(RUNTIME_ENTITY_TABLES).hasSize(52);
+    assertThat(TARGET_APPLICATION_TABLES).hasSize(57);
+    assertThat(RUNTIME_ENTITY_TABLES).hasSize(56);
     assertThat(actualApplicationTables)
         .containsExactlyInAnyOrderElementsOf(TARGET_APPLICATION_TABLES);
     assertThat(normalized(mappedTableNames()))

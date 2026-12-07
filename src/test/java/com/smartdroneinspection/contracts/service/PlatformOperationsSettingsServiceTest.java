@@ -38,6 +38,7 @@ class PlatformOperationsSettingsServiceTest {
     assertThat(service.getAssignmentAcceptanceTimeoutHours()).isEqualTo(24);
     assertThat(service.getServiceRequestLeadDays()).isEqualTo(20);
     assertThat(service.getApiRequestTimeoutSeconds()).isEqualTo(120);
+    assertThat(service.getGeofenceProximityBufferMeters()).isEqualTo(50);
   }
 
   @Test
@@ -61,10 +62,11 @@ class PlatformOperationsSettingsServiceTest {
     when(repository.saveAndFlush(any(PlatformOperationsSettings.class)))
         .thenAnswer(inv -> inv.getArgument(0));
 
-    PlatformOperationsSettingsResponse updated = service.updateSettings(adminId, 48, 10, 240);
+    PlatformOperationsSettingsResponse updated = service.updateSettings(adminId, 48, 10, 240, 125);
     assertThat(updated.assignmentAcceptanceTimeoutHours()).isEqualTo(48);
     assertThat(updated.serviceRequestLeadDays()).isEqualTo(10);
     assertThat(updated.apiRequestTimeoutSeconds()).isEqualTo(240);
+    assertThat(updated.geofenceProximityBufferMeters()).isEqualTo(125);
     assertThat(updated.updatedByUserId()).isEqualTo(adminId);
   }
 

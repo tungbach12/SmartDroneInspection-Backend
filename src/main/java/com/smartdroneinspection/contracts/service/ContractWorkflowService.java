@@ -36,11 +36,13 @@ import com.smartdroneinspection.contracts.domain.InspectionFinanceSettings;
 import com.smartdroneinspection.contracts.domain.ServiceRefund;
 import com.smartdroneinspection.contracts.domain.ServiceRequest;
 import com.smartdroneinspection.contracts.domain.ServiceRequest.RequestType;
+import com.smartdroneinspection.contracts.domain.ServiceRequestAsset;
 import com.smartdroneinspection.contracts.domain.ServiceRequestMessage;
 import com.smartdroneinspection.contracts.domain.ServiceRequestMessageAttachment;
 import com.smartdroneinspection.contracts.domain.ServiceRequestOccurrence;
 import com.smartdroneinspection.contracts.domain.ServiceRequestOccurrence.OccurrencePaymentStatus;
 import com.smartdroneinspection.contracts.domain.ServiceRequestQuote;
+import com.smartdroneinspection.contracts.domain.ServiceRequestQuoteItem;
 import com.smartdroneinspection.contracts.events.ContractDepositSettledEvent;
 import com.smartdroneinspection.contracts.events.CustomerReportAcceptedEvent;
 import com.smartdroneinspection.contracts.events.InspectorPayoutSettledEvent;
@@ -57,15 +59,18 @@ import com.smartdroneinspection.contracts.gateway.SepayGateway;
 import com.smartdroneinspection.contracts.gateway.VnPayGateway;
 import com.smartdroneinspection.contracts.repository.InspectorReceivableRepository;
 import com.smartdroneinspection.contracts.repository.ServiceRefundRepository;
+import com.smartdroneinspection.contracts.repository.ServiceRequestAssetRepository;
 import com.smartdroneinspection.contracts.repository.ServiceRequestMessageAttachmentRepository;
 import com.smartdroneinspection.contracts.repository.ServiceRequestMessageRepository;
 import com.smartdroneinspection.contracts.repository.ServiceRequestOccurrenceRepository;
+import com.smartdroneinspection.contracts.repository.ServiceRequestQuoteItemRepository;
 import com.smartdroneinspection.contracts.repository.ServiceRequestQuoteRepository;
 import com.smartdroneinspection.contracts.repository.ServiceRequestRepository;
 import com.smartdroneinspection.inspections.spi.InspectionReportAccess;
 import com.smartdroneinspection.inspections.spi.Mf2InspectionAssignment;
 import com.smartdroneinspection.shared.api.InspectionPaymentGate;
 import com.smartdroneinspection.shared.api.InspectionReportAcceptancePort;
+import com.smartdroneinspection.shared.api.PlatformAuditPort;
 import com.smartdroneinspection.shared.api.PlatformOperationsPolicyPort;
 import com.smartdroneinspection.shared.auth.Roles;
 import com.smartdroneinspection.shared.exception.BusinessException;
@@ -144,6 +149,9 @@ public class ContractWorkflowService
   private Optional<ServiceRefundRepository> refundRepository = Optional.empty();
   private Optional<InspectorReceivableRepository> receivables = Optional.empty();
   private Optional<PlatformOperationsPolicyPort> operationsSettings = Optional.empty();
+  private Optional<PlatformAuditPort> auditPort = Optional.empty();
+  private Optional<ServiceRequestAssetRepository> requestAssets = Optional.empty();
+  private Optional<ServiceRequestQuoteItemRepository> quoteItems = Optional.empty();
   private PaymentDueProperties paymentDueProperties = new PaymentDueProperties();
 
   @Autowired
@@ -236,6 +244,21 @@ public class ContractWorkflowService
   @Autowired
   void setOperationsSettings(Optional<PlatformOperationsPolicyPort> operationsSettings) {
     this.operationsSettings = operationsSettings != null ? operationsSettings : Optional.empty();
+  }
+
+  @Autowired
+  void setAuditPort(Optional<PlatformAuditPort> auditPort) {
+    this.auditPort = auditPort != null ? auditPort : Optional.empty();
+  }
+
+  @Autowired
+  void setRequestAssets(Optional<ServiceRequestAssetRepository> requestAssets) {
+    this.requestAssets = requestAssets != null ? requestAssets : Optional.empty();
+  }
+
+  @Autowired
+  void setQuoteItems(Optional<ServiceRequestQuoteItemRepository> quoteItems) {
+    this.quoteItems = quoteItems != null ? quoteItems : Optional.empty();
   }
 
   @Autowired
@@ -373,30 +396,49 @@ public class ContractWorkflowService
   public ServiceRequestResponse create(UUID actorId, CreateServiceRequest input) {
     UserAccess.ActiveUser actor = requireActor(actorId, Mf2ActorPolicy.ActorKind.CUSTOMER);
     UUID sourceInspectionId = input.sourceInspectionId();
-    Asset asset =
-        (sourceInspectionId == null
-                ? assets.findByIdAndOwnerCustomerId(input.assetId(), actor.ownerCustomerId())
-                : assets.findWithLockByIdAndOwnerCustomerId(
-                    input.assetId(), actor.ownerCustomerId()))
-            .filter(value -> value.getStatus() != AssetStatus.RETIRED)
-            .orElseThrow(() -> failure(HttpStatus.NOT_FOUND, "ASSET_NOT_FOUND", "Asset not found"));
-    if (sourceInspectionId != null) {
-      assignment.validateReinspectionSource(
-          actor.ownerCustomerId(), asset.getId(), sourceInspectionId);
+    List<UUID> targetAssetIds = input.resolvedAssetIds();
+    if (targetAssetIds.isEmpty()) {
+      throw failure(HttpStatus.BAD_REQUEST, "REQUEST_INVALID", "At least one asset is required");
     }
-    if (requests.existsActiveRequestForAsset(
-        actor.ownerCustomerId(), asset.getId(), sourceInspectionId == null, sourceInspectionId)) {
+    if (sourceInspectionId != null && targetAssetIds.size() > 1) {
+      throw failure(
+          HttpStatus.BAD_REQUEST,
+          "REQUEST_INVALID",
+          "Re-inspection requests must target a single asset");
+    }
+    List<Asset> selectedAssets = new java.util.ArrayList<>(targetAssetIds.size());
+    for (UUID targetAssetId : targetAssetIds) {
+      Asset candidateAsset =
+          (sourceInspectionId == null
+                  ? assets.findByIdAndOwnerCustomerId(targetAssetId, actor.ownerCustomerId())
+                  : assets.findWithLockByIdAndOwnerCustomerId(
+                      targetAssetId, actor.ownerCustomerId()))
+              .filter(value -> value.getStatus() != AssetStatus.RETIRED)
+              .orElseThrow(
+                  () -> failure(HttpStatus.NOT_FOUND, "ASSET_NOT_FOUND", "Asset not found"));
       if (sourceInspectionId != null) {
+        assignment.validateReinspectionSource(
+            actor.ownerCustomerId(), candidateAsset.getId(), sourceInspectionId);
+      }
+      if (requests.existsActiveRequestForAsset(
+          actor.ownerCustomerId(),
+          candidateAsset.getId(),
+          sourceInspectionId == null,
+          sourceInspectionId)) {
+        if (sourceInspectionId != null) {
+          throw failure(
+              HttpStatus.CONFLICT,
+              "REINSPECTION_ALREADY_OPEN",
+              "An active re-inspection request already exists for this source inspection");
+        }
         throw failure(
             HttpStatus.CONFLICT,
-            "REINSPECTION_ALREADY_OPEN",
-            "An active re-inspection request already exists for this source inspection");
+            "DUPLICATE_ACTIVE_REQUEST",
+            "This asset already has an active service request in progress");
       }
-      throw failure(
-          HttpStatus.CONFLICT,
-          "DUPLICATE_ACTIVE_REQUEST",
-          "This asset already has an active service request in progress");
+      selectedAssets.add(candidateAsset);
     }
+    Asset asset = selectedAssets.getFirst();
     LocalTime start = input.windowStart() == null ? LocalTime.of(8, 0) : input.windowStart();
     LocalTime end = input.windowEnd() == null ? LocalTime.of(17, 0) : input.windowEnd();
     ZoneId customerZone;
@@ -464,7 +506,11 @@ public class ContractWorkflowService
               : input.recurrenceInterval() != null && input.recurrenceInterval() == 1
                   ? "Monthly inspection"
                   : "Every " + input.recurrenceInterval() + "-month inspection";
-      description = asset.getName() + " · " + cadence;
+      String assetLabel =
+          selectedAssets.size() > 1
+              ? asset.getName() + " (+" + (selectedAssets.size() - 1) + ")"
+              : asset.getName();
+      description = assetLabel + " · " + cadence;
     }
 
     ServiceRequest request;
@@ -491,6 +537,14 @@ public class ContractWorkflowService
     }
     request.markCustomerOwned(actor.id());
     ServiceRequest saved = requests.saveAndFlush(request);
+    if (requestAssets != null && requestAssets.isPresent()) {
+      List<ServiceRequestAsset> links = new java.util.ArrayList<>(selectedAssets.size());
+      for (int i = 0; i < selectedAssets.size(); i++) {
+        links.add(new ServiceRequestAsset(saved.getId(), selectedAssets.get(i).getId(), i));
+      }
+      requestAssets.get().saveAll(links);
+      requestAssets.get().flush();
+    }
     if (events != null) {
       events.publishEvent(
           new ServiceRequestCreatedEvent(
@@ -1185,8 +1239,10 @@ public class ContractWorkflowService
     } catch (IllegalArgumentException | IllegalStateException | ArithmeticException exception) {
       throw failure(HttpStatus.BAD_REQUEST, "QUOTE_INVALID", exception.getMessage());
     }
-    if (input.inspectionItems() != null) {
-      request.setInspectionItems(input.inspectionItems());
+    syncQuoteLineItems(quote, input.lineItems());
+    List<String> resolvedItems = input.resolvedInspectionItems();
+    if (resolvedItems != null) {
+      request.setInspectionItems(resolvedItems);
     }
     requests.saveAndFlush(request);
     recordQuoteAudit(manager, request, quote, previousPrice, previousStatus);
@@ -1510,9 +1566,11 @@ public class ContractWorkflowService
         input.plannedEndAt());
     List<String> acceptedFeatures = stringList(acceptedSnapshot.get("requiredDroneFeatureCodes"));
     partners.validateRequiredDroneFeatureCodes(acceptedFeatures);
+    UUID dispatchAssetId =
+        occurrence.getAssetId() != null ? occurrence.getAssetId() : request.getAssetId();
     Asset dispatchAsset =
         assets
-            .findByIdAndOwnerCustomerId(request.getAssetId(), request.getOwnerCustomerId())
+            .findByIdAndOwnerCustomerId(dispatchAssetId, request.getOwnerCustomerId())
             .filter(value -> value.getStatus() != AssetStatus.RETIRED)
             .orElseThrow(() -> failure(HttpStatus.NOT_FOUND, "ASSET_NOT_FOUND", "Asset not found"));
     if (input.inspectorId() == null || input.droneId() == null) {
@@ -1572,7 +1630,7 @@ public class ContractWorkflowService
       inspectionId =
           assignment.assign(
               request.getOwnerCustomerId(),
-              request.getAssetId(),
+              dispatchAssetId,
               input.inspectorId(),
               input.droneId(),
               input.plannedStartAt(),
@@ -1584,7 +1642,7 @@ public class ContractWorkflowService
       inspectionId =
           assignment.assign(
               request.getOwnerCustomerId(),
-              request.getAssetId(),
+              dispatchAssetId,
               input.inspectorId(),
               input.droneId(),
               input.plannedStartAt(),
@@ -1595,7 +1653,7 @@ public class ContractWorkflowService
       inspectionId =
           assignment.assign(
               request.getOwnerCustomerId(),
-              request.getAssetId(),
+              dispatchAssetId,
               input.inspectorId(),
               input.droneId(),
               input.plannedStartAt(),
@@ -1849,7 +1907,24 @@ public class ContractWorkflowService
   }
 
   private void publishPaymentSettled(ServiceRequestOccurrence occurrence) {
-    if (events == null || occurrence == null || occurrence.getId() == null) {
+    if (occurrence == null || occurrence.getId() == null) {
+      return;
+    }
+    UUID customerUserId =
+        requests != null && occurrence.getRequestId() != null
+            ? requests
+                .findById(occurrence.getRequestId())
+                .map(ServiceRequest::getOwnerCustomerId)
+                .orElse(null)
+            : null;
+    recordFinanceAudit(
+        customerUserId,
+        "SERVICE_OCCURRENCE",
+        occurrence.getId(),
+        "PAYMENT_SETTLED",
+        "PAID",
+        "method=" + occurrence.getPaymentMethod() + ",amount=" + occurrence.getTotalPrice());
+    if (events == null) {
       return;
     }
     events.publishEvent(
@@ -1911,6 +1986,13 @@ public class ContractWorkflowService
               refund.getReason(),
               Instant.now()));
     }
+    recordFinanceAudit(
+        manager.id(),
+        "SERVICE_OCCURRENCE",
+        occurrence.getId(),
+        "REFUND_INITIATED",
+        "PENDING",
+        "amount=" + refund.getAmount() + ",ref=" + refund.getRequestReference());
     return toResponse(request);
   }
 
@@ -1960,6 +2042,13 @@ public class ContractWorkflowService
               null,
               Instant.now()));
     }
+    recordFinanceAudit(
+        manager.id(),
+        "SERVICE_OCCURRENCE",
+        occurrence.getId(),
+        "REFUND_COMPLETED",
+        "REFUNDED",
+        "ref=" + input.externalReference());
     return toResponse(request);
   }
 
@@ -2201,6 +2290,13 @@ public class ContractWorkflowService
               false,
               Instant.now()));
     }
+    recordFinanceAudit(
+        manager.id(),
+        "SERVICE_OCCURRENCE",
+        occurrence.getId(),
+        "PAYOUT_SETTLED",
+        "PAID",
+        "amount=" + occurrence.getRemainingInspectorNetPayout() + ",ref=" + normalizedPayoutRef);
     return toResponse(request);
   }
 
@@ -2209,15 +2305,17 @@ public class ContractWorkflowService
   public OccurrenceFinanceResponse getOccurrenceFinance(
       UUID actorId, UUID requestId, UUID occurrenceId) {
     UserAccess.ActiveUser actor = requireActor(actorId, null);
-    ServiceRequest request =
-        actorPolicy.actorKind(actor.roles()) == Mf2ActorPolicy.ActorKind.INSPECTOR
-            ? requests
-                .findById(requestId)
-                .orElseThrow(
-                    () ->
-                        failure(HttpStatus.NOT_FOUND, REQUEST_NOT_FOUND, REQUEST_NOT_FOUND_DETAIL))
-            : requireRequestForActor(actor, requestId);
-    if (actor.hasRole(Roles.MANAGER)) {
+    ServiceRequest request;
+    if (actor.hasRole(Roles.INSPECTOR) || actor.hasRole(Roles.ADMIN)) {
+      request =
+          requests
+              .findById(requestId)
+              .orElseThrow(
+                  () -> failure(HttpStatus.NOT_FOUND, REQUEST_NOT_FOUND, REQUEST_NOT_FOUND_DETAIL));
+    } else {
+      request = requireRequestForActor(actor, requestId);
+    }
+    if (actor.hasRole(Roles.MANAGER) && !actor.hasRole(Roles.ADMIN)) {
       requireAssignedManager(request, actor);
     }
     ServiceRequestOccurrence occurrence =
@@ -2232,7 +2330,7 @@ public class ContractWorkflowService
         occurrence.getInspectorId() != null
             ? users.findInspectorPayoutBankDetails(occurrence.getInspectorId()).orElse(null)
             : null;
-    if (actor.hasRole(Roles.MANAGER)) {
+    if (actor.hasRole(Roles.MANAGER) || actor.hasRole(Roles.ADMIN)) {
       return OccurrenceFinanceResponse.forManager(occurrence, requireReceivables(), bankDetails);
     }
     if (actor.hasRole(Roles.CUSTOMER)
@@ -2249,17 +2347,56 @@ public class ContractWorkflowService
   @Transactional(readOnly = true)
   public FinanceHistoryPageResponse customerFinanceHistory(UUID actorId, int page, int size) {
     UserAccess.ActiveUser actor = requireActor(actorId, Mf2ActorPolicy.ActorKind.CUSTOMER);
-    return financeHistoryPage(actor, page, size, true);
+    return financeHistoryPage(actor, page, size, true, null, null, null, null, null, null);
+  }
+
+  @Transactional(readOnly = true)
+  public FinanceHistoryPageResponse customerFinanceHistory(
+      UUID actorId,
+      int page,
+      int size,
+      String status,
+      String kind,
+      String method,
+      String search,
+      LocalDate from,
+      LocalDate to) {
+    UserAccess.ActiveUser actor = requireActor(actorId, Mf2ActorPolicy.ActorKind.CUSTOMER);
+    return financeHistoryPage(actor, page, size, true, status, kind, method, search, from, to);
   }
 
   @Transactional(readOnly = true)
   public FinanceHistoryPageResponse inspectorFinanceHistory(UUID actorId, int page, int size) {
     UserAccess.ActiveUser actor = requireActor(actorId, Mf2ActorPolicy.ActorKind.INSPECTOR);
-    return financeHistoryPage(actor, page, size, false);
+    return financeHistoryPage(actor, page, size, false, null, null, null, null, null, null);
+  }
+
+  @Transactional(readOnly = true)
+  public FinanceHistoryPageResponse inspectorFinanceHistory(
+      UUID actorId,
+      int page,
+      int size,
+      String status,
+      String kind,
+      String method,
+      String search,
+      LocalDate from,
+      LocalDate to) {
+    UserAccess.ActiveUser actor = requireActor(actorId, Mf2ActorPolicy.ActorKind.INSPECTOR);
+    return financeHistoryPage(actor, page, size, false, status, kind, method, search, from, to);
   }
 
   private FinanceHistoryPageResponse financeHistoryPage(
-      UserAccess.ActiveUser actor, int page, int size, boolean customer) {
+      UserAccess.ActiveUser actor,
+      int page,
+      int size,
+      boolean customer,
+      String statusFilter,
+      String kindFilter,
+      String methodFilter,
+      String searchFilter,
+      LocalDate from,
+      LocalDate to) {
     if (page < 0 || size < 1 || size > 100) {
       throw failure(
           HttpStatus.BAD_REQUEST, "INVALID_PAGE", "Page must be nonnegative and size 1-100");
@@ -2271,59 +2408,140 @@ public class ContractWorkflowService
             : occurrences.pagePaidByInspector(actor.id(), pageable);
     List<FinanceHistoryItemResponse> content =
         result.getContent().stream()
-            .map(
-                occurrence -> {
-                  ServiceRequest request =
-                      requests.findById(occurrence.getRequestId()).orElse(null);
-                  UUID assetId = request != null ? request.getAssetId() : null;
-                  String assetName =
-                      assetId != null
-                          ? assets.findById(assetId).map(Asset::getName).orElse(null)
-                          : null;
-                  UUID counterpartyId =
-                      customer ? occurrence.getInspectorId() : actor.ownerCustomerId();
-                  String counterpartyName =
-                      counterpartyId != null
-                          ? users
-                              .findActiveUser(counterpartyId)
-                              .map(UserAccess.ActiveUser::fullName)
-                              .orElse(null)
-                          : null;
-                  if (!customer && request != null) {
-                    counterpartyId = request.getOwnerCustomerId();
-                    counterpartyName =
-                        users
-                            .findActiveUser(counterpartyId)
-                            .map(UserAccess.ActiveUser::fullName)
-                            .orElse(null);
-                  }
-                  return customer
-                      ? FinanceHistoryItemResponse.customer(
-                          occurrence,
-                          request != null ? request.getDescription() : null,
-                          assetId,
-                          assetName,
-                          counterpartyId,
-                          counterpartyName)
-                      : FinanceHistoryItemResponse.inspector(
-                          occurrence,
-                          request != null ? request.getDescription() : null,
-                          assetId,
-                          assetName,
-                          counterpartyId,
-                          counterpartyName);
-                })
+            .map(occurrence -> mapFinanceHistoryItem(occurrence, actor, customer))
+            .filter(
+                item ->
+                    matchesFinanceFilter(
+                        item.status(),
+                        customer ? "SETTLEMENT" : "PAYOUT",
+                        item.paymentMethod(),
+                        item.confirmedAt(),
+                        item.assetName(),
+                        item.counterpartyName(),
+                        item.requestDescription(),
+                        item.reference(),
+                        statusFilter,
+                        kindFilter,
+                        methodFilter,
+                        searchFilter,
+                        from,
+                        to))
             .toList();
     List<ContractDepositHistoryItemResponse> contractDeposits =
         customer && requests != null
             ? buildContractDepositHistoryItems(
-                requests.findByOwnerCustomerIdAndDepositStatusOrderByDepositConfirmedAtDesc(
-                    actor.ownerCustomerId(), ServiceRequest.DepositStatus.PAID),
-                new HashMap<>(),
-                ignored -> actor.fullName())
+                    requests
+                        .findByOwnerCustomerIdAndDepositStatusOrderByDepositConfirmedAtDesc(
+                            actor.ownerCustomerId(), ServiceRequest.DepositStatus.PAID)
+                        .stream()
+                        .toList(),
+                    new HashMap<>(),
+                    ignored -> actor.fullName())
+                .stream()
+                .filter(
+                    dep ->
+                        matchesFinanceFilter(
+                            "PAID",
+                            "DEPOSIT",
+                            dep.depositMethod(),
+                            dep.confirmedAt(),
+                            dep.assetName(),
+                            dep.customerName(),
+                            dep.requestDescription(),
+                            dep.reference(),
+                            statusFilter,
+                            kindFilter,
+                            methodFilter,
+                            searchFilter,
+                            from,
+                            to))
+                .toList()
             : List.of();
+    List<FinanceHistoryItemResponse> pendingItems =
+        customer
+            ? buildPendingCustomerFinanceItems(
+                actor, statusFilter, kindFilter, methodFilter, searchFilter, from, to)
+            : List.of();
+    long effectiveTotal =
+        hasAnyFinanceFilter(statusFilter, kindFilter, methodFilter, searchFilter, from, to)
+            ? content.size()
+            : result.getTotalElements();
     return FinanceHistoryPageResponse.of(
-        content, result.getTotalElements(), page, size, contractDeposits);
+        content, effectiveTotal, page, size, contractDeposits, pendingItems);
+  }
+
+  private FinanceHistoryItemResponse mapFinanceHistoryItem(
+      ServiceRequestOccurrence occurrence, UserAccess.ActiveUser actor, boolean customer) {
+    ServiceRequest request = requests.findById(occurrence.getRequestId()).orElse(null);
+    UUID assetId =
+        occurrence.getAssetId() != null
+            ? occurrence.getAssetId()
+            : (request != null ? request.getAssetId() : null);
+    String assetName =
+        assetId != null ? assets.findById(assetId).map(Asset::getName).orElse(null) : null;
+    UUID counterpartyId = customer ? occurrence.getInspectorId() : actor.ownerCustomerId();
+    String counterpartyName =
+        counterpartyId != null
+            ? users.findActiveUser(counterpartyId).map(UserAccess.ActiveUser::fullName).orElse(null)
+            : null;
+    if (!customer && request != null) {
+      counterpartyId = request.getOwnerCustomerId();
+      counterpartyName =
+          users.findActiveUser(counterpartyId).map(UserAccess.ActiveUser::fullName).orElse(null);
+    }
+    return customer
+        ? FinanceHistoryItemResponse.customer(
+            occurrence,
+            request != null ? request.getDescription() : null,
+            assetId,
+            assetName,
+            counterpartyId,
+            counterpartyName)
+        : FinanceHistoryItemResponse.inspector(
+            occurrence,
+            request != null ? request.getDescription() : null,
+            assetId,
+            assetName,
+            counterpartyId,
+            counterpartyName);
+  }
+
+  private List<FinanceHistoryItemResponse> buildPendingCustomerFinanceItems(
+      UserAccess.ActiveUser actor,
+      String statusFilter,
+      String kindFilter,
+      String methodFilter,
+      String searchFilter,
+      LocalDate from,
+      LocalDate to) {
+    if (occurrences == null) {
+      return List.of();
+    }
+    List<ServiceRequestOccurrence> pending =
+        occurrences.findPendingOrDueByCustomer(actor.ownerCustomerId());
+    if (pending == null || pending.isEmpty()) {
+      return List.of();
+    }
+    return pending.stream()
+        .map(occ -> mapFinanceHistoryItem(occ, actor, true))
+        .filter(
+            item ->
+                matchesFinanceFilter(
+                    item.status(),
+                    "SETTLEMENT",
+                    item.paymentMethod(),
+                    item.confirmedAt(),
+                    item.assetName(),
+                    item.counterpartyName(),
+                    item.requestDescription(),
+                    item.reference(),
+                    statusFilter,
+                    kindFilter,
+                    methodFilter,
+                    searchFilter,
+                    from,
+                    to))
+        .toList();
   }
 
   private List<ContractDepositHistoryItemResponse> buildContractDepositHistoryItems(
@@ -2374,10 +2592,11 @@ public class ContractWorkflowService
         return (int) activeCount;
       }
     }
+    int buildingCount = Math.max(1, resolveRequestAssetIds(request).size());
     if (request.getRequestType() == RequestType.RECURRING && request.getOccurrenceCount() != null) {
-      return Math.max(1, request.getOccurrenceCount());
+      return Math.max(1, request.getOccurrenceCount()) * buildingCount;
     }
-    return 1;
+    return buildingCount;
   }
 
   @Transactional(readOnly = true)
@@ -2411,13 +2630,30 @@ public class ContractWorkflowService
   }
 
   /**
-   * Manager view scoped by {@code REVENUE} (customer paid occurrences) or {@code PAYOUTS}
-   * (occurrences whose payout is eligible/settled or customer-paid).
+   * Platform-wide settled financial overview and paginated transaction log for Managers or Admins.
    */
   @Transactional(readOnly = true)
   public ManagerFinanceHistoryResponse managerFinanceHistory(
       UUID actorId, int page, int size, String scope) {
-    requireActor(actorId, Mf2ActorPolicy.ActorKind.MANAGER);
+    return managerFinanceHistory(actorId, page, size, scope, null, null, null, null, null, null);
+  }
+
+  @Transactional(readOnly = true)
+  public ManagerFinanceHistoryResponse managerFinanceHistory(
+      UUID actorId,
+      int page,
+      int size,
+      String scope,
+      String statusFilter,
+      String kindFilter,
+      String methodFilter,
+      String searchFilter,
+      LocalDate from,
+      LocalDate to) {
+    UserAccess.ActiveUser actor = requireActor(actorId, null);
+    if (!actor.hasRole(Roles.MANAGER) && !actor.hasRole(Roles.ADMIN)) {
+      throw forbidden();
+    }
     if (page < 0 || size < 1 || size > 100) {
       throw failure(
           HttpStatus.BAD_REQUEST, "INVALID_PAGE", "Page must be nonnegative and size 1-100");
@@ -2439,14 +2675,17 @@ public class ContractWorkflowService
     Map<UUID, Optional<UserAccess.ActiveUser>> customerCache = new HashMap<>();
     Map<UUID, String> inspectorNameCache = new HashMap<>();
 
-    List<ManagerFinanceHistoryResponse.ManagerFinanceHistoryItem> content =
+    List<ManagerFinanceHistoryResponse.ManagerFinanceHistoryItem> mappedContent =
         pageResult.getContent().stream()
             .map(
                 occurrence -> {
                   ServiceRequest request =
                       requestCache.computeIfAbsent(
                           occurrence.getRequestId(), id -> requests.findById(id).orElse(null));
-                  UUID assetId = request != null ? request.getAssetId() : null;
+                  UUID assetId =
+                      occurrence.getAssetId() != null
+                          ? occurrence.getAssetId()
+                          : (request != null ? request.getAssetId() : null);
                   String assetName =
                       assetId != null
                           ? assetNameCache.computeIfAbsent(
@@ -2482,25 +2721,65 @@ public class ContractWorkflowService
                 })
             .toList();
 
+    List<ManagerFinanceHistoryResponse.ManagerFinanceHistoryItem> content =
+        mappedContent.stream()
+            .filter(
+                item ->
+                    matchesFinanceFilter(
+                        payoutsScope ? item.payoutStatus() : item.paymentStatus(),
+                        payoutsScope ? "PAYOUT" : "SETTLEMENT",
+                        item.paymentMethod(),
+                        payoutsScope ? item.payoutRecordedAt() : item.paymentConfirmedAt(),
+                        item.assetName(),
+                        item.customerName(),
+                        item.inspectorName(),
+                        item.paymentReference(),
+                        statusFilter,
+                        kindFilter,
+                        methodFilter,
+                        searchFilter,
+                        from,
+                        to))
+            .toList();
+
     Map<UUID, String> customerAvatarUrls = new HashMap<>();
     List<ContractDepositHistoryItemResponse> contractDeposits = List.of();
     if (!payoutsScope) {
       if (requests != null) {
         contractDeposits =
             buildContractDepositHistoryItems(
-                requests.findByDepositStatusOrderByDepositConfirmedAtDesc(
-                    ServiceRequest.DepositStatus.PAID),
-                assetNameCache,
-                req -> {
-                  UUID customerId = req.getOwnerCustomerId();
-                  UserAccess.ActiveUser customer =
-                      customerId != null
-                          ? customerCache
-                              .computeIfAbsent(customerId, users::findActiveUser)
-                              .orElse(null)
-                          : null;
-                  return customer != null ? customer.fullName() : null;
-                });
+                    requests.findByDepositStatusOrderByDepositConfirmedAtDesc(
+                        ServiceRequest.DepositStatus.PAID),
+                    assetNameCache,
+                    req -> {
+                      UUID customerId = req.getOwnerCustomerId();
+                      UserAccess.ActiveUser customer =
+                          customerId != null
+                              ? customerCache
+                                  .computeIfAbsent(customerId, users::findActiveUser)
+                                  .orElse(null)
+                              : null;
+                      return customer != null ? customer.fullName() : null;
+                    })
+                .stream()
+                .filter(
+                    dep ->
+                        matchesFinanceFilter(
+                            "PAID",
+                            "DEPOSIT",
+                            dep.depositMethod(),
+                            dep.confirmedAt(),
+                            dep.assetName(),
+                            dep.customerName(),
+                            dep.requestDescription(),
+                            dep.reference(),
+                            statusFilter,
+                            kindFilter,
+                            methodFilter,
+                            searchFilter,
+                            from,
+                            to))
+                .toList();
       }
       customerCache.forEach(
           (id, customer) ->
@@ -2511,20 +2790,21 @@ public class ContractWorkflowService
     }
     ManagerFinanceHistoryResponse.ManagerFinanceSummary summary =
         ManagerFinanceHistoryResponse.summarize(allRecords, contractDeposits);
+    long effectiveTotal =
+        hasAnyFinanceFilter(statusFilter, kindFilter, methodFilter, searchFilter, from, to)
+            ? content.size()
+            : pageResult.getTotalElements();
     return new ManagerFinanceHistoryResponse(
-        summary,
-        content,
-        customerAvatarUrls,
-        pageResult.getTotalElements(),
-        page,
-        size,
-        contractDeposits);
+        summary, content, customerAvatarUrls, effectiveTotal, page, size, contractDeposits);
   }
 
-  /** Manager financial breakdown detail for a single revenue-paid or payout-eligible occurrence. */
+  /** Manager or Admin read-only financial breakdown detail for a single occurrence. */
   @Transactional(readOnly = true)
   public OccurrenceFinanceResponse managerFinanceHistoryDetail(UUID actorId, UUID occurrenceId) {
-    requireActor(actorId, Mf2ActorPolicy.ActorKind.MANAGER);
+    UserAccess.ActiveUser actor = requireActor(actorId, null);
+    if (!actor.hasRole(Roles.MANAGER) && !actor.hasRole(Roles.ADMIN)) {
+      throw forbidden();
+    }
     ServiceRequestOccurrence occurrence =
         occurrences
             .findFinanceHistoryByIdForManager(occurrenceId)
@@ -2967,12 +3247,14 @@ public class ContractWorkflowService
       }
     }
     if (totalContractAmount.signum() <= 0 && quote != null && quote.getEffectivePrice() != null) {
+      int buildingCount = Math.max(1, resolveRequestAssetIds(request).size());
       int activeCount =
           requestOccurrences.isEmpty()
               ? (request.getRequestType() == RequestType.RECURRING
-                      && request.getOccurrenceCount() != null
-                  ? request.getOccurrenceCount()
-                  : 1)
+                          && request.getOccurrenceCount() != null
+                      ? request.getOccurrenceCount()
+                      : 1)
+                  * buildingCount
               : (int)
                   requestOccurrences.stream()
                       .filter(
@@ -3026,7 +3308,17 @@ public class ContractWorkflowService
   }
 
   private void publishContractDepositSettled(ServiceRequest request) {
-    if (events == null || request == null || request.getId() == null) {
+    if (request == null || request.getId() == null) {
+      return;
+    }
+    recordFinanceAudit(
+        request.getOwnerCustomerId(),
+        "SERVICE_REQUEST",
+        request.getId(),
+        "DEPOSIT_SETTLED",
+        "PAID",
+        "method=" + request.getDepositMethod() + ",amount=" + request.getDepositAmount());
+    if (events == null) {
       return;
     }
     events.publishEvent(
@@ -3040,6 +3332,96 @@ public class ContractWorkflowService
             request.getDepositMethod(),
             request.getDepositReference(),
             Instant.now()));
+  }
+
+  private void recordFinanceAudit(
+      UUID actorId,
+      String aggregateType,
+      UUID aggregateId,
+      String action,
+      String outcome,
+      String detail) {
+    if (auditPort != null && auditPort.isPresent() && aggregateId != null) {
+      UUID safeActorId =
+          actorId != null && users != null && users.findActiveUser(actorId).isPresent()
+              ? actorId
+              : null;
+      auditPort
+          .get()
+          .recordPlatformAction(safeActorId, aggregateType, aggregateId, action, outcome, detail);
+    }
+  }
+
+  private static boolean hasAnyFinanceFilter(
+      String status, String kind, String method, String search, LocalDate from, LocalDate to) {
+    return (status != null && !status.isBlank())
+        || (kind != null && !kind.isBlank())
+        || (method != null && !method.isBlank())
+        || (search != null && !search.isBlank())
+        || from != null
+        || to != null;
+  }
+
+  private static boolean matchesFinanceFilter(
+      String itemStatus,
+      String itemKind,
+      String itemMethod,
+      Instant itemTimestamp,
+      String textA,
+      String textB,
+      String textC,
+      String textD,
+      String statusFilter,
+      String kindFilter,
+      String methodFilter,
+      String searchFilter,
+      LocalDate from,
+      LocalDate to) {
+    if (statusFilter != null
+        && !statusFilter.isBlank()
+        && !"ALL".equalsIgnoreCase(statusFilter.trim())) {
+      if (itemStatus == null || !itemStatus.equalsIgnoreCase(statusFilter.trim())) {
+        return false;
+      }
+    }
+    if (kindFilter != null && !kindFilter.isBlank() && !"ALL".equalsIgnoreCase(kindFilter.trim())) {
+      if (itemKind == null || !itemKind.equalsIgnoreCase(kindFilter.trim())) {
+        return false;
+      }
+    }
+    if (methodFilter != null
+        && !methodFilter.isBlank()
+        && !"ALL".equalsIgnoreCase(methodFilter.trim())) {
+      if (itemMethod == null
+          || !itemMethod.toUpperCase().contains(methodFilter.trim().toUpperCase())) {
+        return false;
+      }
+    }
+    if (from != null) {
+      if (itemTimestamp == null) return false;
+      LocalDate d = itemTimestamp.atZone(ZoneId.of("Asia/Ho_Chi_Minh")).toLocalDate();
+      if (d.isBefore(from)) return false;
+    }
+    if (to != null) {
+      if (itemTimestamp == null) return false;
+      LocalDate d = itemTimestamp.atZone(ZoneId.of("Asia/Ho_Chi_Minh")).toLocalDate();
+      if (d.isAfter(to)) return false;
+    }
+    if (searchFilter != null && !searchFilter.isBlank()) {
+      String needle = searchFilter.trim().toLowerCase();
+      String hay =
+          String.join(
+                  " ",
+                  textA == null ? "" : textA,
+                  textB == null ? "" : textB,
+                  textC == null ? "" : textC,
+                  textD == null ? "" : textD)
+              .toLowerCase();
+      if (!hay.contains(needle)) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /** Customer creates a signed VNPay checkout URL for an occurrence awaiting payment. */
@@ -3973,6 +4355,11 @@ public class ContractWorkflowService
             ? financeSettingsService.findCurrentSettings()
             : Optional.empty();
 
+    List<UUID> buildingIds = resolveRequestAssetIds(request);
+    if (buildingIds.isEmpty()) {
+      buildingIds = java.util.Collections.singletonList(request.getAssetId());
+    }
+    int sequenceIndex = 1;
     for (int index = 0; index < count; index++) {
       LocalDate date = index == 0 ? firstDate : recurrenceDate(request, firstDate, index);
       // An end-date recurring term stays on the customer-selected end date. A one-time quote may
@@ -4002,20 +4389,59 @@ public class ContractWorkflowService
             "RECURRENCE_INVALID",
             "Occurrence falls outside the requested date or daily time window");
       }
-      ServiceRequestOccurrence occurrence =
-          new ServiceRequestOccurrence(request.getId(), index + 1, start, end);
+      for (UUID buildingId : buildingIds) {
+        ServiceRequestOccurrence occurrence =
+            new ServiceRequestOccurrence(request.getId(), sequenceIndex++, start, end);
+        occurrence.setAssetId(buildingId);
 
-      if (quote.getEffectivePrice() != null) {
-        if (currentSettings.isPresent() && currentSettings.get().isFullyConfigured()) {
-          InspectionFinanceSettings s = currentSettings.get();
-          occurrence.snapshotFinance(quote.getEffectivePrice(), s.getCommissionRate());
-        } else {
-          occurrence.snapshotFinance(quote.getEffectivePrice(), null);
+        if (quote.getEffectivePrice() != null) {
+          if (currentSettings.isPresent() && currentSettings.get().isFullyConfigured()) {
+            InspectionFinanceSettings s = currentSettings.get();
+            occurrence.snapshotFinance(quote.getEffectivePrice(), s.getCommissionRate());
+          } else {
+            occurrence.snapshotFinance(quote.getEffectivePrice(), null);
+          }
         }
+        occurrences.save(occurrence);
       }
-      occurrences.save(occurrence);
     }
     occurrences.flush();
+  }
+
+  private void syncQuoteLineItems(
+      ServiceRequestQuote quote, List<IssueServiceQuoteRequest.QuoteLineItemInput> lineItemInputs) {
+    if (quoteItems == null || quoteItems.isEmpty() || quote == null || quote.getId() == null) {
+      return;
+    }
+    ServiceRequestQuoteItemRepository itemRepo = quoteItems.get();
+    itemRepo.deleteByQuoteId(quote.getId());
+    itemRepo.flush();
+    if (lineItemInputs == null || lineItemInputs.isEmpty()) {
+      return;
+    }
+    List<ServiceRequestQuoteItem> rows = new java.util.ArrayList<>(lineItemInputs.size());
+    for (int i = 0; i < lineItemInputs.size(); i++) {
+      IssueServiceQuoteRequest.QuoteLineItemInput item = lineItemInputs.get(i);
+      rows.add(
+          new ServiceRequestQuoteItem(
+              quote.getId(), item.itemLabel(), item.unitPriceVnd(), item.resolvedQuantity(), i));
+    }
+    itemRepo.saveAll(rows);
+    itemRepo.flush();
+  }
+
+  private List<UUID> resolveRequestAssetIds(ServiceRequest request) {
+    if (request == null) {
+      return List.of();
+    }
+    if (requestAssets != null && requestAssets.isPresent() && request.getId() != null) {
+      List<ServiceRequestAsset> links =
+          requestAssets.get().findByRequestIdOrderBySortOrderAsc(request.getId());
+      if (links != null && !links.isEmpty()) {
+        return links.stream().map(ServiceRequestAsset::getAssetId).distinct().toList();
+      }
+    }
+    return request.getAssetId() != null ? List.of(request.getAssetId()) : List.of();
   }
 
   private void validateRecurringQuoteSchedule(ServiceRequest request, Instant firstStartAt) {
@@ -4457,12 +4883,7 @@ public class ContractWorkflowService
       Asset asset) {
     boolean managerHasNotClaimed = managerActor != null && request.getAssignedManagerId() == null;
     ServiceRequestQuoteResponse quote =
-        managerHasNotClaimed
-            ? null
-            : quotes
-                .findByRequestId(request.getId())
-                .map(ServiceRequestQuoteResponse::from)
-                .orElse(null);
+        managerHasNotClaimed ? null : loadQuoteResponse(request.getId());
     ServiceManagerContactResponse managerContact = null;
     if (includeManagerContact && request.getAssignedManagerId() != null) {
       managerContact =
@@ -4475,18 +4896,42 @@ public class ContractWorkflowService
         managerActor != null
             && !managerActor.hasRole(Roles.ADMIN)
             && request.getAssignedManagerId() == null;
+    List<ServiceRequestOccurrence> requestOccurrences =
+        managerHasNotClaimed
+            ? List.of()
+            : occurrences.findByRequestIdOrderByOccurrenceIndexAsc(request.getId());
+    Map<UUID, Asset> requestAssetMap = loadRequestAssetLookup(request, asset, requestOccurrences);
+    List<UUID> buildingIds = resolveRequestAssetIds(request);
+    List<ServiceRequestResponse.ServiceRequestAssetSummary> requestAssetSummaries =
+        buildingIds.stream()
+            .map(
+                buildingId -> {
+                  Asset building = requestAssetMap.get(buildingId);
+                  return new ServiceRequestResponse.ServiceRequestAssetSummary(
+                      buildingId,
+                      building != null ? building.getName() : null,
+                      building != null ? building.getCode() : null,
+                      building != null ? building.getLocationText() : null);
+                })
+            .toList();
     List<ServiceRequestOccurrenceResponse> occurrenceResponses = List.of();
     if (!managerHasNotClaimed) {
-      List<ServiceRequestOccurrence> requestOccurrences =
-          occurrences.findByRequestIdOrderByOccurrenceIndexAsc(request.getId());
       Map<UUID, String> droneLabels = loadDroneLabels(requestOccurrences);
       Map<UUID, String> inspectorNames = new HashMap<>();
       occurrenceResponses =
           requestOccurrences.stream()
               .map(
-                  occ ->
-                      toOccurrenceResponse(
-                          occ, request, droneLabels, inspectorNames, managerActor != null))
+                  occ -> {
+                    UUID occAssetId =
+                        occ.getAssetId() != null ? occ.getAssetId() : request.getAssetId();
+                    Asset occAsset = occAssetId != null ? requestAssetMap.get(occAssetId) : null;
+                    return toOccurrenceResponse(
+                            occ, request, droneLabels, inspectorNames, managerActor != null)
+                        .withAssetSummary(
+                            occAssetId,
+                            occAsset != null ? occAsset.getName() : null,
+                            occAsset != null ? occAsset.getCode() : null);
+                  })
               .toList();
     }
     boolean assignedManagerViewing =
@@ -4494,23 +4939,79 @@ public class ContractWorkflowService
             && managerActor != null
             && managerActor.id().equals(request.getAssignedManagerId());
     return ServiceRequestResponse.from(
-        request,
-        ownerCustomer == null ? null : ownerCustomer.fullName(),
-        assignedManagerViewing ? ownerCustomer.avatarUrl() : null,
-        assignedManagerViewing ? ownerCustomer.email() : null,
-        assignedManagerViewing ? ownerCustomer.phoneNumber() : null,
-        asset != null ? asset.getName() : null,
-        asset != null ? asset.getCode() : null,
-        asset != null ? asset.getLocationText() : null,
-        quote,
-        managerContact,
-        occurrenceResponses,
-        managerHasNotClaimed || !includeManagerMessages
-            ? List.of()
-            : messages.findByRequestIdOrderByCreatedAtAscIdAsc(request.getId()).stream()
-                .map(this::toMessageResponse)
-                .toList(),
-        canClaim);
+            request,
+            ownerCustomer == null ? null : ownerCustomer.fullName(),
+            assignedManagerViewing ? ownerCustomer.avatarUrl() : null,
+            assignedManagerViewing ? ownerCustomer.email() : null,
+            assignedManagerViewing ? ownerCustomer.phoneNumber() : null,
+            asset != null ? asset.getName() : null,
+            asset != null ? asset.getCode() : null,
+            asset != null ? asset.getLocationText() : null,
+            quote,
+            managerContact,
+            occurrenceResponses,
+            managerHasNotClaimed || !includeManagerMessages
+                ? List.of()
+                : messages.findByRequestIdOrderByCreatedAtAscIdAsc(request.getId()).stream()
+                    .map(this::toMessageResponse)
+                    .toList(),
+            canClaim)
+        .withRequestAssets(requestAssetSummaries);
+  }
+
+  private ServiceRequestQuoteResponse loadQuoteResponse(UUID requestId) {
+    return quotes
+        .findByRequestId(requestId)
+        .map(
+            quote -> {
+              List<ServiceRequestQuoteItem> items =
+                  quoteItems != null && quoteItems.isPresent() && quote.getId() != null
+                      ? quoteItems.get().findByQuoteIdOrderBySortOrderAsc(quote.getId())
+                      : List.of();
+              return ServiceRequestQuoteResponse.from(quote, items);
+            })
+        .orElse(null);
+  }
+
+  private Map<UUID, Asset> loadRequestAssetLookup(
+      ServiceRequest request, Asset primaryAsset, List<ServiceRequestOccurrence> occs) {
+    Map<UUID, Asset> map = new HashMap<>();
+    if (primaryAsset != null && primaryAsset.getId() != null) {
+      map.put(primaryAsset.getId(), primaryAsset);
+    }
+    if (assets == null) {
+      return map;
+    }
+    Set<UUID> needed = new HashSet<>();
+    if (request.getAssetId() != null && !map.containsKey(request.getAssetId())) {
+      needed.add(request.getAssetId());
+    }
+    for (UUID id : resolveRequestAssetIds(request)) {
+      if (id != null && !map.containsKey(id)) {
+        needed.add(id);
+      }
+    }
+    if (occs != null) {
+      for (ServiceRequestOccurrence occ : occs) {
+        if (occ.getAssetId() != null && !map.containsKey(occ.getAssetId())) {
+          needed.add(occ.getAssetId());
+        }
+      }
+    }
+    if (!needed.isEmpty()) {
+      Iterable<Asset> found = assets.findAllById(needed);
+      if (found != null) {
+        for (Asset a : found) {
+          map.put(a.getId(), a);
+        }
+      }
+      for (UUID missingId : needed) {
+        if (!map.containsKey(missingId)) {
+          assets.findById(missingId).ifPresent(a -> map.put(missingId, a));
+        }
+      }
+    }
+    return map;
   }
 
   private Map<UUID, Asset> loadAssetMap(Collection<ServiceRequest> requestList) {
@@ -4518,9 +5019,21 @@ public class ContractWorkflowService
       return Map.of();
     }
     Set<UUID> assetIds = new HashSet<>();
+    List<UUID> requestIds = new java.util.ArrayList<>(requestList.size());
     for (ServiceRequest req : requestList) {
       if (req.getAssetId() != null) {
         assetIds.add(req.getAssetId());
+      }
+      if (req.getId() != null) {
+        requestIds.add(req.getId());
+      }
+    }
+    if (requestAssets != null && requestAssets.isPresent() && !requestIds.isEmpty()) {
+      for (ServiceRequestAsset link :
+          requestAssets.get().findByRequestIdInOrderBySortOrderAsc(requestIds)) {
+        if (link.getAssetId() != null) {
+          assetIds.add(link.getAssetId());
+        }
       }
     }
     if (assetIds.isEmpty()) {

@@ -9,6 +9,7 @@ public record PlatformOperationsSettingsResponse(
     int assignmentAcceptanceTimeoutHours,
     int serviceRequestLeadDays,
     int apiRequestTimeoutSeconds,
+    int geofenceProximityBufferMeters,
     UUID updatedByUserId,
     Instant updatedAt) {
 
@@ -17,6 +18,7 @@ public record PlatformOperationsSettingsResponse(
         settings.getAssignmentAcceptanceTimeoutHours(),
         settings.getServiceRequestLeadDays(),
         settings.getApiRequestTimeoutSeconds(),
+        settings.getGeofenceProximityBufferMeters(),
         settings.getUpdatedByUserId(),
         settings.getUpdatedAt());
   }
@@ -26,6 +28,7 @@ public record PlatformOperationsSettingsResponse(
         PlatformOperationsPolicyPort.DEFAULT_ASSIGNMENT_ACCEPTANCE_TIMEOUT_HOURS,
         PlatformOperationsPolicyPort.DEFAULT_SERVICE_REQUEST_LEAD_DAYS,
         PlatformOperationsPolicyPort.DEFAULT_API_REQUEST_TIMEOUT_SECONDS,
+        PlatformOperationsPolicyPort.DEFAULT_GEOFENCE_PROXIMITY_BUFFER_METERS,
         null,
         null);
   }
