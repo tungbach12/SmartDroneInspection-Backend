@@ -132,7 +132,9 @@ public class AssetCatalogService {
               ? request.sortOrder()
               : inspectionItems.findByCategoryIdOrderBySortOrderAscCreatedAtAsc(categoryId).size()
                   + 1;
-      InspectionItem createdItem = new InspectionItem(categoryId, request.label(), nextOrder, true);
+      InspectionItem createdItem =
+          new InspectionItem(
+              categoryId, request.label(), nextOrder, true, request.defaultUnitPriceVnd());
       return toInspectionItemResponse(inspectionItems.saveAndFlush(createdItem));
     }
 
@@ -173,7 +175,12 @@ public class AssetCatalogService {
       if (maybeItem.isPresent()) {
         requireTemplatePermission(jwt, "CATEGORY_INSPECTION_ITEM");
         InspectionItem item = maybeItem.get();
-        item.update(request.label(), request.sortOrder(), request.active());
+        item.update(
+            request.label(),
+            request.sortOrder(),
+            request.active(),
+            request.defaultUnitPriceVnd(),
+            Boolean.TRUE.equals(request.clearDefaultUnitPrice()));
         return toInspectionItemResponse(inspectionItems.saveAndFlush(item));
       }
     }
@@ -279,6 +286,7 @@ public class AssetCatalogService {
         item.getLabel(),
         item.getSortOrder(),
         item.isActive(),
-        true);
+        true,
+        item.getDefaultUnitPriceVnd());
   }
 }

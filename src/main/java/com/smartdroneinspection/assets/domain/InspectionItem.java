@@ -6,6 +6,7 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import jakarta.persistence.Version;
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.UUID;
 
@@ -24,6 +25,9 @@ public class InspectionItem {
   @Column(name = "sort_order", nullable = false)
   private int sortOrder;
 
+  @Column(name = "default_unit_price_vnd", precision = 15, scale = 2)
+  private BigDecimal defaultUnitPriceVnd;
+
   @Column(nullable = false)
   private boolean active;
 
@@ -40,10 +44,20 @@ public class InspectionItem {
   protected InspectionItem() {}
 
   public InspectionItem(UUID categoryId, String label, int sortOrder, boolean active) {
+    this(categoryId, label, sortOrder, active, null);
+  }
+
+  public InspectionItem(
+      UUID categoryId,
+      String label,
+      int sortOrder,
+      boolean active,
+      BigDecimal defaultUnitPriceVnd) {
     this.categoryId = categoryId;
     this.label = label.trim();
     this.sortOrder = sortOrder;
     this.active = active;
+    this.defaultUnitPriceVnd = defaultUnitPriceVnd;
     this.createdAt = Instant.now();
     this.updatedAt = this.createdAt;
   }
@@ -64,6 +78,10 @@ public class InspectionItem {
     return sortOrder;
   }
 
+  public BigDecimal getDefaultUnitPriceVnd() {
+    return defaultUnitPriceVnd;
+  }
+
   public boolean isActive() {
     return active;
   }
@@ -77,6 +95,15 @@ public class InspectionItem {
   }
 
   public void update(String newLabel, Integer newSortOrder, Boolean newActive) {
+    update(newLabel, newSortOrder, newActive, null, false);
+  }
+
+  public void update(
+      String newLabel,
+      Integer newSortOrder,
+      Boolean newActive,
+      BigDecimal newDefaultUnitPriceVnd,
+      boolean clearDefaultUnitPrice) {
     if (newLabel != null && !newLabel.isBlank()) {
       this.label = newLabel.trim();
     }
@@ -85,6 +112,11 @@ public class InspectionItem {
     }
     if (newActive != null) {
       this.active = newActive;
+    }
+    if (clearDefaultUnitPrice) {
+      this.defaultUnitPriceVnd = null;
+    } else if (newDefaultUnitPriceVnd != null) {
+      this.defaultUnitPriceVnd = newDefaultUnitPriceVnd;
     }
     this.updatedAt = Instant.now();
   }
