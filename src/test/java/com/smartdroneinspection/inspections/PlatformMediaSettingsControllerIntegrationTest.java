@@ -127,6 +127,31 @@ class PlatformMediaSettingsControllerIntegrationTest {
         .andExpect(jsonPath("$.data.videoMaxHeight").value(720))
         .andExpect(jsonPath("$.data.videoCrf").value(26));
 
+    Map<String, Object> invalidThumbnailPayload =
+        Map.ofEntries(
+            Map.entry("imageCompressionEnabled", true),
+            Map.entry("imageMaxLongEdge", 720),
+            Map.entry("imageJpegQuality", 80),
+            Map.entry("imageReencodeThresholdKb", 400),
+            Map.entry("thumbnailLongEdge", 900),
+            Map.entry("thumbnailJpegQuality", 75),
+            Map.entry("pdfImageMaxLongEdge", 900),
+            Map.entry("pdfImageJpegQuality", 75),
+            Map.entry("videoCompressionEnabled", true),
+            Map.entry("videoMaxWidth", 1280),
+            Map.entry("videoMaxHeight", 720),
+            Map.entry("videoCrf", 26),
+            Map.entry("videoPreset", "fast"),
+            Map.entry("videoAudioBitrateKbps", 96));
+
+    mockMvc
+        .perform(
+            put("/api/v1/platform/media-settings")
+                .with(principal(adminId, "ADMIN"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(invalidThumbnailPayload)))
+        .andExpect(status().isBadRequest());
+
     // Uploading a 2400x1200 photo should now resize to 1280x640 per Admin setting.
     BufferedImage large = new BufferedImage(2400, 1200, BufferedImage.TYPE_INT_RGB);
     Graphics2D g = large.createGraphics();

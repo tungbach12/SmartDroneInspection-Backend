@@ -10,6 +10,7 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.util.Iterator;
+import java.util.Locale;
 import javax.imageio.IIOImage;
 import javax.imageio.ImageIO;
 import javax.imageio.ImageReadParam;
@@ -40,8 +41,91 @@ public final class ImageCompressionSupport {
 
   public record PdfImageResult(byte[] bytes, String contentType) {}
 
+  public record OptimizedImage(byte[] bytes, String contentType) {}
+
+  public static NormalizedImageResult normalize(byte[] sourceBytes, String contentType)
+      throws IOException {
+    return normalize(sourceBytes, contentType, MediaCompressionPolicy.defaults());
+  }
+
   public static NormalizedImageResult normalize(
       byte[] sourceBytes, String contentType, MediaCompressionPolicy policy) throws IOException {
+    return normalizeInternal(sourceBytes, contentType, policy, true, true);
+  }
+
+  /**
+   * Decodes and optimizes a single primary image without generating a thumbnail. Returns {@code
+   * null} when the input bytes are empty or cannot be decoded by ImageIO.
+   */
+  public static OptimizedImage optimizeImage(
+      byte[] sourceBytes, String contentType, MediaCompressionPolicy policy) throws IOException {
+    NormalizedImageResult result = normalizeInternal(sourceBytes, contentType, policy, false, true);
+    return result == null
+        ? null
+        : new OptimizedImage(result.primaryBytes(), result.primaryContentType());
+  }
+
+  /**
+   * Best-effort optimization for decodable chat image attachments. Unrecognized, truncated, or
+   * non-image payloads are returned unchanged so validation/stub tests are unaffected.
+   */
+  public static OptimizedImage optimizeChatImageIfDecodable(
+      byte[] sourceBytes, String contentType, MediaCompressionPolicy policy) {
+    if (sourceBytes == null
+        || sourceBytes.length == 0
+        || contentType == null
+        || !contentType.toLowerCase(Locale.ROOT).startsWith("image/")) {
+      return new OptimizedImage(sourceBytes, contentType);
+    }
+    try {
+      NormalizedImageResult result =
+          normalizeInternal(sourceBytes, contentType, policy, false, false);
+      if (result == null) {
+        return new OptimizedImage(sourceBytes, contentType);
+      }
+      return new OptimizedImage(result.primaryBytes(), result.primaryContentType());
+    } catch (IOException | RuntimeException ex) {
+      return new OptimizedImage(sourceBytes, contentType);
+    }
+  }
+
+  /** Updates the filename extension when image normalization changes the MIME content type. */
+  public static String normalizeFileNameExtension(String fileName, String targetContentType) {
+    if (fileName == null || fileName.isBlank() || targetContentType == null) {
+      return fileName;
+    }
+    String normalizedType = targetContentType.toLowerCase(Locale.ROOT);
+    String targetExt;
+    boolean alreadyMatches;
+    String lowerName = fileName.toLowerCase(Locale.ROOT);
+    if ("image/jpeg".equals(normalizedType) || "image/jpg".equals(normalizedType)) {
+      targetExt = ".jpg";
+      alreadyMatches = lowerName.endsWith(".jpg") || lowerName.endsWith(".jpeg");
+    } else if ("image/png".equals(normalizedType)) {
+      targetExt = ".png";
+      alreadyMatches = lowerName.endsWith(".png");
+    } else if ("image/gif".equals(normalizedType)) {
+      targetExt = ".gif";
+      alreadyMatches = lowerName.endsWith(".gif");
+    } else {
+      return fileName;
+    }
+    if (alreadyMatches) {
+      return fileName;
+    }
+    int lastSep = Math.max(fileName.lastIndexOf('/'), fileName.lastIndexOf('\\'));
+    int dot = fileName.lastIndexOf('.');
+    String stem = (dot > 0 && dot > lastSep + 1) ? fileName.substring(0, dot) : fileName;
+    return stem + targetExt;
+  }
+
+  private static NormalizedImageResult normalizeInternal(
+      byte[] sourceBytes,
+      String contentType,
+      MediaCompressionPolicy policy,
+      boolean includeThumbnail,
+      boolean convertWebpAndTiff)
+      throws IOException {
     if (sourceBytes == null || sourceBytes.length == 0) {
       return null;
     }
@@ -49,10 +133,12 @@ public final class ImageCompressionSupport {
 
     int orientation =
         "image/jpeg".equalsIgnoreCase(contentType)
-            ? ExifOrientationReader.extractOrientation(sourceBytes)
+            ? ExifMetadataSupport.extractOrientation(sourceBytes)
             : 1;
     boolean requiresFormatConversion =
-        "image/webp".equalsIgnoreCase(contentType) || "image/tiff".equalsIgnoreCase(contentType);
+        convertWebpAndTiff
+            && ("image/webp".equalsIgnoreCase(contentType)
+                || "image/tiff".equalsIgnoreCase(contentType));
 
     int decodeTargetEdge =
         effective.imageCompressionEnabled()
@@ -93,7 +179,7 @@ public final class ImageCompressionSupport {
       int primaryHeight;
 
       if (!effective.imageCompressionEnabled()) {
-        // Compression disabled: keep original bytes unless EXIF rotation or WebP/TIFF conversion
+        // Compression disabled: keep original bytes unless EXIF rotation or format conversion
         // is required for safe rendering.
         if (orientation == 1 && !requiresFormatConversion) {
           primaryBytes = sourceBytes;
@@ -149,6 +235,11 @@ public final class ImageCompressionSupport {
         }
       }
 
+      if (!includeThumbnail) {
+        return new NormalizedImageResult(
+            primaryBytes, primaryContentType, primaryWidth, primaryHeight, null, null);
+      }
+
       BufferedImage thumbSource =
           primaryImage != null
                   && Math.max(primaryImage.getWidth(), primaryImage.getHeight())
@@ -197,6 +288,17 @@ public final class ImageCompressionSupport {
    * byte size or OpenHTMLtoPDF heap usage.
    */
   public static PdfImageResult normalizeForPdf(
+      byte[] sourceBytes, String contentType, MediaCompressionPolicy policy) {
+    MediaCompressionPolicy effective = policy != null ? policy : MediaCompressionPolicy.defaults();
+    return normalizeForPdf(
+        sourceBytes, contentType, effective.pdfImageMaxLongEdge(), effective.pdfImageJpegQuality());
+  }
+
+  /**
+   * Optimizes an image before embedding it into an HTML/PDF report so large images do not bloat PDF
+   * byte size or OpenHTMLtoPDF heap usage.
+   */
+  public static PdfImageResult normalizeForPdf(
       byte[] sourceBytes, String contentType, int maxLongEdge, int jpegQualityPct) {
     if (sourceBytes == null || sourceBytes.length == 0) {
       return new PdfImageResult(sourceBytes, contentType);
@@ -205,7 +307,7 @@ public final class ImageCompressionSupport {
     float quality = clampQuality(jpegQualityPct);
     int orientation =
         "image/jpeg".equalsIgnoreCase(contentType)
-            ? ExifOrientationReader.extractOrientation(sourceBytes)
+            ? ExifMetadataSupport.extractOrientation(sourceBytes)
             : 1;
     boolean requiresFormatConversion =
         "image/webp".equalsIgnoreCase(contentType) || "image/tiff".equalsIgnoreCase(contentType);

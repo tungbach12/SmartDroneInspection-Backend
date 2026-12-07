@@ -120,21 +120,33 @@ public class AssetDocumentService {
 
     byte[] storedBytes = content;
     String storedContentType = contentType;
+    String storedFileName = sanitizeFileName(file.getOriginalFilename());
     if (contentType.startsWith("image/")) {
       MediaCompressionPolicy mediaPolicy =
           mediaPolicyPort
               .map(MediaCompressionPolicyPort::getMediaCompressionPolicy)
               .orElseGet(MediaCompressionPolicy::defaults);
+      ImageCompressionSupport.OptimizedImage optimized;
       try {
-        ImageCompressionSupport.NormalizedImageResult normalized =
-            ImageCompressionSupport.normalize(content, contentType, mediaPolicy);
-        if (normalized != null && normalized.primaryBytes() != null) {
-          storedBytes = normalized.primaryBytes();
-          storedContentType = normalized.primaryContentType();
-        }
-      } catch (IOException ignored) {
-        // Fall back to original bytes if an image upload cannot be re-encoded.
+        optimized = ImageCompressionSupport.optimizeImage(content, contentType, mediaPolicy);
+      } catch (IOException ex) {
+        throw new BusinessException(
+            HttpStatus.BAD_REQUEST,
+            "VALIDATION_FAILED",
+            "The uploaded file is not a readable " + contentType + " image");
       }
+      if (optimized == null || optimized.bytes() == null || optimized.bytes().length == 0) {
+        throw new BusinessException(
+            HttpStatus.BAD_REQUEST,
+            "VALIDATION_FAILED",
+            "The uploaded file is not a readable " + contentType + " image");
+      }
+      storedBytes = optimized.bytes();
+      storedContentType = optimized.contentType();
+      storedFileName =
+          sanitizeFileName(
+              ImageCompressionSupport.normalizeFileNameExtension(
+                  storedFileName, storedContentType));
     }
 
     String objectKey = "assets/" + assetId + "/documents/" + UUID.randomUUID();
@@ -151,7 +163,7 @@ public class AssetDocumentService {
         asset.addDocument(
             actorId,
             primaryImage ? "ASSET_PHOTO" : documentType,
-            sanitizeFileName(file.getOriginalFilename()),
+            storedFileName,
             storedContentType,
             storedBytes.length,
             sha256(storedBytes),

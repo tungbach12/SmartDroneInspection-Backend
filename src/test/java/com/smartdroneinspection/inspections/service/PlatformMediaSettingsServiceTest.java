@@ -158,5 +158,12 @@ class PlatformMediaSettingsServiceTest {
             128);
     assertThatThrownBy(() -> new PlatformMediaSettings(badPreset, UUID.randomUUID()))
         .isInstanceOf(IllegalArgumentException.class);
+
+    MediaCompressionPolicy thumbnailLargerThanPrimary =
+        new MediaCompressionPolicy(
+            true, 720, 85, 500, 900, 80, 1024, 80, true, 1920, 1080, 23, "veryfast", 128);
+    assertThatThrownBy(
+            () -> new PlatformMediaSettings(thumbnailLargerThanPrimary, UUID.randomUUID()))
+        .isInstanceOf(IllegalArgumentException.class);
   }
 }

@@ -118,6 +118,10 @@ public class PlatformMediaSettings {
         MIN_THUMBNAIL_LONG_EDGE,
         MAX_THUMBNAIL_LONG_EDGE,
         "thumbnailLongEdge");
+    if (policy.thumbnailLongEdge() > policy.imageMaxLongEdge()) {
+      throw new IllegalArgumentException(
+          "thumbnailLongEdge must be less than or equal to imageMaxLongEdge");
+    }
     validateRange(
         policy.thumbnailJpegQuality(), MIN_JPEG_QUALITY, MAX_JPEG_QUALITY, "thumbnailJpegQuality");
     validateRange(

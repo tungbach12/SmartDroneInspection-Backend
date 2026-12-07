@@ -21,10 +21,13 @@ import com.smartdroneinspection.users.domain.User;
 import com.smartdroneinspection.users.domain.enums.UserRole;
 import com.smartdroneinspection.users.domain.enums.UserStatus;
 import com.smartdroneinspection.users.repository.UserRepository;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.UUID;
+import javax.imageio.ImageIO;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -519,7 +522,9 @@ class InspectionCreationApiIntegrationTest {
     photoAsset.markCustomerOwned(customerId);
     photoAsset = assets.saveAndFlush(photoAsset);
 
-    byte[] pngBytes = new byte[] {(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3};
+    ByteArrayOutputStream pngOut = new ByteArrayOutputStream();
+    ImageIO.write(new BufferedImage(16, 16, BufferedImage.TYPE_INT_ARGB), "png", pngOut);
+    byte[] pngBytes = pngOut.toByteArray();
     MockMultipartFile photoFile =
         new MockMultipartFile("file", "facade.png", "image/png", pngBytes);
     mockMvc

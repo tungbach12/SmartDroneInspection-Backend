@@ -238,6 +238,10 @@ class VideoProcessingWorkerTest {
     when(store.stat(posterKey))
         .thenReturn(new EvidenceObjectStore.ObjectMetadata(2L, "image/jpeg", "e2"));
 
+    MediaCompressionPolicyPort policyPort =
+        () ->
+            new MediaCompressionPolicy(
+                true, 1280, 80, 500, 360, 75, 1024, 80, true, 1280, 720, 26, "fast", 96);
     VideoProcessingWorker worker =
         new VideoProcessingWorker(
             evidenceRepo,
@@ -245,12 +249,8 @@ class VideoProcessingWorkerTest {
             Optional.of(store),
             Optional.of(transcoder),
             noopTxManager(),
-            1);
-    MediaCompressionPolicyPort policyPort =
-        () ->
-            new MediaCompressionPolicy(
-                true, 1280, 80, 500, 360, 75, 1024, 80, true, 1280, 720, 26, "fast", 96);
-    worker.setMediaCompressionPolicyPort(policyPort);
+            1,
+            Optional.of(policyPort));
 
     worker.processSingle(evidenceId);
 

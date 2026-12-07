@@ -39,7 +39,9 @@ CREATE TABLE platform_media_settings (
     CONSTRAINT ck_platform_media_settings_video_preset
         CHECK (video_preset IN ('ultrafast', 'superfast', 'veryfast', 'faster', 'fast', 'medium', 'slow')),
     CONSTRAINT ck_platform_media_settings_video_audio_bitrate_kbps
-        CHECK (video_audio_bitrate_kbps BETWEEN 64 AND 320)
+        CHECK (video_audio_bitrate_kbps BETWEEN 64 AND 320),
+    CONSTRAINT ck_platform_media_settings_thumbnail_not_larger_than_primary
+        CHECK (thumbnail_long_edge <= image_max_long_edge)
 );
 
 INSERT INTO platform_media_settings (

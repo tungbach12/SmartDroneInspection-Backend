@@ -2,6 +2,7 @@ package com.smartdroneinspection.inspections.api.dto.request;
 
 import com.smartdroneinspection.inspections.domain.PlatformMediaSettings;
 import com.smartdroneinspection.shared.api.MediaCompressionPolicyPort.MediaCompressionPolicy;
+import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
@@ -55,6 +56,13 @@ public record UpdatePlatformMediaSettingsRequest(
         @Min(PlatformMediaSettings.MIN_VIDEO_AUDIO_BITRATE_KBPS)
         @Max(PlatformMediaSettings.MAX_VIDEO_AUDIO_BITRATE_KBPS)
         Integer videoAudioBitrateKbps) {
+
+  @AssertTrue(message = "thumbnailLongEdge must be less than or equal to imageMaxLongEdge")
+  public boolean isThumbnailWithinImageLimit() {
+    return thumbnailLongEdge == null
+        || imageMaxLongEdge == null
+        || thumbnailLongEdge <= imageMaxLongEdge;
+  }
 
   public MediaCompressionPolicy toPolicy() {
     return new MediaCompressionPolicy(

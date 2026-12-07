@@ -66,18 +66,13 @@ public class VideoProcessingWorker {
   private final Set<UUID> activeIds = ConcurrentHashMap.newKeySet();
   private InspectionRepository inspectionRepository;
   private ApplicationEventPublisher eventPublisher;
-  private MediaCompressionPolicyPort mediaPolicyPort;
+  private final Optional<MediaCompressionPolicyPort> mediaPolicyPort;
 
   @Autowired(required = false)
   public void setNotificationDependencies(
       InspectionRepository inspectionRepository, ApplicationEventPublisher eventPublisher) {
     this.inspectionRepository = inspectionRepository;
     this.eventPublisher = eventPublisher;
-  }
-
-  @Autowired(required = false)
-  public void setMediaCompressionPolicyPort(MediaCompressionPolicyPort mediaPolicyPort) {
-    this.mediaPolicyPort = mediaPolicyPort;
   }
 
   public VideoProcessingWorker(
@@ -87,6 +82,25 @@ public class VideoProcessingWorker {
       Optional<VideoTranscodePort> transcoder,
       PlatformTransactionManager transactionManager,
       @Value("${app.evidence.processing.max-concurrent-jobs:2}") int maxConcurrentJobs) {
+    this(
+        evidenceRepository,
+        sessionRepository,
+        objectStore,
+        transcoder,
+        transactionManager,
+        maxConcurrentJobs,
+        Optional.empty());
+  }
+
+  @Autowired
+  public VideoProcessingWorker(
+      EvidenceRepository evidenceRepository,
+      EvidenceUploadSessionRepository sessionRepository,
+      Optional<EvidenceObjectStore> objectStore,
+      Optional<VideoTranscodePort> transcoder,
+      PlatformTransactionManager transactionManager,
+      @Value("${app.evidence.processing.max-concurrent-jobs:2}") int maxConcurrentJobs,
+      Optional<MediaCompressionPolicyPort> mediaPolicyPort) {
     this.evidenceRepository = evidenceRepository;
     this.sessionRepository = sessionRepository;
     this.objectStore = objectStore;
@@ -96,6 +110,7 @@ public class VideoProcessingWorker {
     int permits = Math.max(1, maxConcurrentJobs);
     this.concurrencyLimit = new Semaphore(permits);
     this.executor = Executors.newVirtualThreadPerTaskExecutor();
+    this.mediaPolicyPort = mediaPolicyPort != null ? mediaPolicyPort : Optional.empty();
   }
 
   @PreDestroy
@@ -211,12 +226,12 @@ public class VideoProcessingWorker {
       }
 
       VideoTranscodePort.TranscodeResult result =
-          mediaPolicyPort != null
+          mediaPolicyPort.isPresent()
               ? processor.transcode(
                   rawFile,
                   workDir,
                   VideoTranscodePort.VideoTranscodeOptions.from(
-                      mediaPolicyPort.getMediaCompressionPolicy()))
+                      mediaPolicyPort.get().getMediaCompressionPolicy()))
               : processor.transcodeTo1080pFaststart(rawFile, workDir);
 
       try (InputStream videoIn = Files.newInputStream(result.processedVideoFile())) {

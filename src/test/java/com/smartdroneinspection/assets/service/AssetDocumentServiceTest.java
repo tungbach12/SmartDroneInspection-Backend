@@ -68,13 +68,25 @@ class AssetDocumentServiceTest {
   @Test
   void uploadsPrimaryImageAsAssetPhotoDocument() throws Exception {
     MockMultipartFile image =
-        new MockMultipartFile("file", "bridge.png", "image/png", new byte[] {1, 2, 3});
+        new MockMultipartFile("file", "bridge.png", "image/png", validPngBytes());
 
     var result = service.upload(actorId, assetId, image, "OTHER", null, true);
 
     assertThat(result.documentType()).isEqualTo("ASSET_PHOTO");
     verify(objectStore).put(any(), eq("image/png"), anyLong(), any());
     verify(assets).saveAndFlush(asset);
+  }
+
+  @Test
+  void rejectsCorruptImageUploadBeforeStorageWrite() throws Exception {
+    MockMultipartFile corrupt =
+        new MockMultipartFile("file", "broken.png", "image/png", new byte[] {1, 2, 3});
+
+    assertThatThrownBy(() -> service.upload(actorId, assetId, corrupt, "OTHER", null, true))
+        .isInstanceOf(BusinessException.class)
+        .satisfies(
+            ex -> assertThat(((BusinessException) ex).code()).isEqualTo("VALIDATION_FAILED"));
+    verify(objectStore, never()).put(any(), any(), any(Long.class), any());
   }
 
   @Test
@@ -132,5 +144,12 @@ class AssetDocumentServiceTest {
     assertThat(storedImg).isNotNull();
     assertThat(storedImg.getWidth()).isEqualTo(1920);
     assertThat(storedImg.getHeight()).isEqualTo(960);
+  }
+
+  private static byte[] validPngBytes() throws java.io.IOException {
+    BufferedImage image = new BufferedImage(16, 16, BufferedImage.TYPE_INT_ARGB);
+    ByteArrayOutputStream out = new ByteArrayOutputStream();
+    ImageIO.write(image, "png", out);
+    return out.toByteArray();
   }
 }

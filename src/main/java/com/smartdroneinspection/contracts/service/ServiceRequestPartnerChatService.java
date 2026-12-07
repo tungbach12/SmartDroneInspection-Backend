@@ -16,6 +16,8 @@ import com.smartdroneinspection.contracts.repository.ServiceRequestPartnerMessag
 import com.smartdroneinspection.contracts.repository.ServiceRequestPartnerMessageRepository;
 import com.smartdroneinspection.contracts.repository.ServiceRequestRepository;
 import com.smartdroneinspection.inspections.spi.Mf2InspectionAssignment;
+import com.smartdroneinspection.shared.api.MediaCompressionPolicyPort;
+import com.smartdroneinspection.shared.api.MediaCompressionPolicyPort.MediaCompressionPolicy;
 import com.smartdroneinspection.shared.auth.Roles;
 import com.smartdroneinspection.shared.exception.BusinessException;
 import com.smartdroneinspection.shared.storage.ChatAttachmentValidator;
@@ -60,6 +62,7 @@ public class ServiceRequestPartnerChatService {
   private final Mf2InspectionAssignment assignment;
   private final Optional<EvidenceObjectStore> objectStore;
   private final ApplicationEventPublisher eventPublisher;
+  private final Optional<MediaCompressionPolicyPort> mediaPolicyPort;
 
   public ServiceRequestPartnerChatService(
       ServiceRequestRepository requests,
@@ -81,7 +84,33 @@ public class ServiceRequestPartnerChatService {
         actorPolicy,
         assignment,
         objectStore,
-        null);
+        null,
+        Optional.empty());
+  }
+
+  public ServiceRequestPartnerChatService(
+      ServiceRequestRepository requests,
+      ServiceRequestOccurrenceRepository occurrences,
+      ServiceRequestPartnerMessageRepository messages,
+      ServiceRequestPartnerMessageAttachmentRepository attachments,
+      AssetRepository assets,
+      UserAccess users,
+      Mf2ActorPolicy actorPolicy,
+      Mf2InspectionAssignment assignment,
+      Optional<EvidenceObjectStore> objectStore,
+      ApplicationEventPublisher eventPublisher) {
+    this(
+        requests,
+        occurrences,
+        messages,
+        attachments,
+        assets,
+        users,
+        actorPolicy,
+        assignment,
+        objectStore,
+        eventPublisher,
+        Optional.empty());
   }
 
   @Autowired
@@ -95,7 +124,8 @@ public class ServiceRequestPartnerChatService {
       Mf2ActorPolicy actorPolicy,
       Mf2InspectionAssignment assignment,
       Optional<EvidenceObjectStore> objectStore,
-      ApplicationEventPublisher eventPublisher) {
+      ApplicationEventPublisher eventPublisher,
+      Optional<MediaCompressionPolicyPort> mediaPolicyPort) {
     this.requests = requests;
     this.occurrences = occurrences;
     this.messages = messages;
@@ -106,6 +136,7 @@ public class ServiceRequestPartnerChatService {
     this.assignment = assignment;
     this.objectStore = objectStore != null ? objectStore : Optional.empty();
     this.eventPublisher = eventPublisher;
+    this.mediaPolicyPort = mediaPolicyPort != null ? mediaPolicyPort : Optional.empty();
   }
 
   public record AttachmentFile(
@@ -133,8 +164,12 @@ public class ServiceRequestPartnerChatService {
       UUID actorId, UUID requestId, UUID inspectorId, String body, List<MultipartFile> files) {
     UserAccess.ActiveUser actor = requirePartnerChatActor(actorId);
     AuthorizedThread thread = requireAuthorizedThread(actor, requestId, inspectorId, true);
+    MediaCompressionPolicy mediaPolicy =
+        mediaPolicyPort
+            .map(MediaCompressionPolicyPort::getMediaCompressionPolicy)
+            .orElseGet(MediaCompressionPolicy::defaults);
     List<ChatAttachmentValidator.ValidatedAttachment> uploads =
-        ChatAttachmentValidator.validate(files);
+        ChatAttachmentValidator.validate(files, mediaPolicy);
     if (!StringUtils.hasText(body) && uploads.isEmpty()) {
       throw new BusinessException(
           HttpStatus.BAD_REQUEST, "MESSAGE_INVALID", "Message text or an attachment is required");

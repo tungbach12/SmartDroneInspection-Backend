@@ -14,19 +14,28 @@ import com.smartdroneinspection.inspections.domain.InspectionMessage;
 import com.smartdroneinspection.inspections.repository.InspectionMessageAttachmentRepository;
 import com.smartdroneinspection.inspections.repository.InspectionMessageRepository;
 import com.smartdroneinspection.inspections.repository.InspectionRepository;
+import com.smartdroneinspection.shared.api.MediaCompressionPolicyPort.MediaCompressionPolicy;
 import com.smartdroneinspection.shared.auth.Roles;
 import com.smartdroneinspection.shared.exception.BusinessException;
+import com.smartdroneinspection.shared.storage.EvidenceObjectStore;
 import com.smartdroneinspection.users.UserAccess;
 import com.smartdroneinspection.users.UserAccess.ActiveUser;
+import java.awt.Color;
+import java.awt.Graphics2D;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import javax.imageio.ImageIO;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.util.ReflectionTestUtils;
 
 class InspectionChatServiceTest {
@@ -141,5 +150,72 @@ class InspectionChatServiceTest {
         .isInstanceOf(BusinessException.class)
         .extracting(ex -> ((BusinessException) ex).status())
         .isEqualTo(HttpStatus.FORBIDDEN);
+  }
+
+  @Test
+  void compressesOversizedImageAttachmentInChatUsingMediaPolicy() throws Exception {
+    EvidenceObjectStore store = mock(EvidenceObjectStore.class);
+    var storedBytes = new java.util.concurrent.atomic.AtomicReference<byte[]>();
+    org.mockito.Mockito.doAnswer(
+            inv -> {
+              storedBytes.set(inv.getArgument(3, java.io.InputStream.class).readAllBytes());
+              return null;
+            })
+        .when(store)
+        .put(
+            any(),
+            org.mockito.ArgumentMatchers.eq("image/jpeg"),
+            org.mockito.ArgumentMatchers.anyLong(),
+            any());
+
+    InspectionChatService policyChatService =
+        new InspectionChatService(
+            inspections,
+            messages,
+            attachments,
+            assets,
+            users,
+            Optional.of(store),
+            Optional.of(
+                () ->
+                    new MediaCompressionPolicy(
+                        true,
+                        1280,
+                        80,
+                        500,
+                        360,
+                        75,
+                        1024,
+                        80,
+                        true,
+                        1920,
+                        1080,
+                        23,
+                        "veryfast",
+                        128)));
+
+    BufferedImage large = new BufferedImage(2400, 1200, BufferedImage.TYPE_INT_RGB);
+    Graphics2D g = large.createGraphics();
+    try {
+      g.setColor(new Color(15, 118, 110));
+      g.fillRect(0, 0, 2400, 1200);
+    } finally {
+      g.dispose();
+    }
+    ByteArrayOutputStream rawOut = new ByteArrayOutputStream();
+    ImageIO.write(large, "jpeg", rawOut);
+
+    when(messages.saveAndFlush(any(InspectionMessage.class))).thenAnswer(inv -> inv.getArgument(0));
+    when(messages.findByInspectionIdOrderByCreatedAtAscIdAsc(inspectionId)).thenReturn(List.of());
+
+    MockMultipartFile file =
+        new MockMultipartFile("files", "site-photo.jpg", "image/jpeg", rawOut.toByteArray());
+    policyChatService.postMessage(
+        inspectorId, inspectionId, "Compressed attachment", List.of(file));
+
+    BufferedImage stored = ImageIO.read(new ByteArrayInputStream(storedBytes.get()));
+    assertThat(stored).isNotNull();
+    assertThat(stored.getWidth()).isEqualTo(1280);
+    assertThat(stored.getHeight()).isEqualTo(640);
   }
 }

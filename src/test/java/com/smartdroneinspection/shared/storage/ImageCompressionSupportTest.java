@@ -1,9 +1,8 @@
-package com.smartdroneinspection.inspections.service;
+package com.smartdroneinspection.shared.storage;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.smartdroneinspection.shared.api.MediaCompressionPolicyPort.MediaCompressionPolicy;
-import com.smartdroneinspection.shared.storage.ImageCompressionSupport;
 import java.awt.Color;
 import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
@@ -17,7 +16,7 @@ import java.util.Random;
 import javax.imageio.ImageIO;
 import org.junit.jupiter.api.Test;
 
-class ImageNormalizerTest {
+class ImageCompressionSupportTest {
 
   private static final byte[] OPAQUE_WEBP =
       Base64.getDecoder()
@@ -31,7 +30,8 @@ class ImageNormalizerTest {
   void resizesOversizedJpegTo1920AndCreates480Thumbnail() throws Exception {
     byte[] source = createJpegBytes(3200, 1600);
 
-    ImageNormalizer.NormalizedImage normalized = ImageNormalizer.normalize(source, "image/jpeg");
+    ImageCompressionSupport.NormalizedImageResult normalized =
+        ImageCompressionSupport.normalize(source, "image/jpeg");
 
     assertThat(normalized).isNotNull();
     assertThat(normalized.width()).isEqualTo(1920);
@@ -52,15 +52,15 @@ class ImageNormalizerTest {
     byte[] rawJpeg = createJpegBytes(400, 200);
     byte[] withOrientation6 = prependExifOrientation(rawJpeg, 6);
 
-    assertThat(ExifMetadataExtractor.extractOrientation(withOrientation6)).isEqualTo(6);
+    assertThat(ExifMetadataSupport.extractOrientation(withOrientation6)).isEqualTo(6);
 
-    ImageNormalizer.NormalizedImage normalized =
-        ImageNormalizer.normalize(withOrientation6, "image/jpeg");
+    ImageCompressionSupport.NormalizedImageResult normalized =
+        ImageCompressionSupport.normalize(withOrientation6, "image/jpeg");
 
     assertThat(normalized).isNotNull();
     assertThat(normalized.width()).isEqualTo(200);
     assertThat(normalized.height()).isEqualTo(400);
-    assertThat(ExifMetadataExtractor.extractOrientation(normalized.primaryBytes())).isEqualTo(1);
+    assertThat(ExifMetadataSupport.extractOrientation(normalized.primaryBytes())).isEqualTo(1);
     BufferedImage primary = ImageIO.read(new ByteArrayInputStream(normalized.primaryBytes()));
     assertThat(primary.getWidth()).isEqualTo(200);
     assertThat(primary.getHeight()).isEqualTo(400);
@@ -81,8 +81,8 @@ class ImageNormalizerTest {
     ByteArrayOutputStream out = new ByteArrayOutputStream();
     ImageIO.write(image, "png", out);
 
-    ImageNormalizer.NormalizedImage normalized =
-        ImageNormalizer.normalize(out.toByteArray(), "image/png");
+    ImageCompressionSupport.NormalizedImageResult normalized =
+        ImageCompressionSupport.normalize(out.toByteArray(), "image/png");
 
     assertThat(normalized).isNotNull();
     assertThat(normalized.primaryContentType()).isEqualTo("image/png");
@@ -104,7 +104,8 @@ class ImageNormalizerTest {
     ImageIO.write(image, "png", out);
     byte[] source = out.toByteArray();
 
-    ImageNormalizer.NormalizedImage normalized = ImageNormalizer.normalize(source, "image/png");
+    ImageCompressionSupport.NormalizedImageResult normalized =
+        ImageCompressionSupport.normalize(source, "image/png");
 
     assertThat(normalized).isNotNull();
     assertThat(normalized.primaryBytes()).isSameAs(source);
@@ -115,22 +116,23 @@ class ImageNormalizerTest {
 
   @Test
   void convertsWebpAndTiffToBrowserSafeFormats() throws Exception {
-    ImageNormalizer.NormalizedImage opaqueWebp =
-        ImageNormalizer.normalize(OPAQUE_WEBP, "image/webp");
+    ImageCompressionSupport.NormalizedImageResult opaqueWebp =
+        ImageCompressionSupport.normalize(OPAQUE_WEBP, "image/webp");
     assertThat(opaqueWebp).isNotNull();
     assertThat(opaqueWebp.primaryContentType()).isEqualTo("image/jpeg");
     assertThat(opaqueWebp.width()).isEqualTo(64);
     assertThat(opaqueWebp.height()).isEqualTo(32);
 
-    ImageNormalizer.NormalizedImage alphaWebp = ImageNormalizer.normalize(ALPHA_WEBP, "image/webp");
+    ImageCompressionSupport.NormalizedImageResult alphaWebp =
+        ImageCompressionSupport.normalize(ALPHA_WEBP, "image/webp");
     assertThat(alphaWebp).isNotNull();
     assertThat(alphaWebp.primaryContentType()).isEqualTo("image/png");
 
     BufferedImage tiffImg = new BufferedImage(600, 300, BufferedImage.TYPE_INT_RGB);
     ByteArrayOutputStream tiffOut = new ByteArrayOutputStream();
     assertThat(ImageIO.write(tiffImg, "tiff", tiffOut)).isTrue();
-    ImageNormalizer.NormalizedImage tiff =
-        ImageNormalizer.normalize(tiffOut.toByteArray(), "image/tiff");
+    ImageCompressionSupport.NormalizedImageResult tiff =
+        ImageCompressionSupport.normalize(tiffOut.toByteArray(), "image/tiff");
     assertThat(tiff).isNotNull();
     assertThat(tiff.primaryContentType()).isEqualTo("image/jpeg");
     assertThat(tiff.width()).isEqualTo(600);
@@ -154,7 +156,8 @@ class ImageNormalizerTest {
     byte[] source = pngOut.toByteArray();
     assertThat(source.length).isGreaterThan(500 * 1024);
 
-    ImageNormalizer.NormalizedImage normalized = ImageNormalizer.normalize(source, "image/png");
+    ImageCompressionSupport.NormalizedImageResult normalized =
+        ImageCompressionSupport.normalize(source, "image/png");
 
     assertThat(normalized).isNotNull();
     assertThat(normalized.primaryContentType()).isEqualTo("image/jpeg");
@@ -168,8 +171,8 @@ class ImageNormalizerTest {
     MediaCompressionPolicy customPolicy =
         new MediaCompressionPolicy(
             true, 1280, 75, 250, 320, 70, 800, 75, true, 1280, 720, 26, "fast", 96);
-    ImageNormalizer.NormalizedImage resized =
-        ImageNormalizer.normalize(source, "image/jpeg", customPolicy);
+    ImageCompressionSupport.NormalizedImageResult resized =
+        ImageCompressionSupport.normalize(source, "image/jpeg", customPolicy);
     assertThat(resized).isNotNull();
     assertThat(resized.width()).isEqualTo(1280);
     assertThat(resized.height()).isEqualTo(640);
@@ -179,8 +182,8 @@ class ImageNormalizerTest {
     MediaCompressionPolicy disabledPolicy =
         new MediaCompressionPolicy(
             false, 1280, 75, 250, 320, 70, 800, 75, false, 1280, 720, 26, "fast", 96);
-    ImageNormalizer.NormalizedImage untouched =
-        ImageNormalizer.normalize(source, "image/jpeg", disabledPolicy);
+    ImageCompressionSupport.NormalizedImageResult untouched =
+        ImageCompressionSupport.normalize(source, "image/jpeg", disabledPolicy);
     assertThat(untouched).isNotNull();
     assertThat(untouched.primaryBytes()).isSameAs(source);
     assertThat(untouched.width()).isEqualTo(4000);
@@ -193,7 +196,8 @@ class ImageNormalizerTest {
     byte[] source = createJpegBytes(1920, 960);
 
     ImageCompressionSupport.PdfImageResult pdfImage =
-        ImageNormalizer.normalizeForPdf(source, "image/jpeg", MediaCompressionPolicy.defaults());
+        ImageCompressionSupport.normalizeForPdf(
+            source, "image/jpeg", MediaCompressionPolicy.defaults());
 
     BufferedImage decoded = ImageIO.read(new ByteArrayInputStream(pdfImage.bytes()));
     assertThat(pdfImage.contentType()).isEqualTo("image/jpeg");
@@ -202,9 +206,55 @@ class ImageNormalizerTest {
   }
 
   @Test
+  void normalizesFileNameExtensionsOnlyWhenTargetMimeTypeRequiresIt() {
+    assertThat(ImageCompressionSupport.normalizeFileNameExtension("facade.webp", "image/jpeg"))
+        .isEqualTo("facade.jpg");
+    assertThat(ImageCompressionSupport.normalizeFileNameExtension("facade.TIFF", "image/png"))
+        .isEqualTo("facade.png");
+    assertThat(ImageCompressionSupport.normalizeFileNameExtension("drone.JPEG", "image/jpeg"))
+        .isEqualTo("drone.JPEG");
+    assertThat(ImageCompressionSupport.normalizeFileNameExtension("noext", "image/png"))
+        .isEqualTo("noext.png");
+    assertThat(ImageCompressionSupport.normalizeFileNameExtension("dir.v1/noext", "image/jpeg"))
+        .isEqualTo("dir.v1/noext.jpg");
+    assertThat(
+            ImageCompressionSupport.normalizeFileNameExtension("contract.pdf", "application/pdf"))
+        .isEqualTo("contract.pdf");
+  }
+
+  @Test
+  void optimizesChatImagesBestEffortWhileLeavingStubsAndNonImagesUntouched() throws Exception {
+    byte[] oversized = createJpegBytes(3000, 1500);
+    ImageCompressionSupport.OptimizedImage optimized =
+        ImageCompressionSupport.optimizeChatImageIfDecodable(
+            oversized, "image/jpeg", MediaCompressionPolicy.defaults());
+    BufferedImage decoded = ImageIO.read(new ByteArrayInputStream(optimized.bytes()));
+    assertThat(optimized.contentType()).isEqualTo("image/jpeg");
+    assertThat(decoded.getWidth()).isEqualTo(1920);
+    assertThat(decoded.getHeight()).isEqualTo(960);
+
+    byte[] pngStub = new byte[] {(byte) 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
+    ImageCompressionSupport.OptimizedImage stubResult =
+        ImageCompressionSupport.optimizeChatImageIfDecodable(
+            pngStub, "image/png", MediaCompressionPolicy.defaults());
+    assertThat(stubResult.bytes()).isSameAs(pngStub);
+    assertThat(stubResult.contentType()).isEqualTo("image/png");
+
+    ImageCompressionSupport.OptimizedImage smallWebp =
+        ImageCompressionSupport.optimizeChatImageIfDecodable(
+            OPAQUE_WEBP, "image/webp", MediaCompressionPolicy.defaults());
+    assertThat(smallWebp.bytes()).isSameAs(OPAQUE_WEBP);
+    assertThat(smallWebp.contentType()).isEqualTo("image/webp");
+  }
+
+  @Test
   void returnsNullForCorruptInput() throws Exception {
-    assertThat(ImageNormalizer.normalize(new byte[] {1, 2, 3, 4}, "image/jpeg")).isNull();
-    assertThat(ImageNormalizer.normalize(new byte[0], "image/png")).isNull();
+    assertThat(ImageCompressionSupport.normalize(new byte[] {1, 2, 3, 4}, "image/jpeg")).isNull();
+    assertThat(ImageCompressionSupport.normalize(new byte[0], "image/png")).isNull();
+    assertThat(
+            ImageCompressionSupport.optimizeImage(
+                new byte[] {1, 2, 3, 4}, "image/png", MediaCompressionPolicy.defaults()))
+        .isNull();
   }
 
   private static byte[] createJpegBytes(int width, int height) throws IOException {
