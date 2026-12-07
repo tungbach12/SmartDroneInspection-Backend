@@ -34,9 +34,12 @@ import com.smartdroneinspection.inspections.repository.ReinspectionDefectVerific
 import com.smartdroneinspection.inspections.spi.ReportDraftPort;
 import com.smartdroneinspection.inspections.spi.ReportDraftPort.InspectionSummary;
 import com.smartdroneinspection.inspections.spi.ReportRenderPort;
+import com.smartdroneinspection.shared.api.MediaCompressionPolicyPort;
+import com.smartdroneinspection.shared.api.MediaCompressionPolicyPort.MediaCompressionPolicy;
 import com.smartdroneinspection.shared.auth.Roles;
 import com.smartdroneinspection.shared.exception.BusinessException;
 import com.smartdroneinspection.shared.storage.EvidenceObjectStore;
+import com.smartdroneinspection.shared.storage.ImageCompressionSupport;
 import com.smartdroneinspection.users.UserAccess;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -106,6 +109,12 @@ public class ReportService {
   private final Optional<com.smartdroneinspection.shared.api.InspectionReportAcceptancePort>
       reportAcceptancePort;
   private final Optional<FieldSessionFlightRepository> fieldSessionFlights;
+  private MediaCompressionPolicyPort mediaPolicyPort;
+
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  public void setMediaCompressionPolicyPort(MediaCompressionPolicyPort mediaPolicyPort) {
+    this.mediaPolicyPort = mediaPolicyPort;
+  }
 
   public ReportService(
       InspectionRepository inspections,
@@ -1066,10 +1075,17 @@ public class ReportService {
       }
     }
 
+    MediaCompressionPolicy mediaPolicy =
+        mediaPolicyPort != null
+            ? mediaPolicyPort.getMediaCompressionPolicy()
+            : MediaCompressionPolicy.defaults();
     List<ReportRenderPort.EvidenceView> evidenceViews = new ArrayList<>();
     for (Evidence item :
         evidence.findByInspectionIdAndIsDeletedFalseOrderByCreatedAtAsc(inspectionId)) {
-      byte[] content = !item.isVideo() && item.isReady() ? loadEvidenceBytes(item) : new byte[0];
+      ImageCompressionSupport.PdfImageResult pdfImage =
+          !item.isVideo() && item.isReady()
+              ? loadEvidenceForPdf(item, mediaPolicy)
+              : new ImageCompressionSupport.PdfImageResult(new byte[0], item.getContentType());
       String sourceVideoName =
           item.getSourceVideoEvidenceId() != null
                   && evidenceById.containsKey(item.getSourceVideoEvidenceId())
@@ -1079,11 +1095,11 @@ public class ReportService {
           new ReportRenderPort.EvidenceView(
               item.getId().toString(),
               item.getFileName(),
-              item.getContentType(),
+              pdfImage.contentType(),
               item.getCaptureTime() == null ? null : item.getCaptureTime().toString(),
               item.getLocationDescription(),
               item.getFieldSessionId() == null ? null : item.getFieldSessionId().toString(),
-              content,
+              pdfImage.bytes(),
               sourceVideoName,
               item.getSourceTimestampSeconds()));
     }
@@ -1138,11 +1154,19 @@ public class ReportService {
                 "Report document storage is not configured"));
   }
 
-  private byte[] loadEvidenceBytes(Evidence item) {
+  private ImageCompressionSupport.PdfImageResult loadEvidenceForPdf(
+      Evidence item, MediaCompressionPolicy mediaPolicy) {
     try (InputStream input = requireObjectStore().open(item.getObjectKey())) {
-      return input.readAllBytes();
+      byte[] rawBytes = input.readAllBytes();
+      if (rawBytes.length == 0) {
+        return new ImageCompressionSupport.PdfImageResult(new byte[0], item.getContentType());
+      }
+      if (!item.isImage()) {
+        return new ImageCompressionSupport.PdfImageResult(rawBytes, item.getContentType());
+      }
+      return ImageNormalizer.normalizeForPdf(rawBytes, item.getContentType(), mediaPolicy);
     } catch (IOException ex) {
-      return new byte[0];
+      return new ImageCompressionSupport.PdfImageResult(new byte[0], item.getContentType());
     }
   }
 

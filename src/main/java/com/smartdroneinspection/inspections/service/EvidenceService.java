@@ -16,6 +16,8 @@ import com.smartdroneinspection.inspections.repository.FieldSessionRepository;
 import com.smartdroneinspection.inspections.repository.FindingRepository;
 import com.smartdroneinspection.inspections.repository.InspectionReportRepository;
 import com.smartdroneinspection.inspections.repository.InspectionRepository;
+import com.smartdroneinspection.shared.api.MediaCompressionPolicyPort;
+import com.smartdroneinspection.shared.api.MediaCompressionPolicyPort.MediaCompressionPolicy;
 import com.smartdroneinspection.shared.auth.Roles;
 import com.smartdroneinspection.shared.exception.BusinessException;
 import com.smartdroneinspection.shared.storage.EvidenceObjectStore;
@@ -76,6 +78,7 @@ public class EvidenceService {
   private final UserAccess userAccess;
   private final EvidenceUploadProperties uploadProperties;
   private final Optional<VideoProcessingWorker> videoWorker;
+  private final Optional<MediaCompressionPolicyPort> mediaPolicyPort;
 
   public EvidenceService(
       InspectionRepository inspections,
@@ -94,6 +97,30 @@ public class EvidenceService {
         objectStore,
         userAccess,
         new EvidenceUploadProperties(),
+        Optional.empty(),
+        Optional.empty());
+  }
+
+  public EvidenceService(
+      InspectionRepository inspections,
+      EvidenceRepository evidence,
+      InspectionReportRepository reports,
+      FindingRepository findings,
+      FieldSessionRepository sessions,
+      Optional<EvidenceObjectStore> objectStore,
+      UserAccess userAccess,
+      EvidenceUploadProperties uploadProperties,
+      Optional<VideoProcessingWorker> videoWorker) {
+    this(
+        inspections,
+        evidence,
+        reports,
+        findings,
+        sessions,
+        objectStore,
+        userAccess,
+        uploadProperties,
+        videoWorker,
         Optional.empty());
   }
 
@@ -107,7 +134,8 @@ public class EvidenceService {
       Optional<EvidenceObjectStore> objectStore,
       UserAccess userAccess,
       EvidenceUploadProperties uploadProperties,
-      Optional<VideoProcessingWorker> videoWorker) {
+      Optional<VideoProcessingWorker> videoWorker,
+      Optional<MediaCompressionPolicyPort> mediaPolicyPort) {
     this.inspections = inspections;
     this.evidence = evidence;
     this.reports = reports;
@@ -118,6 +146,7 @@ public class EvidenceService {
     this.uploadProperties =
         uploadProperties != null ? uploadProperties : new EvidenceUploadProperties();
     this.videoWorker = videoWorker != null ? videoWorker : Optional.empty();
+    this.mediaPolicyPort = mediaPolicyPort != null ? mediaPolicyPort : Optional.empty();
   }
 
   @Transactional
@@ -310,8 +339,12 @@ public class EvidenceService {
     // type alone is not proof of content, so image bytes must decode before they are stored.
     ImageNormalizer.NormalizedImage normalizedImage = null;
     if (DECODABLE_IMAGE_TYPES.contains(contentType)) {
+      MediaCompressionPolicy mediaPolicy =
+          mediaPolicyPort
+              .map(MediaCompressionPolicyPort::getMediaCompressionPolicy)
+              .orElseGet(MediaCompressionPolicy::defaults);
       try {
-        normalizedImage = ImageNormalizer.normalize(content, contentType);
+        normalizedImage = ImageNormalizer.normalize(content, contentType, mediaPolicy);
       } catch (IOException ex) {
         throw new BusinessException(
             HttpStatus.BAD_REQUEST,

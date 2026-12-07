@@ -18,6 +18,7 @@ import com.smartdroneinspection.inspections.domain.InspectionFlightPermit;
 import com.smartdroneinspection.inspections.domain.InspectionReport;
 import com.smartdroneinspection.inspections.domain.InspectorRating;
 import com.smartdroneinspection.inspections.domain.InspectorReliabilityEvent;
+import com.smartdroneinspection.inspections.domain.PlatformMediaSettings;
 import com.smartdroneinspection.inspections.domain.RatingCriterionConfig;
 import com.smartdroneinspection.notifications.domain.Notification;
 import com.smartdroneinspection.users.domain.AuthSession;
@@ -53,6 +54,7 @@ class PersistenceEntityMappingTest {
           EvidenceUploadSession.class,
           Finding.class,
           InspectionReport.class,
+          PlatformMediaSettings.class,
           Notification.class,
           AuthSession.class,
           InspectorProfile.class,

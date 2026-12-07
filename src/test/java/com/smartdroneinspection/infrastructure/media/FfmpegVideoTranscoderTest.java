@@ -130,4 +130,56 @@ class FfmpegVideoTranscoderTest {
     assertThat(image.getWidth()).isEqualTo(640);
     assertThat(image.getHeight()).isEqualTo(360);
   }
+
+  @Test
+  void respectsCustomVideoTranscodeOptionsAndCopyModeWhenDisabled() throws Exception {
+    Path rawVideo = tempDir.resolve("input-1440p.mp4");
+    Process generate =
+        new ProcessBuilder(
+                List.of(
+                    "ffmpeg",
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-y",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "testsrc=duration=2:size=2560x1440:rate=10",
+                    "-c:v",
+                    "libx264",
+                    "-preset",
+                    "ultrafast",
+                    "-pix_fmt",
+                    "yuv420p",
+                    rawVideo.toAbsolutePath().toString()))
+            .start();
+    assertThat(generate.waitFor()).isZero();
+
+    FfmpegVideoTranscoder transcoder =
+        new FfmpegVideoTranscoder(
+            new MediaProcessingProperties("ffmpeg", "ffprobe", Duration.ofMinutes(2), 1, true),
+            new ObjectMapper());
+
+    VideoTranscodePort.TranscodeResult scaled720p =
+        transcoder.transcode(
+            rawVideo,
+            tempDir.resolve("out-720p"),
+            new VideoTranscodePort.VideoTranscodeOptions(
+                true, 1280, 720, 28, "ultrafast", 96, 320, 75));
+    assertThat(scaled720p.width()).isEqualTo(1280);
+    assertThat(scaled720p.height()).isEqualTo(720);
+    BufferedImage smallPoster = ImageIO.read(scaled720p.posterFile().toFile());
+    assertThat(Math.max(smallPoster.getWidth(), smallPoster.getHeight())).isLessThanOrEqualTo(320);
+
+    VideoTranscodePort.TranscodeResult copyPassthrough =
+        transcoder.transcode(
+            rawVideo,
+            tempDir.resolve("out-copy"),
+            new VideoTranscodePort.VideoTranscodeOptions(
+                false, 1280, 720, 28, "ultrafast", 96, 480, 80));
+    assertThat(copyPassthrough.width()).isEqualTo(2560);
+    assertThat(copyPassthrough.height()).isEqualTo(1440);
+    assertThat(Files.size(copyPassthrough.posterFile())).isGreaterThan(0);
+  }
 }

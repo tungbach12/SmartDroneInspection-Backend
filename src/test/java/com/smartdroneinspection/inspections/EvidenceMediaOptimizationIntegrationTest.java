@@ -107,8 +107,8 @@ class EvidenceMediaOptimizationIntegrationTest {
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.data.processingStatus").value("READY"))
             .andExpect(jsonPath("$.data.hasThumbnail").value(true))
-            .andExpect(jsonPath("$.data.mediaWidth").value(2048))
-            .andExpect(jsonPath("$.data.mediaHeight").value(1024))
+            .andExpect(jsonPath("$.data.mediaWidth").value(1920))
+            .andExpect(jsonPath("$.data.mediaHeight").value(960))
             .andExpect(jsonPath("$.data.originalSizeBytes").value(sourceBytes.length))
             .andReturn();
 
@@ -128,8 +128,8 @@ class EvidenceMediaOptimizationIntegrationTest {
             .andReturn();
     BufferedImage primaryImg =
         ImageIO.read(new ByteArrayInputStream(primaryResult.getResponse().getContentAsByteArray()));
-    assertThat(primaryImg.getWidth()).isEqualTo(2048);
-    assertThat(primaryImg.getHeight()).isEqualTo(1024);
+    assertThat(primaryImg.getWidth()).isEqualTo(1920);
+    assertThat(primaryImg.getHeight()).isEqualTo(960);
 
     MvcResult thumbResult =
         mockMvc

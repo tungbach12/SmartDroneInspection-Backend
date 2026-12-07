@@ -9,6 +9,7 @@ import com.smartdroneinspection.inspections.repository.EvidenceRepository;
 import com.smartdroneinspection.inspections.repository.EvidenceUploadSessionRepository;
 import com.smartdroneinspection.inspections.repository.InspectionRepository;
 import com.smartdroneinspection.inspections.spi.VideoTranscodePort;
+import com.smartdroneinspection.shared.api.MediaCompressionPolicyPort;
 import com.smartdroneinspection.shared.storage.EvidenceObjectStore;
 import jakarta.annotation.PreDestroy;
 import java.io.IOException;
@@ -65,12 +66,18 @@ public class VideoProcessingWorker {
   private final Set<UUID> activeIds = ConcurrentHashMap.newKeySet();
   private InspectionRepository inspectionRepository;
   private ApplicationEventPublisher eventPublisher;
+  private MediaCompressionPolicyPort mediaPolicyPort;
 
   @Autowired(required = false)
   public void setNotificationDependencies(
       InspectionRepository inspectionRepository, ApplicationEventPublisher eventPublisher) {
     this.inspectionRepository = inspectionRepository;
     this.eventPublisher = eventPublisher;
+  }
+
+  @Autowired(required = false)
+  public void setMediaCompressionPolicyPort(MediaCompressionPolicyPort mediaPolicyPort) {
+    this.mediaPolicyPort = mediaPolicyPort;
   }
 
   public VideoProcessingWorker(
@@ -204,7 +211,13 @@ public class VideoProcessingWorker {
       }
 
       VideoTranscodePort.TranscodeResult result =
-          processor.transcodeTo1080pFaststart(rawFile, workDir);
+          mediaPolicyPort != null
+              ? processor.transcode(
+                  rawFile,
+                  workDir,
+                  VideoTranscodePort.VideoTranscodeOptions.from(
+                      mediaPolicyPort.getMediaCompressionPolicy()))
+              : processor.transcodeTo1080pFaststart(rawFile, workDir);
 
       try (InputStream videoIn = Files.newInputStream(result.processedVideoFile())) {
         store.put(

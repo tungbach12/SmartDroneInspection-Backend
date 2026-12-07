@@ -2,6 +2,8 @@ package com.smartdroneinspection.inspections.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.smartdroneinspection.shared.api.MediaCompressionPolicyPort.MediaCompressionPolicy;
+import com.smartdroneinspection.shared.storage.ImageCompressionSupport;
 import java.awt.Color;
 import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
@@ -10,27 +12,37 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.Base64;
+import java.util.Random;
 import javax.imageio.ImageIO;
 import org.junit.jupiter.api.Test;
 
 class ImageNormalizerTest {
 
+  private static final byte[] OPAQUE_WEBP =
+      Base64.getDecoder()
+          .decode(
+              "UklGRk4AAABXRUJQVlA4IEIAAAAwAwCdASpAACAAPpFIn0ulpCKhpAgAsBIJZwAAH7YI6NAAAP71WL//+5wP/9nA//2cD+Ov/16pa5Oj+WlzaCgAAAA=");
+
+  private static final byte[] ALPHA_WEBP =
+      Base64.getDecoder().decode("UklGRhoAAABXRUJQVlA4TA0AAAAvH8AHEAcQERGIiP4HAA==");
+
   @Test
-  void resizesOversizedJpegTo2048AndCreates480Thumbnail() throws Exception {
+  void resizesOversizedJpegTo1920AndCreates480Thumbnail() throws Exception {
     byte[] source = createJpegBytes(3200, 1600);
 
     ImageNormalizer.NormalizedImage normalized = ImageNormalizer.normalize(source, "image/jpeg");
 
     assertThat(normalized).isNotNull();
-    assertThat(normalized.width()).isEqualTo(2048);
-    assertThat(normalized.height()).isEqualTo(1024);
+    assertThat(normalized.width()).isEqualTo(1920);
+    assertThat(normalized.height()).isEqualTo(960);
     assertThat(normalized.primaryContentType()).isEqualTo("image/jpeg");
     assertThat(normalized.thumbnailContentType()).isEqualTo("image/jpeg");
 
     BufferedImage primary = ImageIO.read(new ByteArrayInputStream(normalized.primaryBytes()));
     BufferedImage thumb = ImageIO.read(new ByteArrayInputStream(normalized.thumbnailBytes()));
-    assertThat(primary.getWidth()).isEqualTo(2048);
-    assertThat(primary.getHeight()).isEqualTo(1024);
+    assertThat(primary.getWidth()).isEqualTo(1920);
+    assertThat(primary.getHeight()).isEqualTo(960);
     assertThat(thumb.getWidth()).isEqualTo(480);
     assertThat(thumb.getHeight()).isEqualTo(240);
   }
@@ -75,8 +87,8 @@ class ImageNormalizerTest {
     assertThat(normalized).isNotNull();
     assertThat(normalized.primaryContentType()).isEqualTo("image/png");
     assertThat(normalized.thumbnailContentType()).isEqualTo("image/png");
-    assertThat(normalized.width()).isEqualTo(2048);
-    assertThat(normalized.height()).isEqualTo(1024);
+    assertThat(normalized.width()).isEqualTo(1920);
+    assertThat(normalized.height()).isEqualTo(960);
 
     BufferedImage primary = ImageIO.read(new ByteArrayInputStream(normalized.primaryBytes()));
     assertThat((primary.getRGB(5, 5) >>> 24) & 0xFF).isZero();
@@ -102,6 +114,94 @@ class ImageNormalizerTest {
   }
 
   @Test
+  void convertsWebpAndTiffToBrowserSafeFormats() throws Exception {
+    ImageNormalizer.NormalizedImage opaqueWebp =
+        ImageNormalizer.normalize(OPAQUE_WEBP, "image/webp");
+    assertThat(opaqueWebp).isNotNull();
+    assertThat(opaqueWebp.primaryContentType()).isEqualTo("image/jpeg");
+    assertThat(opaqueWebp.width()).isEqualTo(64);
+    assertThat(opaqueWebp.height()).isEqualTo(32);
+
+    ImageNormalizer.NormalizedImage alphaWebp = ImageNormalizer.normalize(ALPHA_WEBP, "image/webp");
+    assertThat(alphaWebp).isNotNull();
+    assertThat(alphaWebp.primaryContentType()).isEqualTo("image/png");
+
+    BufferedImage tiffImg = new BufferedImage(600, 300, BufferedImage.TYPE_INT_RGB);
+    ByteArrayOutputStream tiffOut = new ByteArrayOutputStream();
+    assertThat(ImageIO.write(tiffImg, "tiff", tiffOut)).isTrue();
+    ImageNormalizer.NormalizedImage tiff =
+        ImageNormalizer.normalize(tiffOut.toByteArray(), "image/tiff");
+    assertThat(tiff).isNotNull();
+    assertThat(tiff.primaryContentType()).isEqualTo("image/jpeg");
+    assertThat(tiff.width()).isEqualTo(600);
+    assertThat(tiff.height()).isEqualTo(300);
+  }
+
+  @Test
+  void reencodesHeavyOpaquePngUnderFullHdWhenAboveThresholdAndSmaller() throws Exception {
+    BufferedImage noisy = new BufferedImage(1200, 800, BufferedImage.TYPE_INT_RGB);
+    Random rng = new Random(42);
+    for (int y = 0; y < 800; y++) {
+      for (int x = 0; x < 1200; x++) {
+        int r = rng.nextInt(256);
+        int g = rng.nextInt(256);
+        int b = rng.nextInt(256);
+        noisy.setRGB(x, y, (r << 16) | (g << 8) | b);
+      }
+    }
+    ByteArrayOutputStream pngOut = new ByteArrayOutputStream();
+    ImageIO.write(noisy, "png", pngOut);
+    byte[] source = pngOut.toByteArray();
+    assertThat(source.length).isGreaterThan(500 * 1024);
+
+    ImageNormalizer.NormalizedImage normalized = ImageNormalizer.normalize(source, "image/png");
+
+    assertThat(normalized).isNotNull();
+    assertThat(normalized.primaryContentType()).isEqualTo("image/jpeg");
+    assertThat(normalized.primaryBytes().length).isLessThan(source.length);
+  }
+
+  @Test
+  void respectsCustomPolicyAndCompressionDisabledSwitch() throws Exception {
+    byte[] source = createJpegBytes(4000, 2000);
+
+    MediaCompressionPolicy customPolicy =
+        new MediaCompressionPolicy(
+            true, 1280, 75, 250, 320, 70, 800, 75, true, 1280, 720, 26, "fast", 96);
+    ImageNormalizer.NormalizedImage resized =
+        ImageNormalizer.normalize(source, "image/jpeg", customPolicy);
+    assertThat(resized).isNotNull();
+    assertThat(resized.width()).isEqualTo(1280);
+    assertThat(resized.height()).isEqualTo(640);
+    BufferedImage thumb = ImageIO.read(new ByteArrayInputStream(resized.thumbnailBytes()));
+    assertThat(thumb.getWidth()).isEqualTo(320);
+
+    MediaCompressionPolicy disabledPolicy =
+        new MediaCompressionPolicy(
+            false, 1280, 75, 250, 320, 70, 800, 75, false, 1280, 720, 26, "fast", 96);
+    ImageNormalizer.NormalizedImage untouched =
+        ImageNormalizer.normalize(source, "image/jpeg", disabledPolicy);
+    assertThat(untouched).isNotNull();
+    assertThat(untouched.primaryBytes()).isSameAs(source);
+    assertThat(untouched.width()).isEqualTo(4000);
+    assertThat(untouched.height()).isEqualTo(2000);
+    assertThat(untouched.thumbnailBytes()).isNotEmpty();
+  }
+
+  @Test
+  void normalizesImagesForPdfWithinConfiguredBounds() throws Exception {
+    byte[] source = createJpegBytes(1920, 960);
+
+    ImageCompressionSupport.PdfImageResult pdfImage =
+        ImageNormalizer.normalizeForPdf(source, "image/jpeg", MediaCompressionPolicy.defaults());
+
+    BufferedImage decoded = ImageIO.read(new ByteArrayInputStream(pdfImage.bytes()));
+    assertThat(pdfImage.contentType()).isEqualTo("image/jpeg");
+    assertThat(decoded.getWidth()).isEqualTo(1024);
+    assertThat(decoded.getHeight()).isEqualTo(512);
+  }
+
+  @Test
   void returnsNullForCorruptInput() throws Exception {
     assertThat(ImageNormalizer.normalize(new byte[] {1, 2, 3, 4}, "image/jpeg")).isNull();
     assertThat(ImageNormalizer.normalize(new byte[0], "image/png")).isNull();
@@ -124,8 +224,6 @@ class ImageNormalizerTest {
   }
 
   private static byte[] prependExifOrientation(byte[] jpegBytes, int orientation) {
-    // Minimal little-endian TIFF segment with 1 IFD0 entry: tag 0x0112 (Orientation), type SHORT
-    // (3), count 1.
     ByteBuffer tiff = ByteBuffer.allocate(8 + 2 + 12 + 4).order(ByteOrder.LITTLE_ENDIAN);
     tiff.put((byte) 'I').put((byte) 'I');
     tiff.putShort((short) 42);

@@ -6,8 +6,11 @@ import com.smartdroneinspection.assets.domain.Asset;
 import com.smartdroneinspection.assets.domain.AssetDocument;
 import com.smartdroneinspection.assets.domain.enums.AssetStatus;
 import com.smartdroneinspection.assets.repository.AssetRepository;
+import com.smartdroneinspection.shared.api.MediaCompressionPolicyPort;
+import com.smartdroneinspection.shared.api.MediaCompressionPolicyPort.MediaCompressionPolicy;
 import com.smartdroneinspection.shared.exception.BusinessException;
 import com.smartdroneinspection.shared.storage.EvidenceObjectStore;
+import com.smartdroneinspection.shared.storage.ImageCompressionSupport;
 import com.smartdroneinspection.users.UserAccess;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -20,6 +23,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -36,16 +40,28 @@ public class AssetDocumentService {
   private final Optional<EvidenceObjectStore> objectStore;
   private final UserAccess userAccess;
   private final AssetProperties properties;
+  private final Optional<MediaCompressionPolicyPort> mediaPolicyPort;
 
   public AssetDocumentService(
       AssetRepository assets,
       Optional<EvidenceObjectStore> objectStore,
       UserAccess userAccess,
       AssetProperties properties) {
+    this(assets, objectStore, userAccess, properties, Optional.empty());
+  }
+
+  @Autowired
+  public AssetDocumentService(
+      AssetRepository assets,
+      Optional<EvidenceObjectStore> objectStore,
+      UserAccess userAccess,
+      AssetProperties properties,
+      Optional<MediaCompressionPolicyPort> mediaPolicyPort) {
     this.assets = assets;
     this.objectStore = objectStore;
     this.userAccess = userAccess;
     this.properties = properties;
+    this.mediaPolicyPort = mediaPolicyPort != null ? mediaPolicyPort : Optional.empty();
   }
 
   /**
@@ -102,10 +118,30 @@ public class AssetDocumentService {
     }
     requireWithinSizeLimit(content.length, maxSizeBytes());
 
+    byte[] storedBytes = content;
+    String storedContentType = contentType;
+    if (contentType.startsWith("image/")) {
+      MediaCompressionPolicy mediaPolicy =
+          mediaPolicyPort
+              .map(MediaCompressionPolicyPort::getMediaCompressionPolicy)
+              .orElseGet(MediaCompressionPolicy::defaults);
+      try {
+        ImageCompressionSupport.NormalizedImageResult normalized =
+            ImageCompressionSupport.normalize(content, contentType, mediaPolicy);
+        if (normalized != null && normalized.primaryBytes() != null) {
+          storedBytes = normalized.primaryBytes();
+          storedContentType = normalized.primaryContentType();
+        }
+      } catch (IOException ignored) {
+        // Fall back to original bytes if an image upload cannot be re-encoded.
+      }
+    }
+
     String objectKey = "assets/" + assetId + "/documents/" + UUID.randomUUID();
     EvidenceObjectStore store = requireObjectStore();
     try {
-      store.put(objectKey, contentType, content.length, new ByteArrayInputStream(content));
+      store.put(
+          objectKey, storedContentType, storedBytes.length, new ByteArrayInputStream(storedBytes));
     } catch (IOException ex) {
       throw new BusinessException(
           HttpStatus.BAD_GATEWAY, "STORAGE_UNAVAILABLE", "Object storage is unavailable");
@@ -116,9 +152,9 @@ public class AssetDocumentService {
             actorId,
             primaryImage ? "ASSET_PHOTO" : documentType,
             sanitizeFileName(file.getOriginalFilename()),
-            contentType,
-            content.length,
-            sha256(content),
+            storedContentType,
+            storedBytes.length,
+            sha256(storedBytes),
             objectKey,
             documentDate);
     assets.saveAndFlush(asset);
