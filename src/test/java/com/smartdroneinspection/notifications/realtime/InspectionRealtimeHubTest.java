@@ -7,6 +7,8 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.smartdroneinspection.contracts.events.PaymentSettledEvent;
+import com.smartdroneinspection.inspections.events.TelemetryUpdatedEvent;
+import com.smartdroneinspection.shared.api.AirspaceZoneAdvisor;
 import com.smartdroneinspection.shared.api.InspectionRealtimeAccessPort;
 import com.smartdroneinspection.users.UserAccess;
 import jakarta.servlet.http.HttpServletRequest;
@@ -144,6 +146,73 @@ class InspectionRealtimeHubTest {
     handler.afterConnectionClosed(mgrSession, CloseStatus.NORMAL);
     WebSocketSession staleSession = mock(WebSocketSession.class);
     verifyNoInteractions(staleSession);
+  }
+
+  @Test
+  void telemetryUpdatedTargetsSubscribedInspectionOnlyWithoutManagerFeedNoise() throws Exception {
+    InspectionRealtimeAccessPort accessPort = mock(InspectionRealtimeAccessPort.class);
+    InspectionRealtimeWebSocketHandler handler =
+        new InspectionRealtimeWebSocketHandler(objectMapper, Optional.of(accessPort));
+    InspectionRealtimeEventListener listener = new InspectionRealtimeEventListener(handler);
+
+    UUID inspectorId = UUID.randomUUID();
+    UUID managerId = UUID.randomUUID();
+    UUID inspectionId = UUID.randomUUID();
+    UUID fieldSessionId = UUID.randomUUID();
+    UUID flightId = UUID.randomUUID();
+
+    when(accessPort.canSubscribeInspection(inspectorId, inspectionId)).thenReturn(true);
+    when(accessPort.canSubscribeManagerFeed(managerId)).thenReturn(true);
+
+    WebSocketSession inspSession = openSession("sess-insp", inspectorId);
+    WebSocketSession mgrFeedOnly = openSession("sess-mgr-feed", managerId);
+    handler.afterConnectionEstablished(inspSession);
+    handler.afterConnectionEstablished(mgrFeedOnly);
+
+    handler.handleTextMessage(
+        inspSession,
+        new TextMessage(
+            objectMapper.writeValueAsString(
+                Map.of("type", "SUBSCRIBE_INSPECTION", "inspectionId", inspectionId.toString()))));
+    handler.handleTextMessage(
+        mgrFeedOnly, new TextMessage("{\"type\":\"SUBSCRIBE_MANAGER_FEED\"}"));
+
+    listener.onTelemetryUpdated(
+        new TelemetryUpdatedEvent(
+            inspectionId,
+            fieldSessionId,
+            flightId,
+            "IN_FLIGHT",
+            "SIMULATOR",
+            true,
+            "CONNECTED",
+            Instant.parse("2026-12-07T08:00:00Z"),
+            new BigDecimal("10.520350"),
+            new BigDecimal("106.730950"),
+            35.0,
+            6.2,
+            135.0,
+            82,
+            3,
+            14,
+            "AUTO",
+            true,
+            4,
+            142.5,
+            new AirspaceZoneAdvisor.AirspaceProximityAssessment(
+                false, true, false, 61.0, "BQP-CB-45715", "BQP Zone", "NO_FLY_ZONE", "BQP"),
+            80));
+
+    ArgumentCaptor<TextMessage> inspMessages = ArgumentCaptor.forClass(TextMessage.class);
+    verify(inspSession, org.mockito.Mockito.times(2)).sendMessage(inspMessages.capture());
+    assertThat(inspMessages.getAllValues().getLast().getPayload())
+        .contains("TELEMETRY_UPDATED")
+        .contains("BQP-CB-45715")
+        .contains("\"geofenceProximityBufferMeters\":80");
+
+    ArgumentCaptor<TextMessage> mgrMessages = ArgumentCaptor.forClass(TextMessage.class);
+    verify(mgrFeedOnly, org.mockito.Mockito.times(1)).sendMessage(mgrMessages.capture());
+    assertThat(mgrMessages.getValue().getPayload()).doesNotContain("TELEMETRY_UPDATED");
   }
 
   private static WebSocketSession openSession(String sessionId, UUID userId) {

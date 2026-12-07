@@ -72,6 +72,7 @@ class MissionTelemetry(BaseModel):
     armed: bool | None
     currentWaypoint: int | None
     distanceFlownMeters: float
+    flightTrace: list[FlightTracePoint] = Field(default_factory=list)
 
 
 class FlightTracePoint(BaseModel):
@@ -307,6 +308,7 @@ class MissionRuntime:
         self.sim_lat = request.latitude or 10.762622
         self.sim_lon = request.longitude or 106.660172
         self.sim_alt = 0.0
+        self.sim_heading = 0.0
         self.sim_index = 0
         self.flight_trace: list[FlightTracePoint] = []
         self.task: asyncio.Task | None = None
@@ -373,20 +375,41 @@ async def trigger_simulator_orbit() -> None:
 async def simulate_mission(mission: MissionRuntime) -> None:
     """Simulate service telemetry only; inspection items are never a route."""
     mission.state = MissionState.IN_FLIGHT
-    # Pure telemetry demo circle around the asset origin; checklist names are metadata only.
-    steps = 12
-    radius_deg = 0.00004
+    # Pure telemetry demo orbit (~35 m radius) around the asset origin; checklist names are metadata only.
+    steps = 24
+    radius_deg = 0.00032
+    cos_lat = max(0.2, math.cos(math.radians(mission.request.latitude or 10.762622)))
     try:
         for index in range(steps):
             await asyncio.sleep(SIMULATION_STEP_SECONDS)
             old_lat, old_lon = mission.sim_lat, mission.sim_lon
             angle = (2 * math.pi * (index + 1)) / steps
-            mission.sim_lat = mission.request.latitude + radius_deg * math.cos(angle)
-            mission.sim_lon = mission.request.longitude + radius_deg * math.sin(angle)
-            mission.sim_alt = 10.0
+            new_lat = (mission.request.latitude or 10.762622) + radius_deg * math.cos(angle)
+            new_lon = (mission.request.longitude or 106.660172) + (radius_deg / cos_lat) * math.sin(angle)
+            d_lat = new_lat - old_lat
+            d_lon = (new_lon - old_lon) * cos_lat
+            if abs(d_lat) > 1e-9 or abs(d_lon) > 1e-9:
+                mission.sim_heading = round(math.degrees(math.atan2(d_lon, d_lat)) % 360.0, 1)
+            mission.sim_lat = new_lat
+            mission.sim_lon = new_lon
+            mission.sim_alt = 18.0
             mission.distance_m += haversine(old_lat, old_lon, mission.sim_lat, mission.sim_lon)
             mission.sim_index = index + 1
             mission.max_altitude = max(mission.max_altitude or 0.0, mission.sim_alt)
+            if len(mission.flight_trace) < 300:
+                mission.flight_trace.append(
+                    FlightTracePoint(
+                        latitude=mission.sim_lat,
+                        longitude=mission.sim_lon,
+                        altitudeMeters=mission.sim_alt,
+                        groundSpeedMps=2.5,
+                        headingDeg=mission.sim_heading,
+                        batteryPercent=max(0, 100 - round(mission.distance_m / 100)),
+                        flightMode="SIMULATED",
+                        waypoint=mission.sim_index,
+                        recordedAt=utc_now(),
+                    )
+                )
         mission.state = MissionState.LANDED
         mission.closed_at = utc_now()
     except asyncio.CancelledError:
@@ -468,17 +491,19 @@ def read_telemetry(mission: MissionRuntime) -> MissionTelemetry:
             armed=snap["armed"] if connected else None,
             currentWaypoint=snap["current_waypoint"] if connected else None,
             distanceFlownMeters=round(mission.distance_m, 2),
+            flightTrace=mission.flight_trace[-300:],
         )
     return MissionTelemetry(
         inspectionId=mission.request.inspectionId, fieldSessionId=mission.request.fieldSessionId,
         missionState=mission.state, telemetrySource="SMARTDRONEHUB_SIMULATION", connected=True,
         lastUpdateAt=utc_now(), latitude=mission.sim_lat, longitude=mission.sim_lon,
         altitudeMeters=mission.sim_alt,
-        groundSpeedMps=2.0 if mission.state == MissionState.IN_FLIGHT else 0.0,
-        headingDeg=45.0 if mission.state == MissionState.IN_FLIGHT else None,
+        groundSpeedMps=2.5 if mission.state == MissionState.IN_FLIGHT else 0.0,
+        headingDeg=mission.sim_heading if mission.state == MissionState.IN_FLIGHT else None,
         batteryPercent=max(0, 100 - round(mission.distance_m / 100)), flightMode="SIMULATED",
         armed=mission.state == MissionState.IN_FLIGHT, currentWaypoint=mission.sim_index,
         distanceFlownMeters=round(mission.distance_m, 2),
+        flightTrace=mission.flight_trace[-300:],
     )
 
 

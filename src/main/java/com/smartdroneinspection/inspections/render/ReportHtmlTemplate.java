@@ -183,7 +183,7 @@ public final class ReportHtmlTemplate {
           .append("</td><td>")
           .append(escape(orNotSupplied(item.captureTime(), context)))
           .append("</td><td>")
-          .append(escape(orNotSupplied(item.componentLocation(), context)))
+          .append(escape(formatLocationWithGps(item, context)))
           .append("</td></tr>");
     }
     body.append("</tbody></table>");
@@ -279,6 +279,13 @@ public final class ReportHtmlTemplate {
         if (attachedEvidence.sourceVideoFileName() != null) {
           body.append(" · ").append(escape(formatVideoTrace(context, attachedEvidence)));
         }
+        String coords = formatGpsCoords(attachedEvidence);
+        if (coords != null) {
+          body.append(" · GPS: ").append(escape(coords));
+        }
+        if (attachedEvidence.captureTime() != null && !attachedEvidence.captureTime().isBlank()) {
+          body.append(" · ").append(escape(attachedEvidence.captureTime()));
+        }
         body.append("</div></div>");
       }
       body.append("</div>");
@@ -360,7 +367,7 @@ public final class ReportHtmlTemplate {
             .append("</td><td>")
             .append(escape(orNotSupplied(item.captureTime(), context)))
             .append("</td><td>")
-            .append(escape(orNotSupplied(item.componentLocation(), context)))
+            .append(escape(formatLocationWithGps(item, context)))
             .append("</td></tr>");
       }
       body.append("</tbody></table>");
@@ -383,6 +390,30 @@ public final class ReportHtmlTemplate {
 
   private static boolean isVideoMedia(String contentType) {
     return contentType != null && contentType.startsWith("video/");
+  }
+
+  private static String formatLocationWithGps(
+      ReportRenderPort.EvidenceView item, ReportRenderPort.RenderContext context) {
+    String base = item.componentLocation() == null ? "" : item.componentLocation().trim();
+    String coords = formatGpsCoords(item);
+    if (!base.isEmpty() && coords != null) {
+      return base + " (" + coords + ")";
+    }
+    if (coords != null) {
+      return "GPS " + coords;
+    }
+    return orNotSupplied(item.componentLocation(), context);
+  }
+
+  private static String formatGpsCoords(ReportRenderPort.EvidenceView item) {
+    if (item == null || item.latitude() == null || item.longitude() == null) {
+      return null;
+    }
+    return String.format(
+        java.util.Locale.ROOT,
+        "%.6f, %.6f",
+        item.latitude().doubleValue(),
+        item.longitude().doubleValue());
   }
 
   private static String formatVideoTrace(

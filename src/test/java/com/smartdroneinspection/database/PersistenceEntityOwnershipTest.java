@@ -38,6 +38,12 @@ class PersistenceEntityOwnershipTest {
         Arguments.of(
             "assets", "asset_documents", "com.smartdroneinspection.assets.domain.AssetDocument"),
         Arguments.of(
+            "assets", "airspace_zones", "com.smartdroneinspection.assets.domain.AirspaceZone"),
+        Arguments.of(
+            "inspections",
+            "flight_airspace_violations",
+            "com.smartdroneinspection.inspections.domain.FlightAirspaceViolation"),
+        Arguments.of(
             "notifications",
             "notifications",
             "com.smartdroneinspection.notifications.domain.Notification"),
@@ -107,6 +113,14 @@ class PersistenceEntityOwnershipTest {
             "inspections",
             "inspection_message_attachments",
             "com.smartdroneinspection.inspections.domain.InspectionMessageAttachment"),
+        Arguments.of(
+            "contracts",
+            "service_request_assets",
+            "com.smartdroneinspection.contracts.domain.ServiceRequestAsset"),
+        Arguments.of(
+            "contracts",
+            "service_request_quote_items",
+            "com.smartdroneinspection.contracts.domain.ServiceRequestQuoteItem"),
         Arguments.of(
             "users",
             "inspector_flight_logs",

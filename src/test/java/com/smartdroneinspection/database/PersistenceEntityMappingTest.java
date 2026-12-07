@@ -2,17 +2,21 @@ package com.smartdroneinspection.database;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.smartdroneinspection.assets.domain.AirspaceZone;
 import com.smartdroneinspection.assets.domain.Asset;
 import com.smartdroneinspection.assets.domain.AssetCategory;
 import com.smartdroneinspection.assets.domain.AssetDocument;
 import com.smartdroneinspection.assets.domain.Drone;
 import com.smartdroneinspection.contracts.domain.GatewayInboundTransaction;
+import com.smartdroneinspection.contracts.domain.ServiceRequestAsset;
+import com.smartdroneinspection.contracts.domain.ServiceRequestQuoteItem;
 import com.smartdroneinspection.inspections.domain.Evidence;
 import com.smartdroneinspection.inspections.domain.EvidenceUploadSession;
 import com.smartdroneinspection.inspections.domain.FieldSession;
 import com.smartdroneinspection.inspections.domain.FieldSessionFlight;
 import com.smartdroneinspection.inspections.domain.FieldSessionTelemetry;
 import com.smartdroneinspection.inspections.domain.Finding;
+import com.smartdroneinspection.inspections.domain.FlightAirspaceViolation;
 import com.smartdroneinspection.inspections.domain.Inspection;
 import com.smartdroneinspection.inspections.domain.InspectionFlightPermit;
 import com.smartdroneinspection.inspections.domain.InspectionReport;
@@ -36,11 +40,15 @@ class PersistenceEntityMappingTest {
 
   private static final List<Class<?>> FEATURE_ENTITIES =
       List.of(
+          AirspaceZone.class,
           Asset.class,
           AssetCategory.class,
           AssetDocument.class,
           Drone.class,
           GatewayInboundTransaction.class,
+          ServiceRequestAsset.class,
+          ServiceRequestQuoteItem.class,
+          FlightAirspaceViolation.class,
           Inspection.class,
           InspectionFlightPermit.class,
           InspectorReliabilityEvent.class,

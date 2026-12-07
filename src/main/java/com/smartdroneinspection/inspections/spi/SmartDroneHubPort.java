@@ -1,5 +1,6 @@
 package com.smartdroneinspection.inspections.spi;
 
+import com.smartdroneinspection.shared.api.AirspaceZoneAdvisor;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
@@ -73,6 +74,7 @@ public interface SmartDroneHubPort {
       String missionState,
       String telemetrySource,
       boolean connected,
+      String signalState,
       java.time.Instant lastUpdateAt,
       BigDecimal latitude,
       BigDecimal longitude,
@@ -80,10 +82,134 @@ public interface SmartDroneHubPort {
       Double groundSpeedMps,
       Double headingDeg,
       Integer batteryPercent,
+      Integer gpsFixType,
+      Integer satellitesVisible,
       String flightMode,
       Boolean armed,
       Integer currentWaypoint,
-      double distanceFlownMeters) {}
+      double distanceFlownMeters,
+      List<FlightTracePoint> flightTrace,
+      AirspaceZoneAdvisor.AirspaceProximityAssessment airspaceProximity,
+      Integer geofenceProximityBufferMeters) {
+
+    public Telemetry {
+      flightTrace = flightTrace == null ? List.of() : List.copyOf(flightTrace);
+    }
+
+    public Telemetry(
+        UUID inspectionId,
+        UUID fieldSessionId,
+        String missionState,
+        String telemetrySource,
+        boolean connected,
+        String signalState,
+        java.time.Instant lastUpdateAt,
+        BigDecimal latitude,
+        BigDecimal longitude,
+        Double altitudeMeters,
+        Double groundSpeedMps,
+        Double headingDeg,
+        Integer batteryPercent,
+        Integer gpsFixType,
+        Integer satellitesVisible,
+        String flightMode,
+        Boolean armed,
+        Integer currentWaypoint,
+        double distanceFlownMeters) {
+      this(
+          inspectionId,
+          fieldSessionId,
+          missionState,
+          telemetrySource,
+          connected,
+          signalState,
+          lastUpdateAt,
+          latitude,
+          longitude,
+          altitudeMeters,
+          groundSpeedMps,
+          headingDeg,
+          batteryPercent,
+          gpsFixType,
+          satellitesVisible,
+          flightMode,
+          armed,
+          currentWaypoint,
+          distanceFlownMeters,
+          List.of(),
+          null,
+          null);
+    }
+
+    public Telemetry(
+        UUID inspectionId,
+        UUID fieldSessionId,
+        String missionState,
+        String telemetrySource,
+        boolean connected,
+        java.time.Instant lastUpdateAt,
+        BigDecimal latitude,
+        BigDecimal longitude,
+        Double altitudeMeters,
+        Double groundSpeedMps,
+        Double headingDeg,
+        Integer batteryPercent,
+        String flightMode,
+        Boolean armed,
+        Integer currentWaypoint,
+        double distanceFlownMeters) {
+      this(
+          inspectionId,
+          fieldSessionId,
+          missionState,
+          telemetrySource,
+          connected,
+          connected ? "CONNECTED" : "DISCONNECTED",
+          lastUpdateAt,
+          latitude,
+          longitude,
+          altitudeMeters,
+          groundSpeedMps,
+          headingDeg,
+          batteryPercent,
+          null,
+          null,
+          flightMode,
+          armed,
+          currentWaypoint,
+          distanceFlownMeters,
+          List.of(),
+          null,
+          null);
+    }
+
+    public Telemetry withAirspaceContext(
+        AirspaceZoneAdvisor.AirspaceProximityAssessment assessment, int bufferMeters) {
+      return new Telemetry(
+          inspectionId,
+          fieldSessionId,
+          missionState,
+          telemetrySource,
+          connected,
+          signalState,
+          lastUpdateAt,
+          latitude,
+          longitude,
+          altitudeMeters,
+          groundSpeedMps,
+          headingDeg,
+          batteryPercent,
+          gpsFixType,
+          satellitesVisible,
+          flightMode,
+          armed,
+          currentWaypoint,
+          distanceFlownMeters,
+          flightTrace,
+          assessment,
+          bufferMeters);
+    }
+  }
 
   record FlightTracePoint(
       double latitude,

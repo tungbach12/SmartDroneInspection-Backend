@@ -106,6 +106,18 @@ public class InspectionRealtimeWebSocketHandler extends TextWebSocketHandler {
 
   public void broadcastInspectionUpdate(
       UUID inspectionId, String eventName, Map<String, Object> details) {
+    broadcast(inspectionId, eventName, details, true);
+  }
+
+  public void broadcastInspectionTelemetry(UUID inspectionId, Map<String, Object> details) {
+    broadcast(inspectionId, "TELEMETRY_UPDATED", details, false);
+  }
+
+  private void broadcast(
+      UUID inspectionId,
+      String eventName,
+      Map<String, Object> details,
+      boolean includeManagerFeed) {
     if (inspectionId == null) {
       return;
     }
@@ -115,9 +127,11 @@ public class InspectionRealtimeWebSocketHandler extends TextWebSocketHandler {
     if (inspectionSubscribers != null) {
       targets.addAll(inspectionSubscribers);
     }
-    Set<String> managerSubscribers = topicSessionIds.get(TOPIC_MANAGER_FEED);
-    if (managerSubscribers != null) {
-      targets.addAll(managerSubscribers);
+    if (includeManagerFeed) {
+      Set<String> managerSubscribers = topicSessionIds.get(TOPIC_MANAGER_FEED);
+      if (managerSubscribers != null) {
+        targets.addAll(managerSubscribers);
+      }
     }
     if (targets.isEmpty()) {
       return;

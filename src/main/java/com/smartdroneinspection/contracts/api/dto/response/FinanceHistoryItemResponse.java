@@ -28,6 +28,13 @@ public record FinanceHistoryItemResponse(
       String assetName,
       UUID inspectorId,
       String inspectorName) {
+    BigDecimal resolvedAmount = occurrence.getPaymentAmount();
+    if (resolvedAmount == null || resolvedAmount.signum() <= 0) {
+      resolvedAmount =
+          occurrence.getBalanceAmount() != null && occurrence.getBalanceAmount().signum() > 0
+              ? occurrence.getBalanceAmount()
+              : occurrence.getTotalPrice();
+    }
     return new FinanceHistoryItemResponse(
         occurrence.getId(),
         occurrence.getRequestId(),
@@ -38,7 +45,7 @@ public record FinanceHistoryItemResponse(
         inspectorId,
         inspectorName,
         occurrence.getCurrency(),
-        occurrence.getPaymentAmount(),
+        resolvedAmount,
         occurrence.getPaymentStatus().name(),
         occurrence.getPaymentMethod(),
         occurrence.getPaymentReference(),

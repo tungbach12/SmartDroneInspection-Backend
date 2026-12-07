@@ -2045,7 +2045,8 @@ public class InspectionCreationService {
         assetPhotoDocumentIds,
         inspectorAverageRating,
         inspectorRatingCount,
-        linkedRequest != null ? linkedRequest.requestId() : null);
+        linkedRequest != null ? linkedRequest.requestId() : null,
+        asset == null ? List.of() : asset.getBoundaryPolygon());
   }
 
   private UserAccess.ActiveUser requireOrgAdmin(UUID actorId) {

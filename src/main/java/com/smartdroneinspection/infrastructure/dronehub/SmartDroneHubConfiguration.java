@@ -1,7 +1,9 @@
 package com.smartdroneinspection.infrastructure.dronehub;
 
 import com.smartdroneinspection.inspections.spi.SmartDroneHubPort;
+import com.smartdroneinspection.inspections.spi.TelemetryFrameObserver;
 import java.net.http.HttpClient;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -44,8 +46,9 @@ class SmartDroneHubConfiguration {
   }
 
   @Bean
-  RemoteTelemetrySessionStore remoteTelemetrySessionStore(ObjectMapper objectMapper) {
-    return new RemoteTelemetrySessionStore(objectMapper);
+  RemoteTelemetrySessionStore remoteTelemetrySessionStore(
+      ObjectMapper objectMapper, ObjectProvider<TelemetryFrameObserver> frameObserverProvider) {
+    return new RemoteTelemetrySessionStore(objectMapper, frameObserverProvider);
   }
 
   @Bean

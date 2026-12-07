@@ -8,11 +8,13 @@ import com.smartdroneinspection.inspections.api.dto.request.StartFieldSessionReq
 import com.smartdroneinspection.inspections.api.dto.response.EvidenceResponse;
 import com.smartdroneinspection.inspections.api.dto.response.FieldSessionFlightResponse;
 import com.smartdroneinspection.inspections.api.dto.response.FieldSessionResponse;
+import com.smartdroneinspection.inspections.api.dto.response.FlightAirspaceViolationResponse;
 import com.smartdroneinspection.inspections.api.dto.response.SmartDroneHubBridgeTicketResponse;
 import com.smartdroneinspection.inspections.api.dto.response.SmartDroneHubFlightReportResponse;
 import com.smartdroneinspection.inspections.api.dto.response.SmartDroneHubMissionResponse;
 import com.smartdroneinspection.inspections.api.dto.response.SmartDroneHubTelemetryResponse;
 import com.smartdroneinspection.inspections.domain.FieldSession;
+import com.smartdroneinspection.inspections.service.FlightAirspaceMonitorService;
 import com.smartdroneinspection.inspections.service.InspectionDroneHubService;
 import com.smartdroneinspection.inspections.service.InspectionFieldSessionService;
 import com.smartdroneinspection.inspections.spi.SmartDroneHubPort;
@@ -22,6 +24,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -45,11 +49,22 @@ public class InspectionFieldSessionController {
 
   private final InspectionFieldSessionService fieldSessions;
   private final InspectionDroneHubService droneHub;
+  private final FlightAirspaceMonitorService airspaceMonitor;
 
   public InspectionFieldSessionController(
       InspectionFieldSessionService fieldSessions, InspectionDroneHubService droneHub) {
+    this(fieldSessions, droneHub, null);
+  }
+
+  @Autowired
+  public InspectionFieldSessionController(
+      InspectionFieldSessionService fieldSessions,
+      InspectionDroneHubService droneHub,
+      ObjectProvider<FlightAirspaceMonitorService> airspaceMonitorProvider) {
     this.fieldSessions = fieldSessions;
     this.droneHub = droneHub;
+    this.airspaceMonitor =
+        airspaceMonitorProvider != null ? airspaceMonitorProvider.getIfAvailable() : null;
   }
 
   @GetMapping
@@ -400,6 +415,7 @@ public class InspectionFieldSessionController {
         value.missionState(),
         value.telemetrySource(),
         value.connected(),
+        value.signalState(),
         value.lastUpdateAt(),
         value.latitude(),
         value.longitude(),
@@ -407,10 +423,15 @@ public class InspectionFieldSessionController {
         value.groundSpeedMps(),
         value.headingDeg(),
         value.batteryPercent(),
+        value.gpsFixType(),
+        value.satellitesVisible(),
         value.flightMode(),
         value.armed(),
         value.currentWaypoint(),
-        value.distanceFlownMeters());
+        value.distanceFlownMeters(),
+        value.flightTrace() != null ? value.flightTrace() : List.of(),
+        value.airspaceProximity(),
+        value.geofenceProximityBufferMeters());
   }
 
   private static SmartDroneHubFlightReportResponse flightReportResponse(
@@ -453,6 +474,30 @@ public class InspectionFieldSessionController {
     return ApiResponse.success(
         response(
             fieldSessions.forceAbort(subject(jwt), inspectionId, sessionId, request.reason())));
+  }
+
+  @GetMapping("/{sessionId}/violations")
+  @PreAuthorize("hasAnyRole('INSPECTOR', 'MANAGER', 'ADMIN')")
+  public ApiResponse<List<FlightAirspaceViolationResponse>> listAirspaceViolations(
+      @AuthenticationPrincipal Jwt jwt,
+      @PathVariable UUID inspectionId,
+      @PathVariable UUID sessionId) {
+    if (airspaceMonitor == null) {
+      return ApiResponse.success(List.of());
+    }
+    return ApiResponse.success(
+        airspaceMonitor.listViolations(subject(jwt), inspectionId, sessionId));
+  }
+
+  @PostMapping("/{sessionId}/violations/{violationId}/acknowledge")
+  @PreAuthorize("hasAnyRole('INSPECTOR', 'MANAGER', 'ADMIN')")
+  public ApiResponse<FlightAirspaceViolationResponse> acknowledgeAirspaceViolation(
+      @AuthenticationPrincipal Jwt jwt,
+      @PathVariable UUID inspectionId,
+      @PathVariable UUID sessionId,
+      @PathVariable UUID violationId) {
+    return ApiResponse.success(
+        airspaceMonitor.acknowledgeViolation(subject(jwt), inspectionId, sessionId, violationId));
   }
 
   private static FieldSessionResponse response(FieldSession session) {

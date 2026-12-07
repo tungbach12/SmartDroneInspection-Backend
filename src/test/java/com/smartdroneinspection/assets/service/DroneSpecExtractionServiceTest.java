@@ -167,6 +167,39 @@ class DroneSpecExtractionServiceTest {
   }
 
   @Test
+  void extractsTextFromDocxAndFlagsExpiredOrMismatchedSpecs() throws Exception {
+    DroneSpecExtractionService service =
+        new DroneSpecExtractionService(activeInspector(), Optional.empty());
+    byte[] docxBytes =
+        DocxTextExtractorTest.buildDocx(
+            """
+            <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+              <w:body>
+                <w:p><w:r><w:t>Drone Model: DJI Matrice 350 RTK</w:t></w:r></w:p>
+                <w:p><w:r><w:t>Serial Number: 1581F555DOCX01</w:t></w:r></w:p>
+                <w:p><w:r><w:t>Số giấy chứng nhận: VN-UAV-2026</w:t></w:r></w:p>
+                <w:p><w:r><w:t>Có giá trị đến: 31/12/2020</w:t></w:r></w:p>
+                <w:p><w:r><w:t>MTOW: 25.0 kg</w:t></w:r></w:p>
+              </w:body>
+            </w:document>
+            """);
+    MockMultipartFile docx =
+        new MockMultipartFile(
+            "file", "specs-m350.docx", DocxTextExtractor.docxMimeType(), docxBytes);
+
+    var result = service.extract(INSPECTOR_ID, docx);
+
+    assertThat(result.extractionSource()).isEqualTo("DOCX_TEXT_AND_PRESET");
+    assertThat(result.model()).isEqualTo("DJI Matrice 350 RTK");
+    assertThat(result.serialNumber()).isEqualTo("1581F555DOCX01");
+    assertThat(result.registrationNumber()).isEqualTo("VN-UAV-2026");
+    assertThat(result.registrationExpiresAt()).isEqualTo(LocalDate.of(2020, 12, 31));
+    assertThat(result.documentExpired()).isTrue();
+    assertThat(result.validationWarnings())
+        .contains("DOCUMENT_EXPIRED", "MTOW_MISMATCH_WITH_MODEL_PRESET");
+  }
+
+  @Test
   void listsCatalogPresetsForInspectors() {
     DroneSpecExtractionService service =
         new DroneSpecExtractionService(activeInspector(), Optional.empty());

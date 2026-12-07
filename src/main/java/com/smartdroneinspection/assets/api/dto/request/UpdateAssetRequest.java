@@ -1,5 +1,6 @@
 package com.smartdroneinspection.assets.api.dto.request;
 
+import com.smartdroneinspection.shared.api.GeoPoint;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.Size;
@@ -21,7 +22,46 @@ public record UpdateAssetRequest(
     boolean clearCoordinates,
     boolean clearStructureHeight,
     boolean clearFootprintArea,
-    boolean clearDescription) {
+    boolean clearDescription,
+    List<GeoPoint> boundaryPolygon,
+    Boolean clearBoundaryPolygon) {
+
+  public UpdateAssetRequest {
+    boundaryPolygon = boundaryPolygon == null ? List.of() : List.copyOf(boundaryPolygon);
+    clearBoundaryPolygon = Boolean.TRUE.equals(clearBoundaryPolygon);
+  }
+
+  public UpdateAssetRequest(
+      String name,
+      String description,
+      String locationText,
+      BigDecimal latitude,
+      BigDecimal longitude,
+      String ownershipInformation,
+      List<String> inspectionItems,
+      BigDecimal structureHeightMeters,
+      BigDecimal footprintAreaSquareMeters,
+      boolean clearCoordinates,
+      boolean clearStructureHeight,
+      boolean clearFootprintArea,
+      boolean clearDescription) {
+    this(
+        name,
+        description,
+        locationText,
+        latitude,
+        longitude,
+        ownershipInformation,
+        inspectionItems,
+        structureHeightMeters,
+        footprintAreaSquareMeters,
+        clearCoordinates,
+        clearStructureHeight,
+        clearFootprintArea,
+        clearDescription,
+        List.of(),
+        false);
+  }
 
   public UpdateAssetRequest(
       String name,
