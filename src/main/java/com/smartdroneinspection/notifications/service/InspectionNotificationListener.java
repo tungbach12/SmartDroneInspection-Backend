@@ -1,5 +1,6 @@
 package com.smartdroneinspection.notifications.service;
 
+import com.smartdroneinspection.inspections.events.AirspaceProximityAlertEvent;
 import com.smartdroneinspection.inspections.events.FieldSessionAbortedEvent;
 import com.smartdroneinspection.inspections.events.FieldSessionCompletedEvent;
 import com.smartdroneinspection.inspections.events.FieldSessionForceAbortedEvent;
@@ -247,5 +248,24 @@ public class InspectionNotificationListener {
         event.success(),
         event.errorMessage(),
         event.finishedAt());
+  }
+
+  @ApplicationModuleListener
+  public void onAirspaceProximityAlert(AirspaceProximityAlertEvent event) {
+    log.info(
+        "Handling AirspaceProximityAlertEvent {} for inspection {} (severity={})",
+        event.violationId(),
+        event.inspectionId(),
+        event.violationSeverity());
+    inspectionNotificationService.recordAirspaceProximityAlert(
+        event.inspectionId(),
+        event.fieldSessionId(),
+        event.inspectorId(),
+        event.zoneCode(),
+        event.zoneName(),
+        event.violationSeverity(),
+        event.distanceToZoneMeters(),
+        event.detectionSource(),
+        event.detectedAt());
   }
 }

@@ -28,6 +28,9 @@ public class ServiceRequestOccurrence {
   @Column(name = "occurrence_index", nullable = false)
   private int occurrenceIndex;
 
+  @Column(name = "asset_id")
+  private UUID assetId;
+
   @Column(name = "planned_start_at", nullable = false)
   private Instant plannedStartAt;
 
@@ -111,6 +114,14 @@ public class ServiceRequestOccurrence {
     invoice.snapshotFinance(totalPrice, commissionRate);
     payment.initializeDepositSchedule(totalPrice);
     this.updatedAt = Instant.now();
+  }
+
+  public UUID getAssetId() {
+    return assetId;
+  }
+
+  public void setAssetId(UUID assetId) {
+    this.assetId = assetId;
   }
 
   public boolean isDepositPaid() {

@@ -20,6 +20,8 @@ public class PlatformOperationsSettings {
   public static final int MAX_SERVICE_REQUEST_LEAD_DAYS = 365;
   public static final int MIN_API_TIMEOUT_SECONDS = 10;
   public static final int MAX_API_TIMEOUT_SECONDS = 600;
+  public static final int MIN_GEOFENCE_PROXIMITY_BUFFER_METERS = 10;
+  public static final int MAX_GEOFENCE_PROXIMITY_BUFFER_METERS = 5000;
 
   @Id @GeneratedValue private UUID id;
 
@@ -34,6 +36,10 @@ public class PlatformOperationsSettings {
   @Column(name = "api_request_timeout_seconds", nullable = false)
   private int apiRequestTimeoutSeconds =
       PlatformOperationsPolicyPort.DEFAULT_API_REQUEST_TIMEOUT_SECONDS;
+
+  @Column(name = "geofence_proximity_buffer_meters", nullable = false)
+  private int geofenceProximityBufferMeters =
+      PlatformOperationsPolicyPort.DEFAULT_GEOFENCE_PROXIMITY_BUFFER_METERS;
 
   @Column(name = "updated_by_user_id")
   private UUID updatedByUserId;
@@ -64,10 +70,25 @@ public class PlatformOperationsSettings {
       int serviceRequestLeadDays,
       int apiRequestTimeoutSeconds,
       UUID updatedByUserId) {
+    this(
+        assignmentAcceptanceTimeoutHours,
+        serviceRequestLeadDays,
+        apiRequestTimeoutSeconds,
+        PlatformOperationsPolicyPort.DEFAULT_GEOFENCE_PROXIMITY_BUFFER_METERS,
+        updatedByUserId);
+  }
+
+  public PlatformOperationsSettings(
+      int assignmentAcceptanceTimeoutHours,
+      int serviceRequestLeadDays,
+      int apiRequestTimeoutSeconds,
+      int geofenceProximityBufferMeters,
+      UUID updatedByUserId) {
     updateSettings(
         assignmentAcceptanceTimeoutHours,
         serviceRequestLeadDays,
         apiRequestTimeoutSeconds,
+        geofenceProximityBufferMeters,
         updatedByUserId);
   }
 
@@ -92,6 +113,20 @@ public class PlatformOperationsSettings {
       int assignmentAcceptanceTimeoutHours,
       int serviceRequestLeadDays,
       int apiRequestTimeoutSeconds,
+      UUID updatedByUserId) {
+    updateSettings(
+        assignmentAcceptanceTimeoutHours,
+        serviceRequestLeadDays,
+        apiRequestTimeoutSeconds,
+        this.geofenceProximityBufferMeters,
+        updatedByUserId);
+  }
+
+  public void updateSettings(
+      int assignmentAcceptanceTimeoutHours,
+      int serviceRequestLeadDays,
+      int apiRequestTimeoutSeconds,
+      int geofenceProximityBufferMeters,
       UUID updatedByUserId) {
     if (assignmentAcceptanceTimeoutHours < MIN_TIMEOUT_HOURS
         || assignmentAcceptanceTimeoutHours > MAX_TIMEOUT_HOURS) {
@@ -120,9 +155,19 @@ public class PlatformOperationsSettings {
               + MAX_API_TIMEOUT_SECONDS
               + " seconds");
     }
+    if (geofenceProximityBufferMeters < MIN_GEOFENCE_PROXIMITY_BUFFER_METERS
+        || geofenceProximityBufferMeters > MAX_GEOFENCE_PROXIMITY_BUFFER_METERS) {
+      throw new IllegalArgumentException(
+          "Geofence proximity warning radius must be between "
+              + MIN_GEOFENCE_PROXIMITY_BUFFER_METERS
+              + " and "
+              + MAX_GEOFENCE_PROXIMITY_BUFFER_METERS
+              + " meters");
+    }
     this.assignmentAcceptanceTimeoutHours = assignmentAcceptanceTimeoutHours;
     this.serviceRequestLeadDays = serviceRequestLeadDays;
     this.apiRequestTimeoutSeconds = apiRequestTimeoutSeconds;
+    this.geofenceProximityBufferMeters = geofenceProximityBufferMeters;
     this.updatedByUserId = updatedByUserId;
     this.updatedAt = Instant.now();
   }
@@ -141,6 +186,10 @@ public class PlatformOperationsSettings {
 
   public int getApiRequestTimeoutSeconds() {
     return apiRequestTimeoutSeconds;
+  }
+
+  public int getGeofenceProximityBufferMeters() {
+    return geofenceProximityBufferMeters;
   }
 
   public UUID getUpdatedByUserId() {

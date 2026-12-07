@@ -3,6 +3,7 @@ package com.smartdroneinspection.assets.domain;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.smartdroneinspection.assets.domain.enums.AssetStatus;
+import com.smartdroneinspection.shared.api.GeoPoint;
 import jakarta.persistence.CascadeType;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -76,6 +77,10 @@ public class Asset {
   @JdbcTypeCode(SqlTypes.JSON)
   @Column(name = "inspection_items", columnDefinition = "jsonb", nullable = false)
   private String inspectionItems = "[]";
+
+  @JdbcTypeCode(SqlTypes.JSON)
+  @Column(name = "boundary_polygon", columnDefinition = "jsonb", nullable = false)
+  private List<GeoPoint> boundaryPolygon = new ArrayList<>();
 
   @Enumerated(EnumType.STRING)
   @Column(nullable = false, length = 24)
@@ -459,6 +464,15 @@ public class Asset {
 
   public Instant getCreatedAt() {
     return createdAt;
+  }
+
+  public List<GeoPoint> getBoundaryPolygon() {
+    return boundaryPolygon != null ? List.copyOf(boundaryPolygon) : List.of();
+  }
+
+  public void setBoundaryPolygon(List<GeoPoint> polygon) {
+    this.boundaryPolygon = polygon != null ? new ArrayList<>(polygon) : new ArrayList<>();
+    this.updatedAt = Instant.now();
   }
 
   public List<AssetDocument> getDocuments() {

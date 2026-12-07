@@ -34,7 +34,7 @@ namespace SmartDroneHubBridge
         [STAThread]
         private static int Main(string[] args)
         {
-            ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | SecurityProtocolType.Tls11 | SecurityProtocolType.Tls;
+            ConfigureSecurityProtocol();
 
             bool noSelfCopy = false;
             bool noRegister = false;
@@ -120,6 +120,20 @@ namespace SmartDroneHubBridge
         internal static string ResolveDefaultWsUrl() { return DefaultWsUrl; }
         internal static string ResolveDefaultPortalUrl() { return DefaultPortalUrl; }
         internal static string ResolvePipeName() { return PipeName; }
+
+        private static void ConfigureSecurityProtocol()
+        {
+            try
+            {
+                ServicePointManager.SecurityProtocol =
+                    SecurityProtocolType.Tls12 | SecurityProtocolType.Tls11 | SecurityProtocolType.Tls | (SecurityProtocolType)12288;
+            }
+            catch
+            {
+                ServicePointManager.SecurityProtocol =
+                    SecurityProtocolType.Tls12 | SecurityProtocolType.Tls11 | SecurityProtocolType.Tls;
+            }
+        }
     }
 
     internal static class InstallHelper
@@ -153,7 +167,7 @@ namespace SmartDroneHubBridge
                     }
                     if (shouldCopy)
                     {
-                        File.Copy(currentExe, installedExe, true);
+                        CopyWithUpgradeRetry(currentExe, installedExe);
                     }
                     registeredExe = installedExe;
                     RegisterProtocolAndStartup(registeredExe);
@@ -167,6 +181,60 @@ namespace SmartDroneHubBridge
 
             RegisterProtocolAndStartup(registeredExe);
             return null;
+        }
+
+        private static void CopyWithUpgradeRetry(string sourceExe, string targetExe)
+        {
+            try
+            {
+                File.Copy(sourceExe, targetExe, true);
+                return;
+            }
+            catch (IOException)
+            {
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
+
+            // Ask any older running tray instance to exit so it releases its file lock, then retry.
+            try
+            {
+                using (NamedPipeClientStream client = new NamedPipeClientStream(".", Program.ResolvePipeName(), PipeDirection.Out))
+                {
+                    client.Connect(1200);
+                    byte[] quitCmd = Encoding.UTF8.GetBytes("smartdronehub://quit\n");
+                    client.Write(quitCmd, 0, quitCmd.Length);
+                    client.Flush();
+                }
+            }
+            catch
+            {
+            }
+
+            Exception lastError = null;
+            for (int attempt = 0; attempt < 16; attempt++)
+            {
+                Thread.Sleep(150);
+                try
+                {
+                    File.Copy(sourceExe, targetExe, true);
+                    return;
+                }
+                catch (IOException ex)
+                {
+                    lastError = ex;
+                }
+                catch (UnauthorizedAccessException ex)
+                {
+                    lastError = ex;
+                }
+            }
+
+            if (lastError != null)
+            {
+                throw lastError;
+            }
         }
 
         public static void RegisterProtocolAndStartup(string exePath)
@@ -280,16 +348,6 @@ namespace SmartDroneHubBridge
 
     internal static class SecurityPolicy
     {
-        private static readonly HashSet<string> AllowedBrowserOrigins = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        {
-            "https://smartdroneinspection.duckdns.org",
-            "http://localhost:3000",
-            "http://localhost:5173",
-            "http://127.0.0.1:3000",
-            "http://127.0.0.1:5173",
-            "http://127.0.0.1:18080"
-        };
-
         private static readonly HashSet<string> AllowedWsHosts = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
             "smartdroneinspection.duckdns.org",
@@ -303,7 +361,23 @@ namespace SmartDroneHubBridge
             {
                 return false;
             }
-            return AllowedBrowserOrigins.Contains(origin.Trim());
+            Uri parsed;
+            if (!Uri.TryCreate(origin.Trim(), UriKind.Absolute, out parsed))
+            {
+                return false;
+            }
+            bool isHttp = string.Equals(parsed.Scheme, "http", StringComparison.OrdinalIgnoreCase);
+            bool isHttps = string.Equals(parsed.Scheme, "https", StringComparison.OrdinalIgnoreCase);
+            if (!isHttp && !isHttps)
+            {
+                return false;
+            }
+            if (string.Equals(parsed.Host, "smartdroneinspection.duckdns.org", StringComparison.OrdinalIgnoreCase))
+            {
+                return isHttps || isHttp;
+            }
+            return string.Equals(parsed.Host, "localhost", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(parsed.Host, "127.0.0.1", StringComparison.Ordinal);
         }
 
         public static string ValidateAndBuildWsUri(string rawWsUrl, string ticket, string resumeToken)
@@ -350,6 +424,7 @@ namespace SmartDroneHubBridge
     internal sealed class TelemetrySnapshot
     {
         public bool Connected;
+        public string SignalState;
         public string SourceLabel;
         public double? Latitude;
         public double? Longitude;
@@ -357,6 +432,8 @@ namespace SmartDroneHubBridge
         public double? GroundSpeedMps;
         public double? HeadingDeg;
         public int? BatteryPercent;
+        public int? GpsFixType;
+        public int? SatellitesVisible;
         public string FlightMode;
         public bool? Armed;
         public int? CurrentWaypoint;
@@ -551,11 +628,16 @@ namespace SmartDroneHubBridge
         private double? _speed;
         private double? _heading;
         private int? _battery;
+        private int? _gpsFixType;
+        private int? _satellitesVisible;
         private string _flightMode;
         private bool? _armed;
         private int? _waypoint;
         private DateTime _lastHeartbeatUtc = DateTime.MinValue;
+        private DateTime _lastSysStatusBatteryUtc = DateTime.MinValue;
+        private DateTime _lastBatteryStatusUtc = DateTime.MinValue;
         private string _sourceLabel;
+        private bool _hasVehicleHeartbeat;
         private byte _lastTargetSys = 1;
         private byte _lastTargetComp = 1;
 
@@ -563,6 +645,11 @@ namespace SmartDroneHubBridge
         {
             lock (_lock)
             {
+                if (msg.SysId == 255)
+                {
+                    return;
+                }
+
                 if (msg.MsgId == 0) // HEARTBEAT
                 {
                     uint customMode = msg.ReadUInt32(0);
@@ -570,24 +657,66 @@ namespace SmartDroneHubBridge
                     byte autopilot = msg.ReadByte(5);
                     byte baseMode = msg.ReadByte(6);
 
-                    // Ignore GCS (Mission Planner) heartbeats
-                    if (mavType == 6 || autopilot == 8 || msg.SysId == 255)
+                    // Ignore GCS, invalid autopilots, and peripheral companion/gimbal/camera components
+                    if (mavType == 6 || autopilot == 8)
+                    {
+                        return;
+                    }
+                    if (msg.CompId != 1 && msg.CompId != 0)
+                    {
+                        return;
+                    }
+                    if (_hasVehicleHeartbeat && msg.SysId != _lastTargetSys)
                     {
                         return;
                     }
 
+                    _hasVehicleHeartbeat = true;
                     _lastTargetSys = msg.SysId;
                     _lastTargetComp = msg.CompId;
                     _flightMode = ResolveModeName(mavType, autopilot, customMode);
                     _armed = (baseMode & 128) != 0;
                     _lastHeartbeatUtc = DateTime.UtcNow;
                     _sourceLabel = sourceLabel;
+                    return;
                 }
-                else if (msg.MsgId == 33) // GLOBAL_POSITION_INT
+
+                if (_hasVehicleHeartbeat && msg.SysId != _lastTargetSys)
+                {
+                    return;
+                }
+
+                bool fromAutopilotComp = !_hasVehicleHeartbeat || msg.CompId == _lastTargetComp || msg.CompId == 0;
+
+                if (msg.MsgId == 24) // GPS_RAW_INT
+                {
+                    if (msg.Payload.Length >= 29)
+                    {
+                        byte fixType = msg.ReadByte(28);
+                        _gpsFixType = (int)fixType;
+                        if (msg.Payload.Length >= 30)
+                        {
+                            byte sat = msg.ReadByte(29);
+                            _satellitesVisible = sat == 255 ? (int?)null : (int)sat;
+                        }
+                        if (fixType >= 3 && !_lat.HasValue)
+                        {
+                            double rawLat = msg.ReadInt32(8) / 1e7;
+                            double rawLon = msg.ReadInt32(12) / 1e7;
+                            if (IsValidGps(rawLat, rawLon))
+                            {
+                                _lat = rawLat;
+                                _lon = rawLon;
+                            }
+                        }
+                    }
+                }
+                else if (msg.MsgId == 33 && fromAutopilotComp) // GLOBAL_POSITION_INT
                 {
                     double lat = msg.ReadInt32(4) / 1e7;
                     double lon = msg.ReadInt32(8) / 1e7;
-                    if (IsValidGps(lat, lon))
+                    bool gpsFixOk = !_gpsFixType.HasValue || _gpsFixType.Value >= 3;
+                    if (gpsFixOk && IsValidGps(lat, lon))
                     {
                         _lat = lat;
                         _lon = lon;
@@ -599,7 +728,7 @@ namespace SmartDroneHubBridge
                     ushort hdg = msg.ReadUInt16(26);
                     _heading = hdg == 65535 ? (double?)null : Math.Round(hdg / 100.0, 1);
                 }
-                else if (msg.MsgId == 74) // VFR_HUD
+                else if (msg.MsgId == 74 && fromAutopilotComp) // VFR_HUD
                 {
                     float gs = msg.ReadSingle(4);
                     float alt = msg.ReadSingle(8);
@@ -617,9 +746,34 @@ namespace SmartDroneHubBridge
                 else if (msg.MsgId == 1) // SYS_STATUS
                 {
                     int rem = msg.ReadSByte(30);
-                    _battery = rem < 0 ? (int?)null : rem;
+                    DateTime now = DateTime.UtcNow;
+                    if (rem >= 0 && rem <= 100)
+                    {
+                        _battery = rem;
+                        _lastSysStatusBatteryUtc = now;
+                    }
+                    else if (_lastBatteryStatusUtc == DateTime.MinValue || (now - _lastBatteryStatusUtc).TotalSeconds > 5.0)
+                    {
+                        _battery = null;
+                    }
                 }
-                else if (msg.MsgId == 42) // MISSION_CURRENT
+                else if (msg.MsgId == 147) // BATTERY_STATUS fallback when SYS_STATUS battery is -1/absent
+                {
+                    if (msg.Payload.Length >= 36 && msg.ReadByte(32) == 0)
+                    {
+                        int rem = msg.ReadSByte(35);
+                        DateTime now = DateTime.UtcNow;
+                        if (rem >= 0 && rem <= 100)
+                        {
+                            _lastBatteryStatusUtc = now;
+                            if (!_battery.HasValue || _lastSysStatusBatteryUtc == DateTime.MinValue || (now - _lastSysStatusBatteryUtc).TotalSeconds > 3.0)
+                            {
+                                _battery = rem;
+                            }
+                        }
+                    }
+                }
+                else if (msg.MsgId == 42 && fromAutopilotComp) // MISSION_CURRENT
                 {
                     _waypoint = msg.ReadUInt16(0);
                 }
@@ -628,13 +782,23 @@ namespace SmartDroneHubBridge
 
         public TelemetrySnapshot Snapshot()
         {
+            return SnapshotAt(DateTime.UtcNow);
+        }
+
+        internal TelemetrySnapshot SnapshotAt(DateTime utcNow)
+        {
             lock (_lock)
             {
-                bool connected = _lastHeartbeatUtc != DateTime.MinValue
-                    && (DateTime.UtcNow - _lastHeartbeatUtc).TotalSeconds <= 5.0;
+                bool hasHb = _lastHeartbeatUtc != DateTime.MinValue;
+                double ageSec = hasHb ? (utcNow - _lastHeartbeatUtc).TotalSeconds : double.MaxValue;
+                string signalState = (hasHb && ageSec <= 5.0)
+                    ? "CONNECTED"
+                    : ((hasHb && ageSec <= 15.0) ? "DEGRADED" : "DISCONNECTED");
+                bool connected = signalState != "DISCONNECTED";
                 return new TelemetrySnapshot
                 {
                     Connected = connected,
+                    SignalState = signalState,
                     SourceLabel = connected ? _sourceLabel : null,
                     Latitude = connected ? _lat : null,
                     Longitude = connected ? _lon : null,
@@ -642,6 +806,8 @@ namespace SmartDroneHubBridge
                     GroundSpeedMps = connected ? _speed : null,
                     HeadingDeg = connected ? _heading : null,
                     BatteryPercent = connected ? _battery : null,
+                    GpsFixType = connected ? _gpsFixType : null,
+                    SatellitesVisible = connected ? _satellitesVisible : null,
                     FlightMode = connected ? _flightMode : null,
                     Armed = connected ? _armed : null,
                     CurrentWaypoint = connected ? _waypoint : null,
@@ -721,6 +887,35 @@ namespace SmartDroneHubBridge
                     }
                 }
             }
+            else if (autopilot == 12) // PX4
+            {
+                byte mainMode = (byte)((customMode >> 16) & 0xFF);
+                byte subMode = (byte)((customMode >> 24) & 0xFF);
+                switch (mainMode)
+                {
+                    case 1: return "MANUAL";
+                    case 2: return "ALTCTL";
+                    case 3: return subMode == 2 ? "ORBIT" : "POSCTL";
+                    case 4:
+                        switch (subMode)
+                        {
+                            case 1: return "AUTO.READY";
+                            case 2: return "AUTO.TAKEOFF";
+                            case 3: return "AUTO.LOITER";
+                            case 4: return "AUTO.MISSION";
+                            case 5: return "AUTO.RTL";
+                            case 6: return "AUTO.LAND";
+                            case 7: return "AUTO.RTGS";
+                            case 8: return "AUTO.FOLLOW_TARGET";
+                            case 9: return "AUTO.PRECLAND";
+                            default: return "AUTO";
+                        }
+                    case 5: return "ACRO";
+                    case 6: return "OFFBOARD";
+                    case 7: return "STABILIZED";
+                    case 8: return "RATTITUDE";
+                }
+            }
             return "MODE_" + customMode.ToString(CultureInfo.InvariantCulture);
         }
     }
@@ -762,21 +957,25 @@ namespace SmartDroneHubBridge
             return v.HasValue ? (v.Value ? "true" : "false") : "null";
         }
 
-        public static string BuildStatusJson(TelemetrySnapshot snap, bool streaming, string preferredSerial)
+        public static string BuildStatusJson(TelemetrySnapshot snap, bool streaming, string preferredSerial, string lastError)
         {
             return "{"
                 + "\"installed\":true,"
-                + "\"version\":\"1.0.0\","
+                + "\"version\":\"1.0.1\","
                 + "\"mavlinkConnected\":" + (snap.Connected ? "true" : "false") + ","
+                + "\"signalState\":" + Escape(snap.SignalState) + ","
                 + "\"mavlinkSource\":" + Escape(snap.SourceLabel) + ","
                 + "\"streaming\":" + (streaming ? "true" : "false") + ","
                 + "\"flightMode\":" + Escape(snap.FlightMode) + ","
                 + "\"armed\":" + FormatNullableBool(snap.Armed) + ","
                 + "\"batteryPercent\":" + FormatNullableInt(snap.BatteryPercent) + ","
+                + "\"gpsFixType\":" + FormatNullableInt(snap.GpsFixType) + ","
+                + "\"satellitesVisible\":" + FormatNullableInt(snap.SatellitesVisible) + ","
                 + "\"latitude\":" + FormatNullableDouble(snap.Latitude, 6) + ","
                 + "\"longitude\":" + FormatNullableDouble(snap.Longitude, 6) + ","
                 + "\"altitudeMeters\":" + FormatNullableDouble(snap.AltitudeMeters, 2) + ","
-                + "\"serialPort\":" + Escape(preferredSerial)
+                + "\"serialPort\":" + Escape(preferredSerial) + ","
+                + "\"lastError\":" + Escape(lastError)
                 + "}";
         }
 
@@ -785,12 +984,15 @@ namespace SmartDroneHubBridge
             return "{"
                 + "\"type\":\"TELEMETRY\","
                 + "\"connected\":" + (snap.Connected ? "true" : "false") + ","
+                + "\"signalState\":" + Escape(snap.SignalState) + ","
                 + "\"latitude\":" + FormatNullableDouble(snap.Latitude, 6) + ","
                 + "\"longitude\":" + FormatNullableDouble(snap.Longitude, 6) + ","
                 + "\"altitudeMeters\":" + FormatNullableDouble(snap.AltitudeMeters, 2) + ","
                 + "\"groundSpeedMps\":" + FormatNullableDouble(snap.GroundSpeedMps, 2) + ","
                 + "\"headingDeg\":" + FormatNullableDouble(snap.HeadingDeg, 1) + ","
                 + "\"batteryPercent\":" + FormatNullableInt(snap.BatteryPercent) + ","
+                + "\"gpsFixType\":" + FormatNullableInt(snap.GpsFixType) + ","
+                + "\"satellitesVisible\":" + FormatNullableInt(snap.SatellitesVisible) + ","
                 + "\"flightMode\":" + Escape(snap.FlightMode) + ","
                 + "\"armed\":" + FormatNullableBool(snap.Armed) + ","
                 + "\"currentWaypoint\":" + FormatNullableInt(snap.CurrentWaypoint)
@@ -819,7 +1021,9 @@ namespace SmartDroneHubBridge
         private readonly object _streamLock = new object();
 
         private CancellationTokenSource _streamCts;
+        private HttpListener _httpListener;
         private volatile bool _isStreaming;
+        private volatile bool _shutdownRequested;
         private volatile string _selectedSerialPort;
         private volatile string _lastConnectionError;
         private Icon _iconGray;
@@ -876,8 +1080,16 @@ namespace SmartDroneHubBridge
             _trayIcon.Visible = true;
 
             _uiTimer = new System.Windows.Forms.Timer();
-            _uiTimer.Interval = 1000;
-            _uiTimer.Tick += delegate { UpdateTrayStatus(); };
+            _uiTimer.Interval = 500;
+            _uiTimer.Tick += delegate
+            {
+                if (_shutdownRequested)
+                {
+                    OnExit(null, EventArgs.Empty);
+                    return;
+                }
+                UpdateTrayStatus();
+            };
             _uiTimer.Start();
 
             StartBackgroundWorkers();
@@ -944,7 +1156,7 @@ namespace SmartDroneHubBridge
 
         private void RunTcpSitlProbeLoop(CancellationToken token)
         {
-            int[] ports = new int[] { 5762, 5763 };
+            int[] ports = new int[] { 5762, 5763, 5760 };
             int portIndex = 0;
             byte seq = 0;
             while (!token.IsCancellationRequested)
@@ -1081,6 +1293,7 @@ namespace SmartDroneHubBridge
         {
             HttpListener listener = new HttpListener();
             listener.Prefixes.Add("http://127.0.0.1:18551/");
+            _httpListener = listener;
             try
             {
                 listener.Start();
@@ -1133,7 +1346,7 @@ namespace SmartDroneHubBridge
                 if (string.Equals(req.HttpMethod, "GET", StringComparison.OrdinalIgnoreCase)
                     && string.Equals(path, "/status", StringComparison.OrdinalIgnoreCase))
                 {
-                    string body = JsonHelper.BuildStatusJson(_telemetry.Snapshot(), _isStreaming, _selectedSerialPort);
+                    string body = JsonHelper.BuildStatusJson(_telemetry.Snapshot(), _isStreaming, _selectedSerialPort, _lastConnectionError);
                     WriteJson(resp, 200, body);
                     return;
                 }
@@ -1226,6 +1439,11 @@ namespace SmartDroneHubBridge
             }
             if (!string.Equals(uri.Scheme, "smartdronehub", StringComparison.OrdinalIgnoreCase))
             {
+                return;
+            }
+            if (string.Equals(uri.Host, "quit", StringComparison.OrdinalIgnoreCase))
+            {
+                RequestShutdown();
                 return;
             }
             if (string.Equals(uri.Host, "ping", StringComparison.OrdinalIgnoreCase))
@@ -1433,7 +1651,8 @@ namespace SmartDroneHubBridge
         private void UpdateTrayStatus()
         {
             TelemetrySnapshot snap = _telemetry.Snapshot();
-            int nextState = (_isStreaming && snap.Connected) ? 2 : (snap.Connected ? 1 : 0);
+            bool degraded = string.Equals(snap.SignalState, "DEGRADED", StringComparison.OrdinalIgnoreCase);
+            int nextState = (_isStreaming && snap.Connected && !degraded) ? 2 : (snap.Connected ? 1 : 0);
             if (nextState != _lastTrayState)
             {
                 _lastTrayState = nextState;
@@ -1443,12 +1662,16 @@ namespace SmartDroneHubBridge
             if (_isStreaming)
             {
                 _statusItem.Text = snap.Connected
-                    ? "Status: Streaming live (" + (snap.SourceLabel ?? "MAVLink") + ")"
+                    ? (degraded
+                        ? "Status: Weak signal, holding last telemetry (" + (snap.SourceLabel ?? "MAVLink") + ")"
+                        : "Status: Streaming live (" + (snap.SourceLabel ?? "MAVLink") + ")")
                     : "Status: Connected to Web, waiting for Drone heartbeat";
             }
             else if (snap.Connected)
             {
-                _statusItem.Text = "Status: Drone ready (" + (snap.SourceLabel ?? "MAVLink") + ")";
+                _statusItem.Text = degraded
+                    ? "Status: Weak drone signal (" + (snap.SourceLabel ?? "MAVLink") + ")"
+                    : "Status: Drone ready (" + (snap.SourceLabel ?? "MAVLink") + ")";
             }
             else if (!string.IsNullOrEmpty(_lastConnectionError))
             {
@@ -1471,7 +1694,9 @@ namespace SmartDroneHubBridge
                 _telemetryItem.Text = "Telemetry: —";
             }
 
-            string tip = _isStreaming ? "SmartDroneHub: Streaming" : (snap.Connected ? "SmartDroneHub: Drone Ready" : "SmartDroneHub: Waiting");
+            string tip = _isStreaming
+                ? (degraded ? "SmartDroneHub: Weak Signal" : "SmartDroneHub: Streaming")
+                : (snap.Connected ? "SmartDroneHub: Drone Ready" : "SmartDroneHub: Waiting");
             _trayIcon.Text = tip.Length > 63 ? tip.Substring(0, 63) : tip;
         }
 
@@ -1493,10 +1718,28 @@ namespace SmartDroneHubBridge
             _autoStartItem.Checked = next;
         }
 
-        private void OnExit(object sender, EventArgs e)
+        private void RequestShutdown()
         {
+            _shutdownRequested = true;
             _shutdownCts.Cancel();
             StopStream();
+            HttpListener listener = _httpListener;
+            if (listener != null)
+            {
+                try { listener.Stop(); } catch { }
+            }
+        }
+
+        private void OnExit(object sender, EventArgs e)
+        {
+            _shutdownRequested = true;
+            _shutdownCts.Cancel();
+            StopStream();
+            HttpListener listener = _httpListener;
+            if (listener != null)
+            {
+                try { listener.Stop(); } catch { }
+            }
             _uiTimer.Stop();
             _trayIcon.Visible = false;
             _trayIcon.Dispose();
@@ -1526,7 +1769,12 @@ namespace SmartDroneHubBridge
     {
         public static int Run()
         {
-            // 1. Validate wsUrl allowlist
+            // 1. Validate wsUrl & browser origin allowlist
+            if (!SecurityPolicy.IsAllowedOrigin("https://smartdroneinspection.duckdns.org")) return 8;
+            if (!SecurityPolicy.IsAllowedOrigin("http://localhost")) return 8;
+            if (!SecurityPolicy.IsAllowedOrigin("http://localhost:8080")) return 8;
+            if (!SecurityPolicy.IsAllowedOrigin("http://127.0.0.1:4173")) return 8;
+            if (SecurityPolicy.IsAllowedOrigin("https://evil.example.com")) return 9;
             string okProd = SecurityPolicy.ValidateAndBuildWsUri("wss://smartdroneinspection.duckdns.org/api/v1/ws/telemetry", "tk-1", null);
             if (okProd != "wss://smartdroneinspection.duckdns.org/api/v1/ws/telemetry?ticket=tk-1") return 10;
             string okResume = SecurityPolicy.ValidateAndBuildWsUri(null, null, "rt-2");
@@ -1579,6 +1827,57 @@ namespace SmartDroneHubBridge
             // Verify REQUEST_DATA_STREAM packet length & header
             byte[] req = MavlinkParser.BuildRequestDataStreamV1(0, 1, 1, 4);
             if (req.Length != 14 || req[0] != 0xFE || req[5] != 66) return 30;
+
+            // 3. Validate PX4 mode decoding + non-autopilot CompId filtering
+            TelemetryState px4State = new TelemetryState();
+            uint px4AutoMission = (4u << 16) | (4u << 24);
+            // Companion computer heartbeat (CompId=191) must be ignored
+            px4State.Apply(new MavlinkMessage(1, 191, 0, new byte[] { 0, 0, 0, 0, 2, 12, 129, 0, 0 }), "UDP:14551");
+            if (px4State.Snapshot().Connected) return 31;
+
+            byte[] px4HbPayload = new byte[9];
+            Array.Copy(BitConverter.GetBytes(px4AutoMission), 0, px4HbPayload, 0, 4);
+            px4HbPayload[4] = 2;  // MAV_TYPE_QUADROTOR
+            px4HbPayload[5] = 12; // MAV_AUTOPILOT_PX4
+            px4HbPayload[6] = 129; // armed
+            px4State.Apply(new MavlinkMessage(2, 1, 0, px4HbPayload), "UDP:14551");
+            TelemetrySnapshot px4Snap = px4State.Snapshot();
+            if (!px4Snap.Connected || px4Snap.FlightMode != "AUTO.MISSION" || px4Snap.SignalState != "CONNECTED") return 32;
+
+            // 4. Validate GPS_RAW_INT fix gating (fix_type < 3 blocks GPS update; fix_type >= 3 unlocks)
+            byte[] gpsNo3d = new byte[30];
+            gpsNo3d[28] = 2; // 2D fix
+            gpsNo3d[29] = 5;
+            px4State.Apply(new MavlinkMessage(2, 1, 24, gpsNo3d), "UDP:14551");
+            px4State.Apply(new MavlinkMessage(2, 1, 33, gpiPayload), "UDP:14551");
+            TelemetrySnapshot gatedSnap = px4State.Snapshot();
+            if (gatedSnap.Latitude.HasValue || gatedSnap.GpsFixType != 2 || gatedSnap.SatellitesVisible != 5) return 33;
+
+            byte[] gps3d = new byte[30];
+            gps3d[28] = 3; // 3D fix
+            gps3d[29] = 12;
+            px4State.Apply(new MavlinkMessage(2, 1, 24, gps3d), "UDP:14551");
+            px4State.Apply(new MavlinkMessage(2, 1, 33, gpiPayload), "UDP:14551");
+            TelemetrySnapshot unlockedSnap = px4State.Snapshot();
+            if (!unlockedSnap.Latitude.HasValue || unlockedSnap.GpsFixType != 3 || unlockedSnap.SatellitesVisible != 12) return 34;
+
+            // 5. Validate BATTERY_STATUS (MsgId 147) fallback when SYS_STATUS sends -1
+            byte[] sysUnknownBat = new byte[31];
+            sysUnknownBat[30] = 0xFF; // -1
+            px4State.Apply(new MavlinkMessage(2, 1, 1, sysUnknownBat), "UDP:14551");
+            byte[] batStatus = new byte[36];
+            batStatus[32] = 0; // primary battery id=0
+            batStatus[35] = 64;
+            px4State.Apply(new MavlinkMessage(2, 1, 147, batStatus), "UDP:14551");
+            px4State.Apply(new MavlinkMessage(2, 1, 1, sysUnknownBat), "UDP:14551");
+            if (px4State.Snapshot().BatteryPercent != 64) return 35;
+
+            // 6. Validate RF link degradation windows (<=5s CONNECTED, 5..15s DEGRADED, >15s DISCONNECTED)
+            DateTime hbTime = unlockedSnap.LastHeartbeatUtc;
+            TelemetrySnapshot degSnap = px4State.SnapshotAt(hbTime.AddSeconds(9));
+            TelemetrySnapshot discSnap = px4State.SnapshotAt(hbTime.AddSeconds(16));
+            if (degSnap.SignalState != "DEGRADED" || !degSnap.Connected || !degSnap.Latitude.HasValue) return 36;
+            if (discSnap.SignalState != "DISCONNECTED" || discSnap.Connected || discSnap.Latitude.HasValue) return 37;
 
             Console.WriteLine("SELF_TEST_OK");
             return 0;

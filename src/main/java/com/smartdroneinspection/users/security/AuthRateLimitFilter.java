@@ -8,6 +8,8 @@ import java.io.IOException;
 import java.time.Instant;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.env.Environment;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
@@ -19,12 +21,37 @@ public class AuthRateLimitFilter extends OncePerRequestFilter {
   private static final int OTP_LIMIT = 5;
   private static final long WINDOW_SECONDS = 60;
   private static final int MAX_TRACKED_CLIENTS = 10_000;
+  private final boolean enabled;
   private final ConcurrentHashMap<String, Window> windows = new ConcurrentHashMap<>();
   private final AtomicInteger requests = new AtomicInteger();
 
+  public AuthRateLimitFilter() {
+    this(true);
+  }
+
+  AuthRateLimitFilter(boolean enabled) {
+    this.enabled = enabled;
+  }
+
+  @Autowired
+  public AuthRateLimitFilter(Environment environment) {
+    this(isEnabledFor(environment));
+  }
+
+  static boolean isEnabledFor(Environment environment) {
+    if (environment == null) {
+      return false;
+    }
+    Boolean explicit = environment.getProperty("app.auth.rate-limit.enabled", Boolean.class);
+    if (explicit != null) {
+      return explicit;
+    }
+    return environment.matchesProfiles("prod", "production");
+  }
+
   @Override
   protected boolean shouldNotFilter(HttpServletRequest request) {
-    if (!"POST".equals(request.getMethod())) {
+    if (!enabled || !"POST".equals(request.getMethod())) {
       return true;
     }
     String path = request.getRequestURI();

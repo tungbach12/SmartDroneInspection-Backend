@@ -110,4 +110,12 @@ public class GatewayInboundTransaction {
   public String getDetail() {
     return detail;
   }
+
+  public Instant getReceivedAt() {
+    return receivedAt;
+  }
+
+  public Instant getUpdatedAt() {
+    return updatedAt;
+  }
 }

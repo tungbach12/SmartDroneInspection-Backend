@@ -30,6 +30,19 @@ public class AirspaceController {
     return ApiResponse.success(airspaceService.listZones());
   }
 
+  @GetMapping(
+      value = "/zones",
+      params = {"minLat", "maxLat", "minLon", "maxLon"})
+  public ApiResponse<List<AirspaceZoneResponse>> listZonesInBounds(
+      @RequestParam BigDecimal minLat,
+      @RequestParam BigDecimal maxLat,
+      @RequestParam BigDecimal minLon,
+      @RequestParam BigDecimal maxLon,
+      @RequestParam(required = false) Integer limit) {
+    return ApiResponse.success(
+        airspaceService.listZonesInBounds(minLat, maxLat, minLon, maxLon, limit));
+  }
+
   /**
    * @deprecated Use {@code POST /api/v1/airspace/evaluate} with JSON body.
    */
@@ -43,6 +56,11 @@ public class AirspaceController {
   @PostMapping("/evaluate")
   public ApiResponse<AirspaceEvaluationResponse> evaluate(
       @Valid @RequestBody EvaluateAirspaceRequest request) {
+    if (request.boundaryPolygon() != null && request.boundaryPolygon().size() >= 3) {
+      return ApiResponse.success(
+          airspaceService.evaluatePolygon(
+              request.latitude(), request.longitude(), request.boundaryPolygon()));
+    }
     return ApiResponse.success(airspaceService.evaluate(request.latitude(), request.longitude()));
   }
 }

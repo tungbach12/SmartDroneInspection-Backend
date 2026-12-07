@@ -77,6 +77,60 @@ public final class EvidenceUploadValidator {
     return new ValidatedUpload(resolvedContentType, extension, content);
   }
 
+  public static ValidatedUpload validateExtractionDocument(MultipartFile file) {
+    if (file == null || file.isEmpty()) {
+      throw new BusinessException(
+          HttpStatus.BAD_REQUEST, "VALIDATION_FAILED", "A non-empty document is required");
+    }
+    if (file.getSize() > MAX_SIZE_BYTES) {
+      throw new BusinessException(
+          HttpStatus.PAYLOAD_TOO_LARGE, "PAYLOAD_TOO_LARGE", "Maximum document size is 10 MB");
+    }
+    byte[] content;
+    try {
+      content = file.getBytes();
+    } catch (IOException ex) {
+      throw new BusinessException(HttpStatus.BAD_REQUEST, "VALIDATION_FAILED", "Unreadable file");
+    }
+    String declaredType =
+        file.getContentType() == null
+            ? ""
+            : file.getContentType().trim().toLowerCase(java.util.Locale.ROOT);
+    String originalName =
+        file.getOriginalFilename() == null
+            ? ""
+            : file.getOriginalFilename().trim().toLowerCase(java.util.Locale.ROOT);
+    boolean isDocxSignature =
+        content.length >= 4
+            && content[0] == 0x50
+            && content[1] == 0x4B
+            && content[2] == 0x03
+            && content[3] == 0x04;
+    if (isDocxSignature
+        && hasZipEntry(content, "word/document.xml")
+        && (originalName.endsWith(".docx")
+            || declaredType.contains("wordprocessingml")
+            || declaredType.isEmpty()
+            || declaredType.equals("application/octet-stream")
+            || declaredType.equals("application/zip"))) {
+      return new ValidatedUpload(
+          "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+          ".docx",
+          content);
+    }
+    try {
+      return validate(file);
+    } catch (BusinessException ex) {
+      if ("UNSUPPORTED_MEDIA_TYPE".equals(ex.code())) {
+        throw new BusinessException(
+            HttpStatus.UNSUPPORTED_MEDIA_TYPE,
+            "UNSUPPORTED_MEDIA_TYPE",
+            "Allowed document types: png, jpeg, webp, pdf, docx with matching file content");
+      }
+      throw ex;
+    }
+  }
+
   public static String contentType(String extension) {
     return switch (extension) {
       case "pdf" -> "application/pdf";
@@ -101,6 +155,21 @@ public final class EvidenceUploadValidator {
       if (content[offset + index] != expected.charAt(index)) return false;
     }
     return true;
+  }
+
+  private static boolean hasZipEntry(byte[] content, String expectedEntry) {
+    try (java.util.zip.ZipInputStream zis =
+        new java.util.zip.ZipInputStream(new java.io.ByteArrayInputStream(content))) {
+      java.util.zip.ZipEntry entry;
+      while ((entry = zis.getNextEntry()) != null) {
+        if (expectedEntry.equals(entry.getName())) {
+          return true;
+        }
+      }
+      return false;
+    } catch (IOException ex) {
+      return false;
+    }
   }
 
   public record ValidatedUpload(String contentType, String extension, byte[] content) {}

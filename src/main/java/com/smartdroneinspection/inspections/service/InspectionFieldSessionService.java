@@ -23,6 +23,7 @@ import com.smartdroneinspection.inspections.repository.FieldSessionRepository;
 import com.smartdroneinspection.inspections.repository.InspectionReportRepository;
 import com.smartdroneinspection.inspections.repository.InspectionRepository;
 import com.smartdroneinspection.inspections.repository.InspectorReliabilityEventRepository;
+import com.smartdroneinspection.shared.api.PlatformAuditPort;
 import com.smartdroneinspection.shared.auth.Roles;
 import com.smartdroneinspection.shared.exception.BusinessException;
 import com.smartdroneinspection.users.UserAccess;
@@ -33,6 +34,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -54,6 +56,12 @@ public class InspectionFieldSessionService {
   private final ObjectProvider<InspectorReliabilityEventRepository> reliabilityEventsProvider;
   private final ObjectProvider<FieldSessionFlightRepository> flightsProvider;
   private final ObjectProvider<InspectionReportRepository> reportsProvider;
+  private Optional<PlatformAuditPort> auditPort = Optional.empty();
+
+  @Autowired
+  void setAuditPort(Optional<PlatformAuditPort> auditPort) {
+    this.auditPort = auditPort != null ? auditPort : Optional.empty();
+  }
 
   private static final String SESSION_SCOPE_DENIED = "SESSION_SCOPE_DENIED";
   private static final String SESSION_NOT_FOUND = "SESSION_NOT_FOUND";
@@ -326,6 +334,12 @@ public class InspectionFieldSessionService {
     inspections.save(inspection);
     FieldSession savedSession = sessions.saveAndFlush(session);
     ensureInitialFlight(savedSession);
+    recordAudit(
+        inspectorId,
+        savedSession.getId(),
+        "FLIGHT_SESSION_STARTED",
+        "IN_PROGRESS",
+        "inspectionId=" + inspectionId);
     return savedSession;
   }
 
@@ -405,6 +419,12 @@ public class InspectionFieldSessionService {
     InspectionStatus targetStatus = statusAfterSessionAborted(inspectionId, sessionId);
     FieldSession savedSession = reopenInspection(session, inspectorId, targetStatus);
     recordReliability(inspectorId, inspectionId, sessionId, EventType.ABORT, reason);
+    recordAudit(
+        inspectorId,
+        savedSession.getId(),
+        "FLIGHT_SESSION_ABORTED",
+        "ABORTED",
+        "inspectionId=" + inspectionId);
     if (eventPublisher != null
         && (targetStatus == InspectionStatus.SCHEDULED
             || targetStatus == InspectionStatus.FIELD_COMPLETED)) {
@@ -465,6 +485,12 @@ public class InspectionFieldSessionService {
       recordReliability(
           inspection.getInspectorId(), inspectionId, sessionId, EventType.FORCE_ABORT, reason);
     }
+    recordAudit(
+        manager.id(),
+        savedSession.getId(),
+        "FLIGHT_SESSION_FORCE_ABORTED",
+        "ABORTED",
+        "inspectionId=" + inspectionId);
     if (eventPublisher != null) {
       eventPublisher.publishEvent(
           new FieldSessionForceAbortedEvent(
@@ -477,6 +503,15 @@ public class InspectionFieldSessionService {
               Instant.now()));
     }
     return savedSession;
+  }
+
+  private void recordAudit(
+      UUID actorId, UUID sessionId, String action, String outcome, String detail) {
+    if (auditPort.isPresent() && actorId != null && sessionId != null) {
+      auditPort
+          .get()
+          .recordPlatformAction(actorId, "FIELD_SESSION", sessionId, action, outcome, detail);
+    }
   }
 
   private void recordReliability(
@@ -538,6 +573,12 @@ public class InspectionFieldSessionService {
     inspections.saveAndFlush(inspection);
     FieldSession savedSession = sessions.saveAndFlush(session);
     publishFieldSessionCompletedEvent(inspection, savedSession, outcomeNotes);
+    recordAudit(
+        inspectorId,
+        savedSession.getId(),
+        "FLIGHT_SESSION_COMPLETED",
+        "FIELD_COMPLETED",
+        "inspectionId=" + inspectionId);
     return savedSession;
   }
 

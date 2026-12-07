@@ -49,7 +49,95 @@ public record ServiceRequestOccurrenceResponse(
     UUID lastTimeoutInspectorId,
     String lastTimeoutInspectorName,
     String inspectorName,
-    String droneLabel) {
+    String droneLabel,
+    UUID assetId,
+    String assetName,
+    String assetCode) {
+
+  public ServiceRequestOccurrenceResponse(
+      UUID id,
+      int occurrenceIndex,
+      Instant plannedStartAt,
+      Instant plannedEndAt,
+      OccurrenceStatus status,
+      UUID inspectorId,
+      UUID droneId,
+      UUID inspectionId,
+      Instant assignedAt,
+      String contractFileName,
+      String contractContentType,
+      Long contractSizeBytes,
+      Instant contractUploadedAt,
+      String currency,
+      BigDecimal totalPrice,
+      BigDecimal depositAllocatedAmount,
+      BigDecimal commissionRate,
+      BigDecimal commissionAmount,
+      BigDecimal inspectorNetPayout,
+      BigDecimal remainingInspectorNetPayout,
+      OccurrencePaymentStatus paymentStatus,
+      Instant paymentConfirmedAt,
+      BigDecimal refundedAmount,
+      String refundStatus,
+      OccurrencePayoutStatus payoutStatus,
+      Instant payoutRecordedAt,
+      Instant reportAcceptedAt,
+      OccurrenceFinanceResponse.ServiceInvoiceSummary invoice,
+      OccurrenceFinanceResponse.ServicePaymentSummary payment,
+      OccurrenceFinanceResponse.InspectorPayoutSummary payout,
+      String assignmentStatus,
+      boolean reassignmentRequired,
+      String declineReason,
+      Instant acceptanceDeadlineAt,
+      Instant lastTimeoutCancelledAt,
+      UUID lastTimeoutInspectorId,
+      String lastTimeoutInspectorName,
+      String inspectorName,
+      String droneLabel) {
+    this(
+        id,
+        occurrenceIndex,
+        plannedStartAt,
+        plannedEndAt,
+        status,
+        inspectorId,
+        droneId,
+        inspectionId,
+        assignedAt,
+        contractFileName,
+        contractContentType,
+        contractSizeBytes,
+        contractUploadedAt,
+        currency,
+        totalPrice,
+        depositAllocatedAmount,
+        commissionRate,
+        commissionAmount,
+        inspectorNetPayout,
+        remainingInspectorNetPayout,
+        paymentStatus,
+        paymentConfirmedAt,
+        refundedAmount,
+        refundStatus,
+        payoutStatus,
+        payoutRecordedAt,
+        reportAcceptedAt,
+        invoice,
+        payment,
+        payout,
+        assignmentStatus,
+        reassignmentRequired,
+        declineReason,
+        acceptanceDeadlineAt,
+        lastTimeoutCancelledAt,
+        lastTimeoutInspectorId,
+        lastTimeoutInspectorName,
+        inspectorName,
+        droneLabel,
+        null,
+        null,
+        null);
+  }
 
   public ServiceRequestOccurrenceResponse withAssignmentAcceptance(
       String assignmentStatus, boolean reassignmentRequired, String declineReason) {
@@ -106,7 +194,57 @@ public record ServiceRequestOccurrenceResponse(
         lastTimeoutInspectorId,
         lastTimeoutInspectorName,
         inspectorName,
-        droneLabel);
+        droneLabel,
+        assetId,
+        assetName,
+        assetCode);
+  }
+
+  public ServiceRequestOccurrenceResponse withAssetSummary(
+      UUID assetId, String assetName, String assetCode) {
+    return new ServiceRequestOccurrenceResponse(
+        id,
+        occurrenceIndex,
+        plannedStartAt,
+        plannedEndAt,
+        status,
+        inspectorId,
+        droneId,
+        inspectionId,
+        assignedAt,
+        contractFileName,
+        contractContentType,
+        contractSizeBytes,
+        contractUploadedAt,
+        currency,
+        totalPrice,
+        depositAllocatedAmount,
+        commissionRate,
+        commissionAmount,
+        inspectorNetPayout,
+        remainingInspectorNetPayout,
+        paymentStatus,
+        paymentConfirmedAt,
+        refundedAmount,
+        refundStatus,
+        payoutStatus,
+        payoutRecordedAt,
+        reportAcceptedAt,
+        invoice,
+        payment,
+        payout,
+        assignmentStatus,
+        reassignmentRequired,
+        declineReason,
+        acceptanceDeadlineAt,
+        lastTimeoutCancelledAt,
+        lastTimeoutInspectorId,
+        lastTimeoutInspectorName,
+        inspectorName,
+        droneLabel,
+        assetId,
+        assetName,
+        assetCode);
   }
 
   public ServiceRequestOccurrenceResponse withAssignedPartnerSummary(
@@ -150,7 +288,10 @@ public record ServiceRequestOccurrenceResponse(
         lastTimeoutInspectorId,
         lastTimeoutInspectorName,
         inspectorName,
-        droneLabel);
+        droneLabel,
+        assetId,
+        assetName,
+        assetCode);
   }
 
   public ServiceRequestOccurrenceResponse withPayoutBankDetails(
@@ -208,7 +349,10 @@ public record ServiceRequestOccurrenceResponse(
         lastTimeoutInspectorId,
         lastTimeoutInspectorName,
         inspectorName,
-        droneLabel);
+        droneLabel,
+        assetId,
+        assetName,
+        assetCode);
   }
 
   public static ServiceRequestOccurrenceResponse from(ServiceRequestOccurrence occurrence) {
@@ -276,6 +420,9 @@ public record ServiceRequestOccurrenceResponse(
         occurrence.getLastTimeoutInspectorId(),
         null,
         null,
+        null,
+        occurrence.getAssetId(),
+        null,
         null);
   }
 
@@ -328,6 +475,9 @@ public record ServiceRequestOccurrenceResponse(
         lastTimeoutInspectorId,
         lastTimeoutInspectorName,
         inspectorName,
-        droneLabel);
+        droneLabel,
+        assetId,
+        assetName,
+        assetCode);
   }
 }

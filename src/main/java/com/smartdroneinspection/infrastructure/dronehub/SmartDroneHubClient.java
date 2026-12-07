@@ -69,6 +69,7 @@ public class SmartDroneHubClient implements SmartDroneHubPort {
           value.missionState(),
           value.telemetrySource(),
           value.connected(),
+          value.signalState(),
           value.lastUpdateAt(),
           value.latitude(),
           value.longitude(),
@@ -76,10 +77,15 @@ public class SmartDroneHubClient implements SmartDroneHubPort {
           value.groundSpeedMps(),
           value.headingDeg(),
           value.batteryPercent(),
+          value.gpsFixType(),
+          value.satellitesVisible(),
           value.flightMode(),
           value.armed(),
           value.currentWaypoint(),
-          value.distanceFlownMeters());
+          value.distanceFlownMeters(),
+          value.flightTrace() != null ? value.flightTrace() : java.util.List.of(),
+          value.airspaceProximity(),
+          value.geofenceProximityBufferMeters());
     } catch (RestClientResponseException exception) {
       throw mapped(exception);
     } catch (SmartDroneHubUnavailableException exception) {

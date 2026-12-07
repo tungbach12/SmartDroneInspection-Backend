@@ -19,13 +19,48 @@ public final class FieldSessionChecklistDto {
 
   public record PreFlightConditions(
       Double windSpeedMs,
+      Double windGustsMs,
+      Double precipitationMm,
+      Integer humidityPercent,
       Double ambientTempC,
       Double visibilityKm,
       Integer minBatteryPercent,
       Integer gpsSatellites,
       Double rthAltitudeMeters,
       Double safetyPerimeterMeters,
-      String weatherSummary) {}
+      Integer wmoWeatherCode,
+      String weatherSummary,
+      String suitabilityVerdict,
+      Double droneMaxWindResistanceMps,
+      List<String> suitabilityReasons) {
+
+    public PreFlightConditions(
+        Double windSpeedMs,
+        Double ambientTempC,
+        Double visibilityKm,
+        Integer minBatteryPercent,
+        Integer gpsSatellites,
+        Double rthAltitudeMeters,
+        Double safetyPerimeterMeters,
+        String weatherSummary) {
+      this(
+          windSpeedMs,
+          null,
+          null,
+          null,
+          ambientTempC,
+          visibilityKm,
+          minBatteryPercent,
+          gpsSatellites,
+          rthAltitudeMeters,
+          safetyPerimeterMeters,
+          null,
+          weatherSummary,
+          null,
+          null,
+          List.of());
+    }
+  }
 
   public static List<ChecklistItemSnapshot> safeList(List<ChecklistItemSnapshot> items) {
     return items == null ? List.of() : List.copyOf(items);

@@ -251,7 +251,7 @@ public class FindingService {
     // needs; a finding the Inspector already reviewed carries that decision and survives.
     List<Finding> prior = findings.findByEvidenceIdOrderByCreatedAtAsc(evidenceId);
     if (!replace && !prior.isEmpty()) {
-      return prior.stream().map(this::toFindingResponse).toList();
+      return prior.stream().map(item -> toFindingResponse(item, record)).toList();
     }
     List<Finding> reviewed =
         replace
@@ -323,7 +323,9 @@ public class FindingService {
     }
     List<Finding> stored = findings.saveAllAndFlush(created);
     syncFindingsConfirmationAfterEdit(inspection);
-    return Stream.concat(stored.stream(), reviewed.stream()).map(this::toFindingResponse).toList();
+    return Stream.concat(stored.stream(), reviewed.stream())
+        .map(item -> toFindingResponse(item, record))
+        .toList();
   }
 
   /**
@@ -790,18 +792,14 @@ public class FindingService {
   @Transactional(readOnly = true)
   public List<FindingResponse> listFindings(UUID actorId, UUID inspectionId) {
     evidenceService.requireInspectionInScope(actorId, inspectionId);
-    return findings.findByInspectionIdOrderByCreatedAtAsc(inspectionId).stream()
-        .map(this::toFindingResponse)
-        .toList();
+    return toFindingResponses(findings.findByInspectionIdOrderByCreatedAtAsc(inspectionId));
   }
 
   /** Explicitly deleted Inspector findings, retained with actor/time/reason attribution. */
   @Transactional(readOnly = true)
   public List<FindingResponse> listRemovedFindings(UUID actorId, UUID inspectionId) {
     evidenceService.requireInspectionInScope(actorId, inspectionId);
-    return findings.findRemovedByInspectionId(inspectionId).stream()
-        .map(this::toFindingResponse)
-        .toList();
+    return toFindingResponses(findings.findRemovedByInspectionId(inspectionId));
   }
 
   /** Filtered and paginated query of findings across active, removed, and candidate statuses. */
@@ -921,7 +919,13 @@ public class FindingService {
       items = List.of();
     } else {
       int toIndex = Math.min(fromIndex + validPageSize, filtered.size());
-      items = filtered.subList(fromIndex, toIndex).stream().map(this::toFindingResponse).toList();
+      items =
+          filtered.subList(fromIndex, toIndex).stream()
+              .map(
+                  f ->
+                      toFindingResponse(
+                          f, f.getEvidenceId() != null ? evidenceMap.get(f.getEvidenceId()) : null))
+              .toList();
     }
 
     return new FindingPageResponse(
@@ -992,7 +996,7 @@ public class FindingService {
             null);
     Finding saved = findings.saveAndFlush(finding);
     syncFindingsConfirmationAfterEdit(inspection);
-    return toFindingResponse(saved);
+    return toFindingResponse(saved, record);
   }
 
   /** MF3-06: correct an Inspector's finding while the current report is editable. */
@@ -1010,7 +1014,7 @@ public class FindingService {
     }
     Finding saved = findings.saveAndFlush(finding);
     syncFindingsConfirmationAfterEdit(inspection);
-    return toFindingResponse(saved);
+    return toFindingResponse(saved, record);
   }
 
   /**
@@ -1262,7 +1266,38 @@ public class FindingService {
     return "F-" + (findings.findMaxFindingCodeNumberByInspectionId(inspectionId) + 1);
   }
 
+  private List<FindingResponse> toFindingResponses(List<Finding> list) {
+    if (list.isEmpty()) {
+      return List.of();
+    }
+    List<UUID> evidenceIds =
+        list.stream()
+            .map(Finding::getEvidenceId)
+            .filter(java.util.Objects::nonNull)
+            .distinct()
+            .toList();
+    java.util.Map<UUID, Evidence> evidenceMap =
+        evidenceIds.isEmpty()
+            ? java.util.Map.of()
+            : evidence.findAllById(evidenceIds).stream()
+                .collect(java.util.stream.Collectors.toMap(Evidence::getId, e -> e, (a, b) -> a));
+    return list.stream()
+        .map(
+            f ->
+                toFindingResponse(
+                    f, f.getEvidenceId() != null ? evidenceMap.get(f.getEvidenceId()) : null))
+        .toList();
+  }
+
   private FindingResponse toFindingResponse(Finding finding) {
+    Evidence ev =
+        finding.getEvidenceId() == null
+            ? null
+            : evidence.findById(finding.getEvidenceId()).orElse(null);
+    return toFindingResponse(finding, ev);
+  }
+
+  private FindingResponse toFindingResponse(Finding finding, Evidence ev) {
     return new FindingResponse(
         finding.getId(),
         finding.getInspectionId(),
@@ -1276,6 +1311,10 @@ public class FindingService {
         finding.getModelName(),
         finding.getConfidence(),
         finding.isDeleted(),
-        finding.getCreatedAt());
+        finding.getCreatedAt(),
+        ev == null ? null : ev.getLatitude(),
+        ev == null ? null : ev.getLongitude(),
+        ev == null ? null : (ev.getCaptureTime() != null ? ev.getCaptureTime() : ev.getCreatedAt()),
+        ev == null ? null : ev.getFileName());
   }
 }

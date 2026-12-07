@@ -102,6 +102,10 @@ app:
     narrative-max-chars: ${REPORT_NARRATIVE_MAX_CHARS:10000}
   scheduling:
     enabled: ${APP_SCHEDULING_ENABLED:true}
+  weather:
+    open-meteo:
+      enabled: ${WEATHER_OPEN_METEO_ENABLED:true}
+      base-url: ${WEATHER_OPEN_METEO_BASE_URL:https://api.open-meteo.com/v1/forecast}
   notifications:
     license-expiry-check-cron: ${LICENSE_EXPIRY_CHECK_CRON:0 0 7 * * *}
   storage:

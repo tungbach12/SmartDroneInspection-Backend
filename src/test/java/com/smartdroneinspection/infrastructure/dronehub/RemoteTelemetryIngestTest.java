@@ -2,10 +2,12 @@ package com.smartdroneinspection.infrastructure.dronehub;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.smartdroneinspection.inspections.spi.SmartDroneHubPort;
+import com.smartdroneinspection.inspections.spi.TelemetryFrameObserver;
 import jakarta.servlet.http.HttpServletRequest;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -14,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.server.ServerHttpResponse;
 import org.springframework.http.server.ServletServerHttpRequest;
@@ -257,6 +260,74 @@ class RemoteTelemetryIngestTest {
     port.createMission(req);
     verify(legacyClient).createMission(req);
     assertThat(sessionStore.hasSession(insp1, slot1)).isFalse();
+  }
+
+  @Test
+  void telemetryHardening_rejectsGpsSpikesSuppressesJitterAndTracksDegradedSignal() {
+    ObjectMapper objectMapper = new ObjectMapper();
+    TelemetryFrameObserver observer = mock(TelemetryFrameObserver.class);
+    @SuppressWarnings("unchecked")
+    ObjectProvider<TelemetryFrameObserver> observerProvider = mock(ObjectProvider.class);
+    when(observerProvider.getIfAvailable()).thenReturn(observer);
+    RemoteTelemetrySessionStore sessionStore =
+        new RemoteTelemetrySessionStore(objectMapper, observerProvider);
+    UUID inspId = UUID.randomUUID();
+    UUID slotId = UUID.randomUUID();
+    sessionStore.prepareSession(inspId, slotId);
+
+    Instant t0 = Instant.parse("2026-12-06T10:00:00Z");
+    sessionStore.recordTelemetry(
+        inspId,
+        slotId,
+        new RemoteTelemetrySessionStore.TelemetryFrame(
+            true, "CONNECTED", 10.762622, 106.660172, 20.0, 2.5, 90.0, 90, 3, 12, "AUTO", true, 1),
+        t0);
+
+    // Sub-threshold hover jitter (~0.5 m) should not append a second trace point
+    sessionStore.recordTelemetry(
+        inspId,
+        slotId,
+        new RemoteTelemetrySessionStore.TelemetryFrame(
+            true, "CONNECTED", 10.762627, 106.660175, 20.1, 0.1, 90.0, 90, 3, 12, "AUTO", true, 1),
+        t0.plusSeconds(1));
+
+    // Sudden GPS teleport jump (> 500 m in 1 s = > 60 m/s) must be rejected
+    sessionStore.recordTelemetry(
+        inspId,
+        slotId,
+        new RemoteTelemetrySessionStore.TelemetryFrame(
+            true, "CONNECTED", 10.770000, 106.660172, 20.0, 2.0, 90.0, 89, 3, 11, "AUTO", true, 1),
+        t0.plusSeconds(2));
+
+    org.mockito.ArgumentCaptor<SmartDroneHubPort.Telemetry> emittedCaptor =
+        org.mockito.ArgumentCaptor.forClass(SmartDroneHubPort.Telemetry.class);
+    verify(observer, times(3)).onLiveTelemetry(emittedCaptor.capture());
+    assertThat(emittedCaptor.getAllValues())
+        .allSatisfy(
+            emitted -> assertThat(emitted.latitude()).isLessThan(new BigDecimal("10.765000")));
+
+    var activeSnap = sessionStore.telemetry(inspId, slotId, t0.plusSeconds(3));
+    assertThat(activeSnap.connected()).isTrue();
+    assertThat(activeSnap.signalState()).isEqualTo("CONNECTED");
+    assertThat(activeSnap.gpsFixType()).isEqualTo(3);
+    assertThat(activeSnap.satellitesVisible()).isEqualTo(11);
+    assertThat(activeSnap.latitude()).isEqualByComparingTo(new BigDecimal("10.762627"));
+
+    // 5s < age <= 15s keeps last coordinates alive with DEGRADED signalState
+    var degradedSnap = sessionStore.telemetry(inspId, slotId, t0.plusSeconds(10));
+    assertThat(degradedSnap.connected()).isTrue();
+    assertThat(degradedSnap.signalState()).isEqualTo("DEGRADED");
+    assertThat(degradedSnap.latitude()).isEqualByComparingTo(new BigDecimal("10.762627"));
+
+    // > 15s transitions to DISCONNECTED and drops stale metrics
+    var disconnectedSnap = sessionStore.telemetry(inspId, slotId, t0.plusSeconds(18));
+    assertThat(disconnectedSnap.connected()).isFalse();
+    assertThat(disconnectedSnap.signalState()).isEqualTo("DISCONNECTED");
+    assertThat(disconnectedSnap.latitude()).isNull();
+
+    var report = sessionStore.flightReport(inspId, slotId, t0.plusSeconds(20));
+    assertThat(report.flightTrace()).hasSize(1);
+    assertThat(report.distanceFlownMeters()).isLessThan(2.0);
   }
 
   private static WebSocketSession mockSession(String id, UUID inspectionId, UUID slotId)

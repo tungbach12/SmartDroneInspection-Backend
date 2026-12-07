@@ -56,15 +56,19 @@ class FullDatabaseSchemaMigrationTest {
             "audit_events",
             "notifications",
             "service_requests",
+            "service_request_assets",
             "service_request_messages",
             "service_request_message_attachments",
             "service_request_partner_messages",
             "service_request_partner_message_attachments",
             "service_request_quotes",
+            "service_request_quote_items",
             "service_request_occurrences",
             "service_invoices",
             "service_payments",
             "gateway_inbound_transactions",
+            "airspace_zones",
+            "flight_airspace_violations",
             "inspector_payouts",
             "service_refunds",
             "inspector_receivables",
@@ -86,7 +90,7 @@ class FullDatabaseSchemaMigrationTest {
             "event_publication",
             "flyway_schema_history");
 
-    assertThat(expected).hasSize(56);
+    assertThat(expected).hasSize(60);
     assertThat(actual).containsExactlyInAnyOrderElementsOf(expected);
     assertThat(actual)
         .doesNotContain(
@@ -168,7 +172,7 @@ class FullDatabaseSchemaMigrationTest {
         .containsExactly(
             "1", "2", "3", "4", "60", "61", "62", "63", "64", "65", "66", "67", "68", "69", "70",
             "71", "72", "73", "74", "75", "76", "77", "78", "79", "80", "81", "82", "83", "84",
-            "85", "86", "87", "88", "89", "90", "91");
+            "85", "86", "87", "88", "89", "90", "91", "92", "93", "94", "95", "96", "97");
 
     assertColumns(
         "inspector_applications", "citizen_id_front_file_key", "citizen_id_back_file_key");
@@ -192,7 +196,8 @@ class FullDatabaseSchemaMigrationTest {
         "platform_operations_settings",
         "assignment_acceptance_timeout_hours",
         "service_request_lead_days",
-        "api_request_timeout_seconds");
+        "api_request_timeout_seconds",
+        "geofence_proximity_buffer_meters");
     assertColumns(
         "platform_media_settings",
         "image_compression_enabled",

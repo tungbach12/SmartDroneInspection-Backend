@@ -1283,6 +1283,89 @@ public class InspectionNotificationService {
         key);
   }
 
+  @Transactional
+  public void recordAirspaceProximityAlert(
+      UUID inspectionId,
+      UUID sessionId,
+      UUID inspectorId,
+      String zoneCode,
+      String zoneName,
+      String severity,
+      BigDecimal distanceMeters,
+      String detectionSource,
+      Instant detectedAt) {
+    if (inspectionId == null || sessionId == null || severity == null) {
+      return;
+    }
+    if (!"NO_FLY_BREACH".equals(severity) && !"PROXIMITY_50M".equals(severity)) {
+      return;
+    }
+    boolean breach = "NO_FLY_BREACH".equals(severity);
+    String safeZone = zoneName != null ? zoneName : (zoneCode != null ? zoneCode : "No-Fly Zone");
+    String distText =
+        distanceMeters != null ? distanceMeters.stripTrailingZeros().toPlainString() + "m" : "0m";
+    String title =
+        breach
+            ? NotificationText.bilingual(
+                "Cảnh báo xâm nhập vùng cấm bay", "No-Fly Zone Breach Alert")
+            : NotificationText.bilingual(
+                "Cảnh báo tiếp cận vùng cấm bay <= 50m", "No-Fly Zone Proximity <= 50m");
+    String body =
+        breach
+            ? NotificationText.bilingual(
+                "Drone vượt vào vùng cấm bay " + safeZone + ".",
+                "Drone entered No-Fly Zone " + safeZone + ".")
+            : NotificationText.bilingual(
+                "Drone cách ranh " + safeZone + " " + distText + ".",
+                "Drone within " + distText + " of " + safeZone + ".");
+    String dedupePrefix =
+        "AIRSPACE_ALERT:"
+            + sessionId
+            + ":"
+            + (zoneCode != null ? zoneCode : "ZONE")
+            + ":"
+            + severity;
+
+    if (inspectorId != null) {
+      String key = dedupePrefix + ":inspector:" + inspectorId;
+      saveWithDeduplication(
+          new Notification(
+              inspectorId,
+              "AIRSPACE_PROXIMITY_ALERT",
+              NotificationChannel.IN_APP,
+              title,
+              body,
+              "/operations/inspections/" + inspectionId + "/field-session",
+              key),
+          key);
+    }
+
+    notifyInspectionManager(
+        inspectionId,
+        "AIRSPACE_PROXIMITY_ALERT",
+        title,
+        body,
+        "/manager/inspections/" + inspectionId + "/audit",
+        dedupePrefix + ":manager");
+
+    for (ActiveUser admin : userAccess.listActiveAdmins()) {
+      if (admin.id() == null) {
+        continue;
+      }
+      String key = dedupePrefix + ":admin:" + admin.id();
+      saveWithDeduplication(
+          new Notification(
+              admin.id(),
+              "AIRSPACE_PROXIMITY_ALERT",
+              NotificationChannel.IN_APP,
+              title,
+              body,
+              "/admin/inspections/" + inspectionId + "/audit",
+              key),
+          key);
+    }
+  }
+
   private List<ActiveUser> activeReviewers() {
     Map<UUID, ActiveUser> reviewers = new LinkedHashMap<>();
     for (ActiveUser manager : userAccess.listActiveManagers()) {

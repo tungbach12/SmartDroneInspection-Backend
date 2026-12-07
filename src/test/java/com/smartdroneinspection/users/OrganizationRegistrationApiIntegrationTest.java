@@ -137,7 +137,7 @@ class OrganizationRegistrationApiIntegrationTest {
             post("/api/v1/auth/register")
                 .with(csrf())
                 .contentType(MediaType.APPLICATION_JSON)
-                .content(registrationBody(email, assetCode, category.getId(), 10.9, 106.7)))
+                .content(registrationBody(email, assetCode, category.getId(), 10.89016, 106.81464)))
         .andExpect(status().isCreated())
         .andExpect(jsonPath("$.data.registrationStatus").value("ACTIVE"))
         .andExpect(jsonPath("$.data.user.roles", hasItem("CUSTOMER")));

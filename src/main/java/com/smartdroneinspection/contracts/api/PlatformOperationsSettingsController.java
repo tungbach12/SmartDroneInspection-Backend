@@ -4,6 +4,7 @@ import com.smartdroneinspection.contracts.api.dto.request.UpdatePlatformOperatio
 import com.smartdroneinspection.contracts.api.dto.response.PlatformOperationsSettingsResponse;
 import com.smartdroneinspection.contracts.service.PlatformOperationsSettingsService;
 import com.smartdroneinspection.shared.api.ApiResponse;
+import com.smartdroneinspection.shared.api.PlatformOperationsPolicyPort;
 import jakarta.validation.Valid;
 import java.util.UUID;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -26,13 +27,22 @@ public class PlatformOperationsSettingsController {
     this.operationsSettings = operationsSettings;
   }
 
-  public record ClientTimeoutResponse(int apiRequestTimeoutSeconds) {}
+  public record ClientTimeoutResponse(
+      int apiRequestTimeoutSeconds, int geofenceProximityBufferMeters) {
+    public ClientTimeoutResponse(int apiRequestTimeoutSeconds) {
+      this(
+          apiRequestTimeoutSeconds,
+          PlatformOperationsPolicyPort.DEFAULT_GEOFENCE_PROXIMITY_BUFFER_METERS);
+    }
+  }
 
   @GetMapping("/client-timeout")
   @PreAuthorize("isAuthenticated()")
   public ApiResponse<ClientTimeoutResponse> getClientTimeout() {
     return ApiResponse.success(
-        new ClientTimeoutResponse(operationsSettings.getApiRequestTimeoutSeconds()));
+        new ClientTimeoutResponse(
+            operationsSettings.getApiRequestTimeoutSeconds(),
+            operationsSettings.getGeofenceProximityBufferMeters()));
   }
 
   @GetMapping
@@ -52,7 +62,8 @@ public class PlatformOperationsSettingsController {
             actorId(jwt),
             request.assignmentAcceptanceTimeoutHours(),
             request.serviceRequestLeadDays(),
-            request.apiRequestTimeoutSeconds()));
+            request.apiRequestTimeoutSeconds(),
+            request.geofenceProximityBufferMeters()));
   }
 
   private static UUID actorId(Jwt jwt) {

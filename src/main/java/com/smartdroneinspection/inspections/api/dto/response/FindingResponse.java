@@ -20,4 +20,43 @@ public record FindingResponse(
     String modelName,
     BigDecimal confidence,
     boolean isDeleted,
-    Instant createdAt) {}
+    Instant createdAt,
+    BigDecimal evidenceLatitude,
+    BigDecimal evidenceLongitude,
+    Instant evidenceCaptureTime,
+    String evidenceFileName) {
+
+  public FindingResponse(
+      UUID id,
+      UUID inspectionId,
+      UUID evidenceId,
+      String findingCode,
+      String defectLabel,
+      FindingSeverity severity,
+      String boundingBox,
+      String technicalNotes,
+      FindingStatus status,
+      String modelName,
+      BigDecimal confidence,
+      boolean isDeleted,
+      Instant createdAt) {
+    this(
+        id,
+        inspectionId,
+        evidenceId,
+        findingCode,
+        defectLabel,
+        severity,
+        boundingBox,
+        technicalNotes,
+        status,
+        modelName,
+        confidence,
+        isDeleted,
+        createdAt,
+        null,
+        null,
+        null,
+        null);
+  }
+}

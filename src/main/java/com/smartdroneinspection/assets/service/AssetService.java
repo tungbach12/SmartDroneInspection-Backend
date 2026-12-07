@@ -14,6 +14,8 @@ import com.smartdroneinspection.assets.repository.AssetCategoryRepository;
 import com.smartdroneinspection.assets.repository.AssetRepository;
 import com.smartdroneinspection.assets.repository.InspectionItemRepository;
 import com.smartdroneinspection.shared.api.AssetInspectionUsagePort;
+import com.smartdroneinspection.shared.api.GeoPoint;
+import com.smartdroneinspection.shared.api.PolygonGeometry;
 import com.smartdroneinspection.shared.exception.BusinessException;
 import com.smartdroneinspection.users.UserAccess;
 import java.math.BigDecimal;
@@ -78,8 +80,25 @@ public class AssetService {
     UserAccess.ActiveUser actor = requireActive(actorId);
     UUID ownerCustomerId = requireOwnerCustomer(actor);
 
-    if (request.latitude() != null && request.longitude() != null) {
-      validateNoFlyZone(request.latitude(), request.longitude());
+    List<GeoPoint> boundaryPolygon = sanitizeBoundaryPolygon(request.boundaryPolygon());
+    BigDecimal resolvedLatitude = request.latitude();
+    BigDecimal resolvedLongitude = request.longitude();
+    BigDecimal resolvedFootprintArea = request.footprintAreaSquareMeters();
+    if (!boundaryPolygon.isEmpty()) {
+      PolygonGeometry.CentroidAndArea metrics =
+          PolygonGeometry.computeCentroidAndArea(boundaryPolygon);
+      if (resolvedLatitude == null) {
+        resolvedLatitude = metrics.latitude();
+      }
+      if (resolvedLongitude == null) {
+        resolvedLongitude = metrics.longitude();
+      }
+      if (resolvedFootprintArea == null && metrics.areaSquareMeters().signum() > 0) {
+        resolvedFootprintArea = metrics.areaSquareMeters();
+      }
+      validateNoFlyZonePolygon(boundaryPolygon, resolvedLatitude, resolvedLongitude);
+    } else if (resolvedLatitude != null && resolvedLongitude != null) {
+      validateNoFlyZone(resolvedLatitude, resolvedLongitude);
     }
 
     AssetCategory category =
@@ -119,13 +138,16 @@ public class AssetService {
             request.name(),
             request.description(),
             request.locationText(),
-            request.latitude(),
-            request.longitude(),
+            resolvedLatitude,
+            resolvedLongitude,
             request.ownershipInformation(),
             initialInspectionItems,
             request.structureHeightMeters(),
-            request.footprintAreaSquareMeters(),
+            resolvedFootprintArea,
             actorId);
+    if (!boundaryPolygon.isEmpty()) {
+      asset.setBoundaryPolygon(boundaryPolygon);
+    }
     asset.markCustomerOwned(actorId);
 
     Asset savedAsset = assets.saveAndFlush(asset);
@@ -214,6 +236,13 @@ public class AssetService {
       throw new BusinessException(
           HttpStatus.CONFLICT, "INVALID_STATE", "Retired assets cannot be edited");
     }
+    List<GeoPoint> incomingPolygon =
+        request.clearBoundaryPolygon()
+            ? List.of()
+            : (request.boundaryPolygon() != null && !request.boundaryPolygon().isEmpty()
+                ? sanitizeBoundaryPolygon(request.boundaryPolygon())
+                : null);
+
     BigDecimal proposedLatitude =
         request.clearCoordinates()
             ? null
@@ -222,23 +251,50 @@ public class AssetService {
         request.clearCoordinates()
             ? null
             : request.longitude() != null ? request.longitude() : asset.getLongitude();
-    if (proposedLatitude != null && proposedLongitude != null) {
+    BigDecimal proposedFootprint = request.footprintAreaSquareMeters();
+
+    if (incomingPolygon != null && !incomingPolygon.isEmpty()) {
+      PolygonGeometry.CentroidAndArea metrics =
+          PolygonGeometry.computeCentroidAndArea(incomingPolygon);
+      if (proposedLatitude == null || request.latitude() == null) {
+        proposedLatitude = metrics.latitude();
+      }
+      if (proposedLongitude == null || request.longitude() == null) {
+        proposedLongitude = metrics.longitude();
+      }
+      if (proposedFootprint == null
+          && !request.clearFootprintArea()
+          && metrics.areaSquareMeters().signum() > 0) {
+        proposedFootprint = metrics.areaSquareMeters();
+      }
+      validateNoFlyZonePolygon(incomingPolygon, proposedLatitude, proposedLongitude);
+    } else if (proposedLatitude != null && proposedLongitude != null) {
       validateNoFlyZone(proposedLatitude, proposedLongitude);
     }
+
     asset.update(
         request.name(),
         request.description(),
         request.locationText(),
-        request.latitude(),
-        request.longitude(),
+        incomingPolygon != null && !incomingPolygon.isEmpty()
+            ? proposedLatitude
+            : request.latitude(),
+        incomingPolygon != null && !incomingPolygon.isEmpty()
+            ? proposedLongitude
+            : request.longitude(),
         request.ownershipInformation(),
         request.inspectionItems(),
         request.structureHeightMeters(),
-        request.footprintAreaSquareMeters(),
+        proposedFootprint,
         request.clearCoordinates(),
         request.clearStructureHeight(),
         request.clearFootprintArea(),
         request.clearDescription());
+    if (request.clearBoundaryPolygon()) {
+      asset.setBoundaryPolygon(List.of());
+    } else if (incomingPolygon != null) {
+      asset.setBoundaryPolygon(incomingPolygon);
+    }
     Asset saved = assets.saveAndFlush(asset);
     return toResponse(saved);
   }
@@ -281,6 +337,42 @@ public class AssetService {
     asset.setInspectionItems(sanitized);
     Asset saved = assets.saveAndFlush(asset);
     return toResponse(saved);
+  }
+
+  private List<GeoPoint> sanitizeBoundaryPolygon(List<GeoPoint> requested) {
+    if (requested == null || requested.isEmpty()) {
+      return List.of();
+    }
+    if (requested.size() < 3) {
+      throw new BusinessException(
+          HttpStatus.BAD_REQUEST,
+          "VALIDATION_FAILED",
+          "Asset boundary polygon requires at least 3 vertices");
+    }
+    return List.copyOf(requested);
+  }
+
+  private void validateNoFlyZonePolygon(
+      List<GeoPoint> polygon, BigDecimal centroidLat, BigDecimal centroidLon) {
+    if (airspaceAdvisory == null) {
+      return;
+    }
+    AirspaceEvaluationResponse airspace =
+        airspaceAdvisory.evaluatePolygon(centroidLat, centroidLon, polygon);
+    if (airspace != null && "NO_FLY_ZONE".equals(airspace.classification())) {
+      String zoneName =
+          airspace.matchingZones().stream()
+              .filter(z -> "NO_FLY_ZONE".equals(z.zoneType()))
+              .map(AirspaceZoneResponse::name)
+              .findFirst()
+              .orElse("Vùng cấm bay tuyệt đối");
+      throw new BusinessException(
+          HttpStatus.BAD_REQUEST,
+          "NO_FLY_ZONE_RESTRICTION",
+          "Vùng khoanh công trình giao cắt "
+              + zoneName
+              + " (Khu vực cấm bay tuyệt đối theo Quyết định 18/2020/QĐ-TTg và Nghị định 288/2025/NĐ-CP).");
+    }
   }
 
   private void validateNoFlyZone(java.math.BigDecimal latitude, java.math.BigDecimal longitude) {
@@ -382,6 +474,7 @@ public class AssetService {
         items,
         asset.getStructureHeightMeters(),
         asset.getFootprintAreaSquareMeters(),
-        checkpointsLocked);
+        checkpointsLocked,
+        asset.getBoundaryPolygon());
   }
 }

@@ -7,4 +7,13 @@ import jakarta.validation.constraints.NotNull;
 public record UpdatePlatformOperationsSettingsRequest(
     @NotNull @Min(1) @Max(720) Integer assignmentAcceptanceTimeoutHours,
     @Min(0) @Max(365) Integer serviceRequestLeadDays,
-    @Min(10) @Max(600) Integer apiRequestTimeoutSeconds) {}
+    @Min(10) @Max(600) Integer apiRequestTimeoutSeconds,
+    @Min(10) @Max(5000) Integer geofenceProximityBufferMeters) {
+
+  public UpdatePlatformOperationsSettingsRequest(
+      Integer assignmentAcceptanceTimeoutHours,
+      Integer serviceRequestLeadDays,
+      Integer apiRequestTimeoutSeconds) {
+    this(assignmentAcceptanceTimeoutHours, serviceRequestLeadDays, apiRequestTimeoutSeconds, null);
+  }
+}

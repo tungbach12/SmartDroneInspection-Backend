@@ -8,6 +8,7 @@ import com.smartdroneinspection.shared.api.CustomerAirspaceEvaluation;
 import com.smartdroneinspection.shared.api.CustomerAirspacePolicy;
 import com.smartdroneinspection.shared.api.CustomerAirspaceStatus;
 import java.math.BigDecimal;
+import java.util.List;
 import org.springframework.stereotype.Component;
 
 @Component
@@ -73,5 +74,40 @@ public class CustomerAirspacePolicyAdapter implements CustomerAirspacePolicy, Ai
           null,
           "Airspace assessment is temporarily unavailable.");
     }
+  }
+
+  @Override
+  public List<AirspaceZoneGeometry> listActiveZones() {
+    return advisory.listZones().stream()
+        .map(
+            zone ->
+                new AirspaceZoneGeometry(
+                    zone.code(),
+                    zone.name(),
+                    zone.zoneType(),
+                    zone.authority(),
+                    zone.maxAltitudeMetersAgl(),
+                    zone.polygonCoordinates(),
+                    zone.latitude(),
+                    zone.longitude(),
+                    zone.radiusMeters()))
+        .toList();
+  }
+
+  @Override
+  public AirspaceProximityAssessment evaluateTelemetryPoint(
+      BigDecimal latitude, BigDecimal longitude, double proximityBufferMeters) {
+    if (latitude == null || longitude == null) {
+      return new AirspaceProximityAssessment(false, false, false, null, null, null, null, null);
+    }
+    double lat = latitude.doubleValue();
+    double lon = longitude.doubleValue();
+    long searchMeters = Math.max(500L, Math.round(Math.ceil(proximityBufferMeters)));
+    return AirspaceAdvisoryService.evaluateTelemetryAgainstZones(
+        lat,
+        lon,
+        proximityBufferMeters,
+        advisory.listZones(),
+        advisory.findBqpTelemetryHits(lat, lon, searchMeters));
   }
 }

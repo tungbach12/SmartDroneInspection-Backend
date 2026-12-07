@@ -8,13 +8,16 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.smartdroneinspection.assets.api.dto.request.CreateAssetRequest;
 import com.smartdroneinspection.assets.api.dto.request.UpdateAssetRequest;
 import com.smartdroneinspection.assets.api.dto.response.AirspaceEvaluationResponse;
 import com.smartdroneinspection.assets.api.dto.response.AirspaceZoneResponse;
 import com.smartdroneinspection.assets.domain.Asset;
+import com.smartdroneinspection.assets.domain.AssetCategory;
 import com.smartdroneinspection.assets.repository.AssetCategoryRepository;
 import com.smartdroneinspection.assets.repository.AssetRepository;
 import com.smartdroneinspection.shared.api.AssetInspectionUsagePort;
+import com.smartdroneinspection.shared.api.GeoPoint;
 import com.smartdroneinspection.shared.auth.Roles;
 import com.smartdroneinspection.shared.exception.BusinessException;
 import com.smartdroneinspection.users.UserAccess;
@@ -240,6 +243,92 @@ class AssetServiceTest {
     assertThat(managerPage.allCount()).isEqualTo(5L);
     assertThat(managerPage.activeCount()).isEqualTo(4L);
     assertThat(managerPage.checkpointsConfiguredCount()).isEqualTo(2L);
+  }
+
+  @Test
+  void createAssetWithBoundaryPolygonDerivesCentroidAndAreaAndBlocksNoFlyOverlap() {
+    List<GeoPoint> clearPoly =
+        List.of(
+            new GeoPoint(10.5500, 106.8500),
+            new GeoPoint(10.5510, 106.8500),
+            new GeoPoint(10.5510, 106.8510),
+            new GeoPoint(10.5500, 106.8510));
+    AssetCategory cat = new AssetCategory("CAT-1", "Building", "Building structures", true);
+    ReflectionTestUtils.setField(cat, "id", categoryId);
+    when(categories.findById(categoryId)).thenReturn(Optional.of(cat));
+    when(assets.existsByOwnerCustomerIdAndCode(actorId, "POLY-01")).thenReturn(false);
+    when(assets.saveAndFlush(any(Asset.class)))
+        .thenAnswer(
+            inv -> {
+              Asset a = inv.getArgument(0);
+              ReflectionTestUtils.setField(a, "id", assetId);
+              return a;
+            });
+    when(airspaceAdvisory.evaluatePolygon(any(), any(), eq(clearPoly)))
+        .thenReturn(
+            new AirspaceEvaluationResponse(
+                BigDecimal.valueOf(10.5505),
+                BigDecimal.valueOf(106.8505),
+                "CLEAR_ZONE",
+                "AIRSPACE_CLEAR",
+                "Clear",
+                null,
+                List.of(),
+                List.of()));
+
+    CreateAssetRequest createReq =
+        new CreateAssetRequest(
+            "POLY-01",
+            "Campus Block",
+            null,
+            categoryId,
+            "HCMC",
+            null,
+            null,
+            null,
+            List.of("Roof"),
+            null,
+            null,
+            clearPoly);
+    var created = service.create(actorId, createReq);
+    assertThat(created.boundaryPolygon()).hasSize(4);
+    assertThat(created.latitude()).isNotNull();
+    assertThat(created.footprintAreaSquareMeters().doubleValue()).isGreaterThan(10_000.0);
+
+    List<GeoPoint> noFlyPoly =
+        List.of(
+            new GeoPoint(10.8180, 106.6510),
+            new GeoPoint(10.8190, 106.6510),
+            new GeoPoint(10.8190, 106.6520));
+    when(airspaceAdvisory.evaluatePolygon(any(), any(), eq(noFlyPoly)))
+        .thenReturn(
+            new AirspaceEvaluationResponse(
+                BigDecimal.valueOf(10.8185),
+                BigDecimal.valueOf(106.6515),
+                "NO_FLY_ZONE",
+                "MSG28",
+                "Blocked",
+                null,
+                List.of(),
+                List.of()));
+    CreateAssetRequest blockedReq =
+        new CreateAssetRequest(
+            "POLY-02",
+            "Restricted Block",
+            null,
+            categoryId,
+            "HCMC",
+            null,
+            null,
+            null,
+            List.of(),
+            null,
+            null,
+            noFlyPoly);
+    assertThatThrownBy(() -> service.create(actorId, blockedReq))
+        .isInstanceOf(BusinessException.class)
+        .satisfies(
+            ex -> assertThat(((BusinessException) ex).code()).isEqualTo("NO_FLY_ZONE_RESTRICTION"));
   }
 
   private Asset ownedAsset() {
