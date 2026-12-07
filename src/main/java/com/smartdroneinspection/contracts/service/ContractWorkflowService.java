@@ -97,6 +97,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -151,6 +152,9 @@ public class ContractWorkflowService
   private Optional<ServiceRequestAssetRepository> requestAssets = Optional.empty();
   private Optional<ServiceRequestQuoteItemRepository> quoteItems = Optional.empty();
   private PaymentDueProperties paymentDueProperties = new PaymentDueProperties();
+
+  @Value("${app.payment.mock-enabled:false}")
+  private boolean mockPaymentEnabled;
 
   @Autowired
   public ContractWorkflowService(
@@ -3635,11 +3639,18 @@ public class ContractWorkflowService
         .map(UUID::toString);
   }
 
+  private void requireMockPaymentEnabled() {
+    if (!mockPaymentEnabled) {
+      throw forbidden();
+    }
+  }
+
   /**
    * Sandbox/dev helper to simulate Sepay deposit webhook settlement, mirroring occurrence mock-pay.
    */
   @Transactional
   public ServiceRequestResponse mockConfirmDepositSepayPayment(UUID actorId, UUID requestId) {
+    requireMockPaymentEnabled();
     UserAccess.ActiveUser actor = requireActor(actorId, null);
     ServiceRequest request = requireRequestForActor(actor, requestId);
     if (actor.hasRole(Roles.ADMIN)) {
@@ -3773,6 +3784,7 @@ public class ContractWorkflowService
   @Override
   @Transactional
   public void mockConfirmSepayPayment(UUID actorId, UUID inspectionId) {
+    requireMockPaymentEnabled();
     if (actorId == null || inspectionId == null) {
       throw failure(
           HttpStatus.BAD_REQUEST, "ARGUMENT_INVALID", "Actor and inspection IDs are required");

@@ -51,6 +51,7 @@ springdoc:
     path: /v3/api-docs
 app:
   payment:
+    mock-enabled: ${APP_PAYMENT_MOCK_ENABLED:false}
     sepay:
       enabled: ${SEPAY_ENABLED:false}
       qr-base-url: ${SEPAY_QR_BASE_URL:https://vietqr.app}
