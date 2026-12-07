@@ -17,6 +17,8 @@ import com.smartdroneinspection.inspections.domain.enums.EvidenceProcessingStatu
 import com.smartdroneinspection.inspections.repository.EvidenceRepository;
 import com.smartdroneinspection.inspections.repository.EvidenceUploadSessionRepository;
 import com.smartdroneinspection.inspections.spi.VideoTranscodePort;
+import com.smartdroneinspection.shared.api.MediaCompressionPolicyPort;
+import com.smartdroneinspection.shared.api.MediaCompressionPolicyPort.MediaCompressionPolicy;
 import com.smartdroneinspection.shared.storage.EvidenceObjectStore;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -178,6 +180,82 @@ class VideoProcessingWorkerTest {
     assertThat(evidence.getProcessingError()).contains("ffmpeg decode failure");
     assertThat(evidence.getRawObjectKey()).isEqualTo(rawKey);
     verify(session).markFailed(anyString(), any());
+  }
+
+  @Test
+  void usesConfiguredMediaPolicyWhenPolicyPortIsWired() throws Exception {
+    EvidenceRepository evidenceRepo = mock(EvidenceRepository.class);
+    EvidenceUploadSessionRepository sessionRepo = mock(EvidenceUploadSessionRepository.class);
+    EvidenceObjectStore store = mock(EvidenceObjectStore.class);
+    VideoTranscodePort transcoder = mock(VideoTranscodePort.class);
+
+    UUID inspectionId = UUID.randomUUID();
+    Evidence evidence =
+        new Evidence(
+            inspectionId,
+            null,
+            "flight.mp4",
+            "video/mp4",
+            1000L,
+            "inspections/" + inspectionId + "/raw/flight.mp4",
+            null,
+            null,
+            null,
+            null,
+            Instant.now());
+    UUID evidenceId = UUID.randomUUID();
+    setEvidenceId(evidence, evidenceId);
+    evidence.markVideoPending("inspections/" + inspectionId + "/raw/flight.mp4", 1000L);
+
+    when(evidenceRepo.claimForProcessing(
+            eq(evidenceId),
+            eq(EvidenceProcessingStatus.PENDING),
+            eq(EvidenceProcessingStatus.PROCESSING),
+            any(),
+            any()))
+        .thenReturn(1);
+    when(evidenceRepo.findById(evidenceId)).thenReturn(Optional.of(evidence));
+    when(sessionRepo.findByEvidenceId(evidenceId)).thenReturn(Optional.empty());
+    when(store.open(evidence.getRawObjectKey()))
+        .thenReturn(new ByteArrayInputStream(new byte[] {1, 2, 3}));
+
+    Path outVideo = tempDir.resolve("out-policy.mp4");
+    Path outPoster = tempDir.resolve("poster-policy.jpg");
+    Files.write(outVideo, new byte[] {4, 5, 6});
+    Files.write(outPoster, new byte[] {7, 8});
+
+    VideoTranscodePort.VideoTranscodeOptions expectedOptions =
+        new VideoTranscodePort.VideoTranscodeOptions(true, 1280, 720, 26, "fast", 96, 360, 75);
+    when(transcoder.transcode(any(), any(), eq(expectedOptions)))
+        .thenReturn(
+            new VideoTranscodePort.TranscodeResult(
+                outVideo, "video/mp4", 3L, outPoster, "image/jpeg", 2L, 1280, 720, 10.0));
+
+    String processedKey = "inspections/" + inspectionId + "/evidence/" + evidenceId + "/video.mp4";
+    String posterKey = "inspections/" + inspectionId + "/evidence/" + evidenceId + "/poster.jpg";
+    when(store.stat(processedKey))
+        .thenReturn(new EvidenceObjectStore.ObjectMetadata(3L, "video/mp4", "e1"));
+    when(store.stat(posterKey))
+        .thenReturn(new EvidenceObjectStore.ObjectMetadata(2L, "image/jpeg", "e2"));
+
+    MediaCompressionPolicyPort policyPort =
+        () ->
+            new MediaCompressionPolicy(
+                true, 1280, 80, 500, 360, 75, 1024, 80, true, 1280, 720, 26, "fast", 96);
+    VideoProcessingWorker worker =
+        new VideoProcessingWorker(
+            evidenceRepo,
+            sessionRepo,
+            Optional.of(store),
+            Optional.of(transcoder),
+            noopTxManager(),
+            1,
+            Optional.of(policyPort));
+
+    worker.processSingle(evidenceId);
+
+    verify(transcoder).transcode(any(), any(), eq(expectedOptions));
+    assertThat(evidence.getProcessingStatus()).isEqualTo(EvidenceProcessingStatus.READY);
   }
 
   private static PlatformTransactionManager noopTxManager() {

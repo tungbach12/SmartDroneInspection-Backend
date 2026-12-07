@@ -9,6 +9,7 @@ import com.smartdroneinspection.inspections.repository.EvidenceRepository;
 import com.smartdroneinspection.inspections.repository.EvidenceUploadSessionRepository;
 import com.smartdroneinspection.inspections.repository.InspectionRepository;
 import com.smartdroneinspection.inspections.spi.VideoTranscodePort;
+import com.smartdroneinspection.shared.api.MediaCompressionPolicyPort;
 import com.smartdroneinspection.shared.storage.EvidenceObjectStore;
 import jakarta.annotation.PreDestroy;
 import java.io.IOException;
@@ -65,6 +66,7 @@ public class VideoProcessingWorker {
   private final Set<UUID> activeIds = ConcurrentHashMap.newKeySet();
   private InspectionRepository inspectionRepository;
   private ApplicationEventPublisher eventPublisher;
+  private final Optional<MediaCompressionPolicyPort> mediaPolicyPort;
 
   @Autowired(required = false)
   public void setNotificationDependencies(
@@ -80,6 +82,25 @@ public class VideoProcessingWorker {
       Optional<VideoTranscodePort> transcoder,
       PlatformTransactionManager transactionManager,
       @Value("${app.evidence.processing.max-concurrent-jobs:2}") int maxConcurrentJobs) {
+    this(
+        evidenceRepository,
+        sessionRepository,
+        objectStore,
+        transcoder,
+        transactionManager,
+        maxConcurrentJobs,
+        Optional.empty());
+  }
+
+  @Autowired
+  public VideoProcessingWorker(
+      EvidenceRepository evidenceRepository,
+      EvidenceUploadSessionRepository sessionRepository,
+      Optional<EvidenceObjectStore> objectStore,
+      Optional<VideoTranscodePort> transcoder,
+      PlatformTransactionManager transactionManager,
+      @Value("${app.evidence.processing.max-concurrent-jobs:2}") int maxConcurrentJobs,
+      Optional<MediaCompressionPolicyPort> mediaPolicyPort) {
     this.evidenceRepository = evidenceRepository;
     this.sessionRepository = sessionRepository;
     this.objectStore = objectStore;
@@ -89,6 +110,7 @@ public class VideoProcessingWorker {
     int permits = Math.max(1, maxConcurrentJobs);
     this.concurrencyLimit = new Semaphore(permits);
     this.executor = Executors.newVirtualThreadPerTaskExecutor();
+    this.mediaPolicyPort = mediaPolicyPort != null ? mediaPolicyPort : Optional.empty();
   }
 
   @PreDestroy
@@ -204,7 +226,13 @@ public class VideoProcessingWorker {
       }
 
       VideoTranscodePort.TranscodeResult result =
-          processor.transcodeTo1080pFaststart(rawFile, workDir);
+          mediaPolicyPort.isPresent()
+              ? processor.transcode(
+                  rawFile,
+                  workDir,
+                  VideoTranscodePort.VideoTranscodeOptions.from(
+                      mediaPolicyPort.get().getMediaCompressionPolicy()))
+              : processor.transcodeTo1080pFaststart(rawFile, workDir);
 
       try (InputStream videoIn = Files.newInputStream(result.processedVideoFile())) {
         store.put(

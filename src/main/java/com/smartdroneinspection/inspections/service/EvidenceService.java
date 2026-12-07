@@ -16,9 +16,12 @@ import com.smartdroneinspection.inspections.repository.FieldSessionRepository;
 import com.smartdroneinspection.inspections.repository.FindingRepository;
 import com.smartdroneinspection.inspections.repository.InspectionReportRepository;
 import com.smartdroneinspection.inspections.repository.InspectionRepository;
+import com.smartdroneinspection.shared.api.MediaCompressionPolicyPort;
+import com.smartdroneinspection.shared.api.MediaCompressionPolicyPort.MediaCompressionPolicy;
 import com.smartdroneinspection.shared.auth.Roles;
 import com.smartdroneinspection.shared.exception.BusinessException;
 import com.smartdroneinspection.shared.storage.EvidenceObjectStore;
+import com.smartdroneinspection.shared.storage.ImageCompressionSupport;
 import com.smartdroneinspection.users.UserAccess;
 import jakarta.persistence.criteria.Predicate;
 import java.io.ByteArrayInputStream;
@@ -33,7 +36,6 @@ import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
-import javax.imageio.ImageIO;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.data.domain.Page;
@@ -76,6 +78,7 @@ public class EvidenceService {
   private final UserAccess userAccess;
   private final EvidenceUploadProperties uploadProperties;
   private final Optional<VideoProcessingWorker> videoWorker;
+  private final Optional<MediaCompressionPolicyPort> mediaPolicyPort;
 
   public EvidenceService(
       InspectionRepository inspections,
@@ -94,6 +97,30 @@ public class EvidenceService {
         objectStore,
         userAccess,
         new EvidenceUploadProperties(),
+        Optional.empty(),
+        Optional.empty());
+  }
+
+  public EvidenceService(
+      InspectionRepository inspections,
+      EvidenceRepository evidence,
+      InspectionReportRepository reports,
+      FindingRepository findings,
+      FieldSessionRepository sessions,
+      Optional<EvidenceObjectStore> objectStore,
+      UserAccess userAccess,
+      EvidenceUploadProperties uploadProperties,
+      Optional<VideoProcessingWorker> videoWorker) {
+    this(
+        inspections,
+        evidence,
+        reports,
+        findings,
+        sessions,
+        objectStore,
+        userAccess,
+        uploadProperties,
+        videoWorker,
         Optional.empty());
   }
 
@@ -107,7 +134,8 @@ public class EvidenceService {
       Optional<EvidenceObjectStore> objectStore,
       UserAccess userAccess,
       EvidenceUploadProperties uploadProperties,
-      Optional<VideoProcessingWorker> videoWorker) {
+      Optional<VideoProcessingWorker> videoWorker,
+      Optional<MediaCompressionPolicyPort> mediaPolicyPort) {
     this.inspections = inspections;
     this.evidence = evidence;
     this.reports = reports;
@@ -118,6 +146,7 @@ public class EvidenceService {
     this.uploadProperties =
         uploadProperties != null ? uploadProperties : new EvidenceUploadProperties();
     this.videoWorker = videoWorker != null ? videoWorker : Optional.empty();
+    this.mediaPolicyPort = mediaPolicyPort != null ? mediaPolicyPort : Optional.empty();
   }
 
   @Transactional
@@ -308,10 +337,14 @@ public class EvidenceService {
 
     // Report 3 MF3-02 requires corrupt input to be identified with a corrective action. Declared
     // type alone is not proof of content, so image bytes must decode before they are stored.
-    ImageNormalizer.NormalizedImage normalizedImage = null;
+    ImageCompressionSupport.NormalizedImageResult normalizedImage = null;
     if (DECODABLE_IMAGE_TYPES.contains(contentType)) {
+      MediaCompressionPolicy mediaPolicy =
+          mediaPolicyPort
+              .map(MediaCompressionPolicyPort::getMediaCompressionPolicy)
+              .orElseGet(MediaCompressionPolicy::defaults);
       try {
-        normalizedImage = ImageNormalizer.normalize(content, contentType);
+        normalizedImage = ImageCompressionSupport.normalize(content, contentType, mediaPolicy);
       } catch (IOException ex) {
         throw new BusinessException(
             HttpStatus.BAD_REQUEST,
@@ -326,15 +359,20 @@ public class EvidenceService {
       }
     }
 
-    String fileName = resolveUniqueFileName(inspectionId, rawFileName);
+    byte[] storedBytes = normalizedImage != null ? normalizedImage.primaryBytes() : content;
+    String storedContentType =
+        normalizedImage != null ? normalizedImage.primaryContentType() : contentType;
+    String effectiveRawFileName =
+        normalizedImage != null
+            ? ImageCompressionSupport.normalizeFileNameExtension(
+                sanitizeFileName(rawFileName), storedContentType)
+            : rawFileName;
+    String fileName = resolveUniqueFileName(inspectionId, effectiveRawFileName);
 
     UUID objectUuid = UUID.randomUUID();
     String objectKey = "inspections/" + inspectionId + "/evidence/" + objectUuid;
     EvidenceObjectStore store = requireObjectStore();
 
-    byte[] storedBytes = normalizedImage != null ? normalizedImage.primaryBytes() : content;
-    String storedContentType =
-        normalizedImage != null ? normalizedImage.primaryContentType() : contentType;
     String thumbObjectKey = null;
     Long thumbSizeBytes = null;
 
@@ -1025,20 +1063,6 @@ public class EvidenceService {
     try {
       store.delete(objectKey);
     } catch (IOException ignored) {
-    }
-  }
-
-  /**
-   * Whether image bytes actually decode. {@code ImageIO.read} returns null when no registered
-   * reader recognises the content, and throws when the header is valid but the data is truncated,
-   * so both outcomes mean the evidence is not usable.
-   */
-  @SuppressWarnings("unused")
-  private static boolean isDecodableImage(byte[] content) {
-    try {
-      return ImageIO.read(new ByteArrayInputStream(content)) != null;
-    } catch (IOException | RuntimeException ex) {
-      return false;
     }
   }
 

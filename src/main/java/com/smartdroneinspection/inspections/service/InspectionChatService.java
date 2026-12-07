@@ -12,6 +12,8 @@ import com.smartdroneinspection.inspections.domain.enums.InspectionStatus;
 import com.smartdroneinspection.inspections.repository.InspectionMessageAttachmentRepository;
 import com.smartdroneinspection.inspections.repository.InspectionMessageRepository;
 import com.smartdroneinspection.inspections.repository.InspectionRepository;
+import com.smartdroneinspection.shared.api.MediaCompressionPolicyPort;
+import com.smartdroneinspection.shared.api.MediaCompressionPolicyPort.MediaCompressionPolicy;
 import com.smartdroneinspection.shared.auth.Roles;
 import com.smartdroneinspection.shared.exception.BusinessException;
 import com.smartdroneinspection.shared.storage.ChatAttachmentValidator;
@@ -42,6 +44,17 @@ public class InspectionChatService {
   private final AssetRepository assets;
   private final UserAccess users;
   private final Optional<EvidenceObjectStore> objectStore;
+  private final Optional<MediaCompressionPolicyPort> mediaPolicyPort;
+
+  public InspectionChatService(
+      InspectionRepository inspections,
+      InspectionMessageRepository messages,
+      InspectionMessageAttachmentRepository attachments,
+      AssetRepository assets,
+      UserAccess users,
+      Optional<EvidenceObjectStore> objectStore) {
+    this(inspections, messages, attachments, assets, users, objectStore, Optional.empty());
+  }
 
   @Autowired
   public InspectionChatService(
@@ -50,13 +63,15 @@ public class InspectionChatService {
       InspectionMessageAttachmentRepository attachments,
       AssetRepository assets,
       UserAccess users,
-      Optional<EvidenceObjectStore> objectStore) {
+      Optional<EvidenceObjectStore> objectStore,
+      Optional<MediaCompressionPolicyPort> mediaPolicyPort) {
     this.inspections = inspections;
     this.messages = messages;
     this.attachments = attachments;
     this.assets = assets;
     this.users = users;
     this.objectStore = objectStore != null ? objectStore : Optional.empty();
+    this.mediaPolicyPort = mediaPolicyPort != null ? mediaPolicyPort : Optional.empty();
   }
 
   public record AttachmentFile(
@@ -94,8 +109,12 @@ public class InspectionChatService {
           "INSPECTION_CHAT_UNAVAILABLE",
           "Inspector chat is only available for active assigned inspections.");
     }
+    MediaCompressionPolicy mediaPolicy =
+        mediaPolicyPort
+            .map(MediaCompressionPolicyPort::getMediaCompressionPolicy)
+            .orElseGet(MediaCompressionPolicy::defaults);
     List<ChatAttachmentValidator.ValidatedAttachment> uploads =
-        ChatAttachmentValidator.validate(files);
+        ChatAttachmentValidator.validate(files, mediaPolicy);
     if (!StringUtils.hasText(body) && uploads.isEmpty()) {
       throw new BusinessException(
           HttpStatus.BAD_REQUEST, "MESSAGE_INVALID", "Message text or an attachment is required");

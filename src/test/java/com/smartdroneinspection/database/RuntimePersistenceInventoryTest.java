@@ -72,6 +72,7 @@ class RuntimePersistenceInventoryTest {
           "inspector_receivable_recoveries",
           "inspection_finance_settings",
           "platform_operations_settings",
+          "platform_media_settings",
           "inspection_messages",
           "inspection_message_attachments",
           "inspection_knowledge_chunks",
@@ -126,6 +127,7 @@ class RuntimePersistenceInventoryTest {
           "inspector_receivable_recoveries",
           "inspection_finance_settings",
           "platform_operations_settings",
+          "platform_media_settings",
           "inspection_messages",
           "inspection_message_attachments",
           "inspector_profiles",
@@ -167,8 +169,8 @@ class RuntimePersistenceInventoryTest {
             .stream()
             .collect(Collectors.toSet());
 
-    assertThat(TARGET_APPLICATION_TABLES).hasSize(57);
-    assertThat(RUNTIME_ENTITY_TABLES).hasSize(56);
+    assertThat(TARGET_APPLICATION_TABLES).hasSize(58);
+    assertThat(RUNTIME_ENTITY_TABLES).hasSize(57);
     assertThat(actualApplicationTables)
         .containsExactlyInAnyOrderElementsOf(TARGET_APPLICATION_TABLES);
     assertThat(normalized(mappedTableNames()))

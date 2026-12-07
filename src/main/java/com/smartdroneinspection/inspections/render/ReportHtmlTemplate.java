@@ -685,8 +685,7 @@ public final class ReportHtmlTemplate {
     return contentType != null
         && (contentType.startsWith("image/png")
             || contentType.startsWith("image/jpeg")
-            || contentType.startsWith("image/gif")
-            || contentType.startsWith("image/webp"));
+            || contentType.startsWith("image/gif"));
   }
 
   private static String severityClass(String severity) {

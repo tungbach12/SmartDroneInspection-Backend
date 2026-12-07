@@ -94,6 +94,10 @@ class PersistenceEntityOwnershipTest {
             "inspection_reports",
             "com.smartdroneinspection.inspections.domain.InspectionReport"),
         Arguments.of(
+            "inspections",
+            "platform_media_settings",
+            "com.smartdroneinspection.inspections.domain.PlatformMediaSettings"),
+        Arguments.of(
             "contracts",
             "inspection_finance_settings",
             "com.smartdroneinspection.contracts.domain.InspectionFinanceSettings"),

@@ -1,5 +1,6 @@
 package com.smartdroneinspection.shared.storage;
 
+import com.smartdroneinspection.shared.api.MediaCompressionPolicyPort.MediaCompressionPolicy;
 import com.smartdroneinspection.shared.exception.BusinessException;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -27,6 +28,11 @@ public final class ChatAttachmentValidator {
       String fileName, String contentType, byte[] content, String sha256) {}
 
   public static List<ValidatedAttachment> validate(List<MultipartFile> files) {
+    return validate(files, MediaCompressionPolicy.defaults());
+  }
+
+  public static List<ValidatedAttachment> validate(
+      List<MultipartFile> files, MediaCompressionPolicy policy) {
     if (files == null || files.isEmpty()) {
       return List.of();
     }
@@ -36,6 +42,8 @@ public final class ChatAttachmentValidator {
           "MESSAGE_ATTACHMENT_COUNT",
           "A message can include at most 5 files");
     }
+    MediaCompressionPolicy effectivePolicy =
+        policy != null ? policy : MediaCompressionPolicy.defaults();
     List<ValidatedAttachment> validated = new ArrayList<>();
     long totalBytes = 0;
     for (MultipartFile file : files) {
@@ -64,9 +72,18 @@ public final class ChatAttachmentValidator {
             HttpStatus.BAD_REQUEST, "MESSAGE_ATTACHMENT_INVALID", "Attachment could not be read");
       }
       String contentType = resolveContentType(content, file.getContentType());
-      validated.add(
-          new ValidatedAttachment(
-              sanitizeFileName(file.getOriginalFilename()), contentType, content, sha256(content)));
+      String fileName = sanitizeFileName(file.getOriginalFilename());
+      if (contentType.startsWith("image/")) {
+        ImageCompressionSupport.OptimizedImage optimized =
+            ImageCompressionSupport.optimizeChatImageIfDecodable(
+                content, contentType, effectivePolicy);
+        content = optimized.bytes();
+        contentType = optimized.contentType();
+        fileName =
+            sanitizeFileName(
+                ImageCompressionSupport.normalizeFileNameExtension(fileName, contentType));
+      }
+      validated.add(new ValidatedAttachment(fileName, contentType, content, sha256(content)));
     }
     return List.copyOf(validated);
   }

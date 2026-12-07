@@ -18,9 +18,15 @@ import com.smartdroneinspection.shared.auth.Roles;
 import com.smartdroneinspection.shared.exception.BusinessException;
 import com.smartdroneinspection.shared.storage.EvidenceObjectStore;
 import com.smartdroneinspection.users.UserAccess;
+import java.awt.Color;
+import java.awt.Graphics2D;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import javax.imageio.ImageIO;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockMultipartFile;
@@ -62,13 +68,25 @@ class AssetDocumentServiceTest {
   @Test
   void uploadsPrimaryImageAsAssetPhotoDocument() throws Exception {
     MockMultipartFile image =
-        new MockMultipartFile("file", "bridge.png", "image/png", new byte[] {1, 2, 3});
+        new MockMultipartFile("file", "bridge.png", "image/png", validPngBytes());
 
     var result = service.upload(actorId, assetId, image, "OTHER", null, true);
 
     assertThat(result.documentType()).isEqualTo("ASSET_PHOTO");
     verify(objectStore).put(any(), eq("image/png"), anyLong(), any());
     verify(assets).saveAndFlush(asset);
+  }
+
+  @Test
+  void rejectsCorruptImageUploadBeforeStorageWrite() throws Exception {
+    MockMultipartFile corrupt =
+        new MockMultipartFile("file", "broken.png", "image/png", new byte[] {1, 2, 3});
+
+    assertThatThrownBy(() -> service.upload(actorId, assetId, corrupt, "OTHER", null, true))
+        .isInstanceOf(BusinessException.class)
+        .satisfies(
+            ex -> assertThat(((BusinessException) ex).code()).isEqualTo("VALIDATION_FAILED"));
+    verify(objectStore, never()).put(any(), any(), any(Long.class), any());
   }
 
   @Test
@@ -94,5 +112,44 @@ class AssetDocumentServiceTest {
         .isInstanceOf(BusinessException.class)
         .satisfies(ex -> assertThat(((BusinessException) ex).code()).isEqualTo("FORBIDDEN"));
     verify(objectStore, never()).put(any(), any(), any(Long.class), any());
+  }
+
+  @Test
+  void compressesOversizedAssetPhotoToConfiguredFullHdLimit() throws Exception {
+    BufferedImage large = new BufferedImage(2600, 1300, BufferedImage.TYPE_INT_RGB);
+    Graphics2D g = large.createGraphics();
+    try {
+      g.setColor(new Color(15, 118, 110));
+      g.fillRect(0, 0, 2600, 1300);
+    } finally {
+      g.dispose();
+    }
+    ByteArrayOutputStream out = new ByteArrayOutputStream();
+    ImageIO.write(large, "jpeg", out);
+    byte[] raw = out.toByteArray();
+
+    var storedBytesRef = new java.util.concurrent.atomic.AtomicReference<byte[]>();
+    org.mockito.Mockito.doAnswer(
+            inv -> {
+              storedBytesRef.set(inv.getArgument(3, java.io.InputStream.class).readAllBytes());
+              return null;
+            })
+        .when(objectStore)
+        .put(any(), eq("image/jpeg"), anyLong(), any());
+
+    MockMultipartFile photo = new MockMultipartFile("file", "building.jpg", "image/jpeg", raw);
+    service.upload(actorId, assetId, photo, "OTHER", null, true);
+
+    BufferedImage storedImg = ImageIO.read(new ByteArrayInputStream(storedBytesRef.get()));
+    assertThat(storedImg).isNotNull();
+    assertThat(storedImg.getWidth()).isEqualTo(1920);
+    assertThat(storedImg.getHeight()).isEqualTo(960);
+  }
+
+  private static byte[] validPngBytes() throws java.io.IOException {
+    BufferedImage image = new BufferedImage(16, 16, BufferedImage.TYPE_INT_ARGB);
+    ByteArrayOutputStream out = new ByteArrayOutputStream();
+    ImageIO.write(image, "png", out);
+    return out.toByteArray();
   }
 }

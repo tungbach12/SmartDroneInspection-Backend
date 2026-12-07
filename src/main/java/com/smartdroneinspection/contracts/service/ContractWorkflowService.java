@@ -70,18 +70,19 @@ import com.smartdroneinspection.inspections.spi.InspectionReportAccess;
 import com.smartdroneinspection.inspections.spi.Mf2InspectionAssignment;
 import com.smartdroneinspection.shared.api.InspectionPaymentGate;
 import com.smartdroneinspection.shared.api.InspectionReportAcceptancePort;
+import com.smartdroneinspection.shared.api.MediaCompressionPolicyPort;
+import com.smartdroneinspection.shared.api.MediaCompressionPolicyPort.MediaCompressionPolicy;
 import com.smartdroneinspection.shared.api.PlatformAuditPort;
 import com.smartdroneinspection.shared.api.PlatformOperationsPolicyPort;
 import com.smartdroneinspection.shared.auth.Roles;
 import com.smartdroneinspection.shared.exception.BusinessException;
+import com.smartdroneinspection.shared.storage.ChatAttachmentValidator;
 import com.smartdroneinspection.shared.storage.EvidenceObjectStore;
 import com.smartdroneinspection.users.UserAccess;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.math.BigDecimal;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -90,7 +91,6 @@ import java.time.ZoneId;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -110,9 +110,6 @@ public class ContractWorkflowService
     implements InspectionPaymentGate, InspectionReportAcceptancePort {
 
   static final long MAX_CONTRACT_SIZE_BYTES = 10L * 1024 * 1024;
-  static final long MAX_MESSAGE_ATTACHMENT_TOTAL_BYTES = 20L * 1024 * 1024;
-  static final int MAX_MESSAGE_ATTACHMENT_COUNT = 5;
-  private static final long MAX_MESSAGE_ATTACHMENT_FILE_BYTES = 10L * 1024 * 1024;
   private static final String STORAGE_UNAVAILABLE = "STORAGE_UNAVAILABLE";
   private static final String REQUEST_NOT_FOUND = "REQUEST_NOT_FOUND";
   private static final String REQUEST_NOT_FOUND_DETAIL = "Service request not found";
@@ -149,6 +146,7 @@ public class ContractWorkflowService
   private Optional<ServiceRefundRepository> refundRepository = Optional.empty();
   private Optional<InspectorReceivableRepository> receivables = Optional.empty();
   private Optional<PlatformOperationsPolicyPort> operationsSettings = Optional.empty();
+  private Optional<MediaCompressionPolicyPort> mediaPolicyPort = Optional.empty();
   private Optional<PlatformAuditPort> auditPort = Optional.empty();
   private Optional<ServiceRequestAssetRepository> requestAssets = Optional.empty();
   private Optional<ServiceRequestQuoteItemRepository> quoteItems = Optional.empty();
@@ -244,6 +242,11 @@ public class ContractWorkflowService
   @Autowired
   void setOperationsSettings(Optional<PlatformOperationsPolicyPort> operationsSettings) {
     this.operationsSettings = operationsSettings != null ? operationsSettings : Optional.empty();
+  }
+
+  @Autowired
+  void setMediaPolicyPort(Optional<MediaCompressionPolicyPort> mediaPolicyPort) {
+    this.mediaPolicyPort = mediaPolicyPort != null ? mediaPolicyPort : Optional.empty();
   }
 
   @Autowired
@@ -766,7 +769,12 @@ public class ContractWorkflowService
     UserAccess.ActiveUser actor = requireActor(actorId, null);
     ServiceRequest request = requireRequestForMessageMutation(actor, requestId);
     requireCanUseRequestMessages(actor, request);
-    List<MessageAttachmentUpload> uploads = validateMessageAttachments(files);
+    MediaCompressionPolicy mediaPolicy =
+        mediaPolicyPort
+            .map(MediaCompressionPolicyPort::getMediaCompressionPolicy)
+            .orElseGet(MediaCompressionPolicy::defaults);
+    List<ChatAttachmentValidator.ValidatedAttachment> uploads =
+        ChatAttachmentValidator.validate(files, mediaPolicy);
     if (!StringUtils.hasText(body) && uploads.isEmpty()) {
       throw failure(
           HttpStatus.BAD_REQUEST, "MESSAGE_INVALID", "Message text or an attachment is required");
@@ -781,7 +789,7 @@ public class ContractWorkflowService
     EvidenceObjectStore store = uploads.isEmpty() ? null : requireStore();
     List<String> storedKeys = new java.util.ArrayList<>();
     try {
-      for (MessageAttachmentUpload upload : uploads) {
+      for (ChatAttachmentValidator.ValidatedAttachment upload : uploads) {
         String objectKey =
             "contracts/requests/"
                 + requestId
@@ -799,7 +807,7 @@ public class ContractWorkflowService
             upload.fileName(),
             upload.contentType(),
             upload.content().length,
-            sha256(upload.content()),
+            upload.sha256(),
             objectKey);
       }
       messages.saveAndFlush(message);
@@ -896,99 +904,6 @@ public class ContractWorkflowService
     }
   }
 
-  private List<MessageAttachmentUpload> validateMessageAttachments(List<MultipartFile> files) {
-    if (files == null || files.isEmpty()) return List.of();
-    if (files.size() > MAX_MESSAGE_ATTACHMENT_COUNT) {
-      throw failure(
-          HttpStatus.BAD_REQUEST,
-          "MESSAGE_ATTACHMENT_COUNT",
-          "A message can include at most 5 files");
-    }
-    List<MessageAttachmentUpload> validated = new java.util.ArrayList<>();
-    long totalBytes = 0;
-    for (MultipartFile file : files) {
-      if (file == null || file.isEmpty()) {
-        throw failure(
-            HttpStatus.BAD_REQUEST, "MESSAGE_ATTACHMENT_INVALID", "Attachments must not be empty");
-      }
-      if (file.getSize() > MAX_MESSAGE_ATTACHMENT_FILE_BYTES) {
-        throw failure(
-            HttpStatus.PAYLOAD_TOO_LARGE,
-            "MESSAGE_ATTACHMENT_TOO_LARGE",
-            "Each attachment is limited to 10 MiB");
-      }
-      totalBytes += file.getSize();
-      if (totalBytes > MAX_MESSAGE_ATTACHMENT_TOTAL_BYTES) {
-        throw failure(
-            HttpStatus.PAYLOAD_TOO_LARGE,
-            "MESSAGE_ATTACHMENTS_TOO_LARGE",
-            "Attachments are limited to 20 MiB total");
-      }
-      byte[] content;
-      try {
-        content = file.getBytes();
-      } catch (IOException exception) {
-        throw failure(
-            HttpStatus.BAD_REQUEST, "MESSAGE_ATTACHMENT_INVALID", "Attachment could not be read");
-      }
-      String contentType = resolveMessageAttachmentType(content, file.getContentType());
-      validated.add(
-          new MessageAttachmentUpload(
-              sanitizeMessageAttachmentFileName(file.getOriginalFilename()), contentType, content));
-    }
-    return List.copyOf(validated);
-  }
-
-  private static String resolveMessageAttachmentType(byte[] bytes, String declaredType) {
-    String declared = declaredType == null ? "" : declaredType.toLowerCase(java.util.Locale.ROOT);
-    if (startsWith(bytes, new byte[] {(byte) 0x89, 'P', 'N', 'G', 13, 10, 26, 10})
-        && declared.equals("image/png")) return "image/png";
-    if (bytes.length >= 3
-        && bytes[0] == (byte) 0xff
-        && bytes[1] == (byte) 0xd8
-        && bytes[2] == (byte) 0xff
-        && declared.equals("image/jpeg")) return "image/jpeg";
-    if (bytes.length >= 12
-        && asciiAt(bytes, 0, "RIFF")
-        && asciiAt(bytes, 8, "WEBP")
-        && declared.equals("image/webp")) return "image/webp";
-    if (startsWith(bytes, "%PDF-".getBytes(java.nio.charset.StandardCharsets.US_ASCII))
-        && declared.equals("application/pdf")) return "application/pdf";
-    if (bytes.length >= 4
-        && bytes[0] == 'P'
-        && bytes[1] == 'K'
-        && (bytes[2] == 3 && bytes[3] == 4 || bytes[2] == 5 && bytes[3] == 6)
-        && DOCX_CONTENT_TYPE.equals(declared)) return DOCX_CONTENT_TYPE;
-    throw failure(
-        HttpStatus.UNSUPPORTED_MEDIA_TYPE,
-        "MESSAGE_ATTACHMENT_TYPE",
-        "Allowed attachments are PNG, JPG, WEBP, PDF, and DOCX files with matching content");
-  }
-
-  private static boolean startsWith(byte[] value, byte[] signature) {
-    if (value.length < signature.length) return false;
-    for (int index = 0; index < signature.length; index++) {
-      if (value[index] != signature[index]) return false;
-    }
-    return true;
-  }
-
-  private static boolean asciiAt(byte[] value, int offset, String expected) {
-    if (value.length < offset + expected.length()) return false;
-    for (int index = 0; index < expected.length(); index++) {
-      if (value[offset + index] != (byte) expected.charAt(index)) return false;
-    }
-    return true;
-  }
-
-  private static String sha256(byte[] content) {
-    try {
-      return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(content));
-    } catch (NoSuchAlgorithmException exception) {
-      throw new IllegalStateException("SHA-256 is unavailable", exception);
-    }
-  }
-
   private static void deleteStoredObjects(EvidenceObjectStore store, List<String> keys) {
     if (store == null) return;
     for (String key : keys) {
@@ -999,8 +914,6 @@ public class ContractWorkflowService
       }
     }
   }
-
-  private record MessageAttachmentUpload(String fileName, String contentType, byte[] content) {}
 
   public record MessageAttachmentFile(
       String fileName, String contentType, long sizeBytes, InputStream stream) {}
@@ -5352,12 +5265,6 @@ public class ContractWorkflowService
     if (name == null || name.isBlank()) return "signed-contract";
     String sanitized = name.replaceAll("[\\\\/\\r\\n]", "_");
     return sanitized.length() > 500 ? sanitized.substring(0, 500) : sanitized;
-  }
-
-  private static String sanitizeMessageAttachmentFileName(String name) {
-    String sanitized =
-        name == null || name.isBlank() ? "attachment" : name.replaceAll("[\\\\/\\r\\n]", "_");
-    return sanitized.length() > 255 ? sanitized.substring(0, 255) : sanitized;
   }
 
   private static boolean hasExpectedSignature(byte[] bytes, String contentType) {

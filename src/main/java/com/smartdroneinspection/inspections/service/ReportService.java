@@ -34,9 +34,12 @@ import com.smartdroneinspection.inspections.repository.ReinspectionDefectVerific
 import com.smartdroneinspection.inspections.spi.ReportDraftPort;
 import com.smartdroneinspection.inspections.spi.ReportDraftPort.InspectionSummary;
 import com.smartdroneinspection.inspections.spi.ReportRenderPort;
+import com.smartdroneinspection.shared.api.MediaCompressionPolicyPort;
+import com.smartdroneinspection.shared.api.MediaCompressionPolicyPort.MediaCompressionPolicy;
 import com.smartdroneinspection.shared.auth.Roles;
 import com.smartdroneinspection.shared.exception.BusinessException;
 import com.smartdroneinspection.shared.storage.EvidenceObjectStore;
+import com.smartdroneinspection.shared.storage.ImageCompressionSupport;
 import com.smartdroneinspection.users.UserAccess;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -106,6 +109,7 @@ public class ReportService {
   private final Optional<com.smartdroneinspection.shared.api.InspectionReportAcceptancePort>
       reportAcceptancePort;
   private final Optional<FieldSessionFlightRepository> fieldSessionFlights;
+  private final Optional<MediaCompressionPolicyPort> mediaPolicyPort;
 
   public ReportService(
       InspectionRepository inspections,
@@ -253,7 +257,6 @@ public class ReportService {
         Optional.empty());
   }
 
-  @org.springframework.beans.factory.annotation.Autowired
   public ReportService(
       InspectionRepository inspections,
       ReportContextAccess reportContextAccess,
@@ -275,6 +278,52 @@ public class ReportService {
       Optional<com.smartdroneinspection.shared.api.InspectionReportAcceptancePort>
           reportAcceptancePort,
       Optional<FieldSessionFlightRepository> fieldSessionFlights) {
+    this(
+        inspections,
+        reportContextAccess,
+        jdbcTemplate,
+        evidence,
+        findings,
+        fieldSessions,
+        versions,
+        evidenceService,
+        draftPort,
+        renderPort,
+        objectStore,
+        userAccess,
+        events,
+        objectMapper,
+        paymentGate,
+        defectVerificationsRepo,
+        historicalCaseService,
+        reportAcceptancePort,
+        fieldSessionFlights,
+        Optional.empty());
+  }
+
+  @org.springframework.beans.factory.annotation.Autowired
+  public ReportService(
+      InspectionRepository inspections,
+      ReportContextAccess reportContextAccess,
+      org.springframework.jdbc.core.JdbcTemplate jdbcTemplate,
+      EvidenceRepository evidence,
+      FindingRepository findings,
+      FieldSessionRepository fieldSessions,
+      InspectionReportRepository versions,
+      EvidenceService evidenceService,
+      Optional<ReportDraftPort> draftPort,
+      ReportRenderPort renderPort,
+      Optional<EvidenceObjectStore> objectStore,
+      UserAccess userAccess,
+      ApplicationEventPublisher events,
+      ObjectMapper objectMapper,
+      Optional<com.smartdroneinspection.shared.api.InspectionPaymentGate> paymentGate,
+      Optional<ReinspectionDefectVerificationRepository> defectVerificationsRepo,
+      Optional<HistoricalCaseService> historicalCaseService,
+      Optional<com.smartdroneinspection.shared.api.InspectionReportAcceptancePort>
+          reportAcceptancePort,
+      Optional<FieldSessionFlightRepository> fieldSessionFlights,
+      Optional<MediaCompressionPolicyPort> mediaPolicyPort) {
     this.inspections = inspections;
     this.reportContextAccess = reportContextAccess;
     this.jdbcTemplate = jdbcTemplate;
@@ -297,6 +346,7 @@ public class ReportService {
     this.reportAcceptancePort =
         reportAcceptancePort != null ? reportAcceptancePort : Optional.empty();
     this.fieldSessionFlights = fieldSessionFlights != null ? fieldSessionFlights : Optional.empty();
+    this.mediaPolicyPort = mediaPolicyPort != null ? mediaPolicyPort : Optional.empty();
   }
 
   /**
@@ -1066,10 +1116,17 @@ public class ReportService {
       }
     }
 
+    MediaCompressionPolicy mediaPolicy =
+        mediaPolicyPort
+            .map(MediaCompressionPolicyPort::getMediaCompressionPolicy)
+            .orElseGet(MediaCompressionPolicy::defaults);
     List<ReportRenderPort.EvidenceView> evidenceViews = new ArrayList<>();
     for (Evidence item :
         evidence.findByInspectionIdAndIsDeletedFalseOrderByCreatedAtAsc(inspectionId)) {
-      byte[] content = !item.isVideo() && item.isReady() ? loadEvidenceBytes(item) : new byte[0];
+      ImageCompressionSupport.PdfImageResult pdfImage =
+          !item.isVideo() && item.isReady()
+              ? loadEvidenceForPdf(item, mediaPolicy)
+              : new ImageCompressionSupport.PdfImageResult(new byte[0], item.getContentType());
       String sourceVideoName =
           item.getSourceVideoEvidenceId() != null
                   && evidenceById.containsKey(item.getSourceVideoEvidenceId())
@@ -1079,11 +1136,11 @@ public class ReportService {
           new ReportRenderPort.EvidenceView(
               item.getId().toString(),
               item.getFileName(),
-              item.getContentType(),
+              pdfImage.contentType(),
               item.getCaptureTime() == null ? null : item.getCaptureTime().toString(),
               item.getLocationDescription(),
               item.getFieldSessionId() == null ? null : item.getFieldSessionId().toString(),
-              content,
+              pdfImage.bytes(),
               sourceVideoName,
               item.getSourceTimestampSeconds(),
               item.getLatitude(),
@@ -1125,12 +1182,6 @@ public class ReportService {
         locale);
   }
 
-  /**
-   * Loads the stored evidence bytes so the document embeds the original file.
-   *
-   * <p>A file that cannot be read is reported without its image rather than failing the whole
-   * render: one unreadable upload should not cost the reader the report.
-   */
   private EvidenceObjectStore requireObjectStore() {
     return objectStore.orElseThrow(
         () ->
@@ -1140,11 +1191,26 @@ public class ReportService {
                 "Report document storage is not configured"));
   }
 
-  private byte[] loadEvidenceBytes(Evidence item) {
+  /**
+   * Loads stored evidence bytes and downscales images within the configured PDF policy bounds so
+   * high-resolution uploads do not bloat rendered report PDFs.
+   *
+   * <p>A file that cannot be read is returned with empty bytes rather than failing the whole
+   * render: one unreadable upload should not cost the reader the report.
+   */
+  private ImageCompressionSupport.PdfImageResult loadEvidenceForPdf(
+      Evidence item, MediaCompressionPolicy mediaPolicy) {
     try (InputStream input = requireObjectStore().open(item.getObjectKey())) {
-      return input.readAllBytes();
+      byte[] rawBytes = input.readAllBytes();
+      if (rawBytes.length == 0) {
+        return new ImageCompressionSupport.PdfImageResult(new byte[0], item.getContentType());
+      }
+      if (!item.isImage()) {
+        return new ImageCompressionSupport.PdfImageResult(rawBytes, item.getContentType());
+      }
+      return ImageCompressionSupport.normalizeForPdf(rawBytes, item.getContentType(), mediaPolicy);
     } catch (IOException ex) {
-      return new byte[0];
+      return new ImageCompressionSupport.PdfImageResult(new byte[0], item.getContentType());
     }
   }
 

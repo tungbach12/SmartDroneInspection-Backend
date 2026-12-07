@@ -76,6 +76,7 @@ class FullDatabaseSchemaMigrationTest {
             "inspection_finance_settings",
             "platform_operations_settings",
             "platform_ai_settings",
+            "platform_media_settings",
             "inspection_messages",
             "inspection_message_attachments",
             "inspector_flight_logs",
@@ -89,7 +90,7 @@ class FullDatabaseSchemaMigrationTest {
             "event_publication",
             "flyway_schema_history");
 
-    assertThat(expected).hasSize(59);
+    assertThat(expected).hasSize(60);
     assertThat(actual).containsExactlyInAnyOrderElementsOf(expected);
     assertThat(actual)
         .doesNotContain(
@@ -171,7 +172,7 @@ class FullDatabaseSchemaMigrationTest {
         .containsExactly(
             "1", "2", "3", "4", "60", "61", "62", "63", "64", "65", "66", "67", "68", "69", "70",
             "71", "72", "73", "74", "75", "76", "77", "78", "79", "80", "81", "82", "83", "84",
-            "85", "86", "87", "88", "89", "90", "91", "92", "93", "94", "95", "96");
+            "85", "86", "87", "88", "89", "90", "91", "92", "93", "94", "95", "96", "97");
 
     assertColumns(
         "inspector_applications", "citizen_id_front_file_key", "citizen_id_back_file_key");
@@ -197,6 +198,22 @@ class FullDatabaseSchemaMigrationTest {
         "service_request_lead_days",
         "api_request_timeout_seconds",
         "geofence_proximity_buffer_meters");
+    assertColumns(
+        "platform_media_settings",
+        "image_compression_enabled",
+        "image_max_long_edge",
+        "image_jpeg_quality",
+        "image_reencode_threshold_kb",
+        "thumbnail_long_edge",
+        "thumbnail_jpeg_quality",
+        "pdf_image_max_long_edge",
+        "pdf_image_jpeg_quality",
+        "video_compression_enabled",
+        "video_max_width",
+        "video_max_height",
+        "video_crf",
+        "video_preset",
+        "video_audio_bitrate_kbps");
 
     assertColumns(
         "drone_registration_applications", "mtow_kg", "max_flight_time_minutes", "camera_sensor");

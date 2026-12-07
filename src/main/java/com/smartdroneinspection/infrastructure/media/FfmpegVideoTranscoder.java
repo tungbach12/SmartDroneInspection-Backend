@@ -30,51 +30,95 @@ public class FfmpegVideoTranscoder implements VideoTranscodePort {
   @Override
   public TranscodeResult transcodeTo1080pFaststart(Path rawVideoFile, Path workDirectory)
       throws IOException {
+    return transcode(rawVideoFile, workDirectory, VideoTranscodeOptions.defaults());
+  }
+
+  @Override
+  public TranscodeResult transcode(
+      Path rawVideoFile, Path workDirectory, VideoTranscodeOptions options) throws IOException {
     if (!Files.isRegularFile(rawVideoFile) || Files.size(rawVideoFile) <= 0) {
       throw new IOException("Raw video source file is missing or empty");
     }
     Files.createDirectories(workDirectory);
 
+    VideoTranscodeOptions effective = options != null ? options : VideoTranscodeOptions.defaults();
     Path processedFile = workDirectory.resolve("processed.mp4");
     Path posterFile = workDirectory.resolve("poster.jpg");
 
-    runCommand(
-        List.of(
-            properties.ffmpegBinary(),
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-y",
-            "-i",
-            rawVideoFile.toAbsolutePath().toString(),
-            "-vf",
-            "scale='min(1920,iw)':'min(1080,ih)':force_original_aspect_ratio=decrease,scale=trunc(iw/2)*2:trunc(ih/2)*2",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "veryfast",
-            "-crf",
-            "23",
-            "-pix_fmt",
-            "yuv420p",
-            "-movflags",
-            "+faststart",
-            "-c:a",
-            "aac",
-            "-b:a",
-            "128k",
-            "-map",
-            "0:v:0",
-            "-map",
-            "0:a?",
-            processedFile.toAbsolutePath().toString()),
-        properties.commandTimeout());
+    if (effective.compressionEnabled()) {
+      String scaleFilter =
+          "scale='min("
+              + effective.maxWidth()
+              + ",iw)':'min("
+              + effective.maxHeight()
+              + ",ih)':force_original_aspect_ratio=decrease,scale=trunc(iw/2)*2:trunc(ih/2)*2";
+      runCommand(
+          List.of(
+              properties.ffmpegBinary(),
+              "-hide_banner",
+              "-loglevel",
+              "error",
+              "-y",
+              "-i",
+              rawVideoFile.toAbsolutePath().toString(),
+              "-vf",
+              scaleFilter,
+              "-c:v",
+              "libx264",
+              "-preset",
+              effective.preset(),
+              "-crf",
+              String.valueOf(effective.crf()),
+              "-pix_fmt",
+              "yuv420p",
+              "-movflags",
+              "+faststart",
+              "-c:a",
+              "aac",
+              "-b:a",
+              effective.audioBitrateKbps() + "k",
+              "-map",
+              "0:v:0",
+              "-map",
+              "0:a?",
+              processedFile.toAbsolutePath().toString()),
+          properties.commandTimeout());
+    } else {
+      runCommand(
+          List.of(
+              properties.ffmpegBinary(),
+              "-hide_banner",
+              "-loglevel",
+              "error",
+              "-y",
+              "-i",
+              rawVideoFile.toAbsolutePath().toString(),
+              "-c",
+              "copy",
+              "-movflags",
+              "+faststart",
+              "-map",
+              "0:v:0",
+              "-map",
+              "0:a?",
+              processedFile.toAbsolutePath().toString()),
+          properties.commandTimeout());
+    }
 
     if (!Files.isRegularFile(processedFile) || Files.size(processedFile) <= 0) {
       throw new IOException("FFmpeg did not produce a valid processed MP4 file");
     }
 
     VideoProbe metadata = probeVideo(processedFile);
+
+    int posterEdge = Math.max(160, effective.posterMaxLongEdge());
+    String posterScale =
+        "scale='min("
+            + posterEdge
+            + ",iw)':'min("
+            + posterEdge
+            + ",ih)':force_original_aspect_ratio=decrease";
+    String posterQv = String.valueOf(toFfmpegJpegQScale(effective.posterJpegQualityPct()));
 
     // Extract poster near 1 second, falling back to the first frame for short clips.
     String seekTimestamp = metadata.durationSeconds() >= 1.5 ? "00:00:01" : "00:00:00";
@@ -92,9 +136,9 @@ public class FfmpegVideoTranscoder implements VideoTranscodePort {
             "-frames:v",
             "1",
             "-vf",
-            "scale='min(480,iw)':'min(480,ih)':force_original_aspect_ratio=decrease",
+            posterScale,
             "-q:v",
-            "4",
+            posterQv,
             posterFile.toAbsolutePath().toString()),
         Duration.ofMinutes(2));
 
@@ -112,9 +156,9 @@ public class FfmpegVideoTranscoder implements VideoTranscodePort {
               "-frames:v",
               "1",
               "-vf",
-              "scale='min(480,iw)':'min(480,ih)':force_original_aspect_ratio=decrease",
+              posterScale,
               "-q:v",
-              "4",
+              posterQv,
               posterFile.toAbsolutePath().toString()),
           Duration.ofMinutes(2));
     }
@@ -133,6 +177,11 @@ public class FfmpegVideoTranscoder implements VideoTranscodePort {
         metadata.width(),
         metadata.height(),
         metadata.durationSeconds());
+  }
+
+  private static int toFfmpegJpegQScale(int qualityPct) {
+    int bounded = Math.max(40, Math.min(95, qualityPct));
+    return Math.max(2, Math.min(15, Math.round(2.0f + ((95 - bounded) * 10.0f) / 55.0f)));
   }
 
   @Override
