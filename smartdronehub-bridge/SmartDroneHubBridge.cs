@@ -421,6 +421,109 @@ namespace SmartDroneHubBridge
         }
     }
 
+    internal static class SerialHelper
+    {
+        private static readonly int[] DefaultBaudRates = new int[] { 57600, 115200, 9600 };
+
+        public static int[] BuildBaudProbeOrder(int preferredBaud)
+        {
+            List<int> ordered = new List<int>(DefaultBaudRates.Length + 1);
+            if (preferredBaud > 0)
+            {
+                ordered.Add(preferredBaud);
+            }
+            for (int i = 0; i < DefaultBaudRates.Length; i++)
+            {
+                if (!ordered.Contains(DefaultBaudRates[i]))
+                {
+                    ordered.Add(DefaultBaudRates[i]);
+                }
+            }
+            return ordered.ToArray();
+        }
+
+        public static string[] ListSortedPortNames()
+        {
+            string[] raw = new string[0];
+            try { raw = SerialPort.GetPortNames(); } catch { }
+            return SortPortNames(raw);
+        }
+
+        public static string[] SortPortNames(string[] rawPorts)
+        {
+            if (rawPorts == null || rawPorts.Length == 0)
+            {
+                return new string[0];
+            }
+            HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            List<string> ports = new List<string>(rawPorts.Length);
+            for (int i = 0; i < rawPorts.Length; i++)
+            {
+                string trimmed = (rawPorts[i] ?? "").Trim().ToUpperInvariant();
+                if (trimmed.Length == 0 || !seen.Add(trimmed))
+                {
+                    continue;
+                }
+                ports.Add(trimmed);
+            }
+            ports.Sort(delegate(string a, string b)
+            {
+                int na, nb;
+                bool hasA = TryExtractComNumber(a, out na);
+                bool hasB = TryExtractComNumber(b, out nb);
+                if (hasA && hasB && na != nb) return na.CompareTo(nb);
+                return string.Compare(a, b, StringComparison.OrdinalIgnoreCase);
+            });
+            return ports.ToArray();
+        }
+
+        public static bool TryParsePortName(string rawPort, out string normalizedPort)
+        {
+            normalizedPort = null;
+            if (string.IsNullOrEmpty(rawPort))
+            {
+                return true;
+            }
+            string trimmed = rawPort.Trim().ToUpperInvariant();
+            if (trimmed.Length == 0
+                || string.Equals(trimmed, "NONE", StringComparison.Ordinal)
+                || string.Equals(trimmed, "DISABLED", StringComparison.Ordinal))
+            {
+                return true;
+            }
+            if (!Regex.IsMatch(trimmed, "^COM\\d{1,3}$", RegexOptions.CultureInvariant))
+            {
+                return false;
+            }
+            normalizedPort = trimmed;
+            return true;
+        }
+
+        public static string FormatSerialError(string portName, Exception ex)
+        {
+            string port = string.IsNullOrEmpty(portName) ? "Serial port" : portName;
+            if (ex is UnauthorizedAccessException)
+            {
+                return port + " is busy (close or DISCONNECT Mission Planner / other app)";
+            }
+            if (ex is IOException || ex is FileNotFoundException)
+            {
+                return port + " unavailable: " + ex.Message;
+            }
+            return port + " error: " + (ex != null ? ex.Message : "unknown");
+        }
+
+        private static bool TryExtractComNumber(string port, out int number)
+        {
+            number = 0;
+            if (port == null || !port.StartsWith("COM", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+            return int.TryParse(port.Substring(3), NumberStyles.Integer, CultureInfo.InvariantCulture, out number);
+        }
+    }
+
     internal sealed class TelemetrySnapshot
     {
         public bool Connected;
@@ -961,7 +1064,7 @@ namespace SmartDroneHubBridge
         {
             return "{"
                 + "\"installed\":true,"
-                + "\"version\":\"1.0.1\","
+                + "\"version\":\"1.0.2\","
                 + "\"mavlinkConnected\":" + (snap.Connected ? "true" : "false") + ","
                 + "\"signalState\":" + Escape(snap.SignalState) + ","
                 + "\"mavlinkSource\":" + Escape(snap.SourceLabel) + ","
@@ -1026,6 +1129,7 @@ namespace SmartDroneHubBridge
         private volatile bool _shutdownRequested;
         private volatile string _selectedSerialPort;
         private volatile string _lastConnectionError;
+        private volatile string _lastSerialError;
         private Icon _iconGray;
         private Icon _iconAmber;
         private Icon _iconGreen;
@@ -1232,29 +1336,57 @@ namespace SmartDroneHubBridge
 
         private void RunSerialWorkerLoop(CancellationToken token)
         {
+            string lastPort = null;
+            int lastWorkingBaud = 0;
+            int probeIndex = 0;
+
             while (!token.IsCancellationRequested)
             {
                 string portName = _selectedSerialPort;
                 if (string.IsNullOrEmpty(portName))
                 {
-                    Thread.Sleep(1000);
+                    lastPort = null;
+                    lastWorkingBaud = 0;
+                    probeIndex = 0;
+                    _lastSerialError = null;
+                    Thread.Sleep(400);
                     continue;
                 }
 
+                if (!string.Equals(lastPort, portName, StringComparison.OrdinalIgnoreCase))
+                {
+                    lastPort = portName;
+                    lastWorkingBaud = 0;
+                    probeIndex = 0;
+                }
+
+                int[] baudOrder = SerialHelper.BuildBaudProbeOrder(lastWorkingBaud);
+                int baud = baudOrder[probeIndex % baudOrder.Length];
                 SerialPort serial = null;
+                bool receivedValidMavlink = false;
+                bool switchBaudImmediately = false;
                 try
                 {
-                    serial = new SerialPort(portName, 57600, Parity.None, 8, StopBits.One);
-                    serial.ReadTimeout = 1000;
+                    serial = new SerialPort(portName, baud, Parity.None, 8, StopBits.One);
+                    serial.Handshake = Handshake.None;
+                    serial.DtrEnable = true;
+                    serial.RtsEnable = true;
+                    serial.ReadTimeout = 500;
+                    serial.WriteTimeout = 1000;
                     serial.Open();
+                    try { serial.DiscardInBuffer(); } catch { }
+                    _lastSerialError = null;
+
                     MavlinkParser parser = new MavlinkParser();
-                    byte[] buf = new byte[1024];
+                    byte[] buf = new byte[2048];
                     byte seq = 0;
+                    DateTime openedUtc = DateTime.UtcNow;
                     DateTime lastReq = DateTime.MinValue;
 
                     while (!token.IsCancellationRequested && string.Equals(_selectedSerialPort, portName, StringComparison.OrdinalIgnoreCase))
                     {
-                        if ((DateTime.UtcNow - lastReq).TotalSeconds >= 8.0)
+                        double requestInterval = receivedValidMavlink ? 8.0 : 1.5;
+                        if ((DateTime.UtcNow - lastReq).TotalSeconds >= requestInterval)
                         {
                             byte sysId, compId;
                             _telemetry.GetTargetIds(out sysId, out compId);
@@ -1269,6 +1401,9 @@ namespace SmartDroneHubBridge
                             {
                                 parser.Feed(buf, n, delegate(MavlinkMessage msg)
                                 {
+                                    receivedValidMavlink = true;
+                                    lastWorkingBaud = baud;
+                                    _lastSerialError = null;
                                     _telemetry.Apply(msg, portName);
                                 });
                             }
@@ -1276,15 +1411,37 @@ namespace SmartDroneHubBridge
                         catch (TimeoutException)
                         {
                         }
+
+                        if (!receivedValidMavlink && (DateTime.UtcNow - openedUtc).TotalSeconds >= 3.0)
+                        {
+                            probeIndex++;
+                            switchBaudImmediately = true;
+                            break;
+                        }
                     }
                 }
-                catch
+                catch (Exception ex)
                 {
-                    Thread.Sleep(2000);
+                    _lastSerialError = SerialHelper.FormatSerialError(portName, ex);
+                    if (lastWorkingBaud != 0)
+                    {
+                        probeIndex++;
+                    }
                 }
                 finally
                 {
                     if (serial != null) { try { serial.Close(); serial.Dispose(); } catch { } }
+                }
+
+                int delayMs = switchBaudImmediately ? 150 : 1500;
+                int waited = 0;
+                while (waited < delayMs
+                    && !token.IsCancellationRequested
+                    && string.Equals(_selectedSerialPort, portName, StringComparison.OrdinalIgnoreCase))
+                {
+                    int step = Math.Min(200, delayMs - waited);
+                    Thread.Sleep(step);
+                    waited += step;
                 }
             }
         }
@@ -1346,8 +1503,34 @@ namespace SmartDroneHubBridge
                 if (string.Equals(req.HttpMethod, "GET", StringComparison.OrdinalIgnoreCase)
                     && string.Equals(path, "/status", StringComparison.OrdinalIgnoreCase))
                 {
-                    string body = JsonHelper.BuildStatusJson(_telemetry.Snapshot(), _isStreaming, _selectedSerialPort, _lastConnectionError);
+                    string body = JsonHelper.BuildStatusJson(_telemetry.Snapshot(), _isStreaming, _selectedSerialPort, ResolveStatusError());
                     WriteJson(resp, 200, body);
+                    return;
+                }
+
+                if (string.Equals(req.HttpMethod, "POST", StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(path, "/serial", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!string.IsNullOrEmpty(origin) && !SecurityPolicy.IsAllowedOrigin(origin))
+                    {
+                        WriteJson(resp, 403, "{\"error\":\"ORIGIN_FORBIDDEN\"}");
+                        return;
+                    }
+                    string reqBody;
+                    using (StreamReader reader = new StreamReader(req.InputStream, Encoding.UTF8))
+                    {
+                        reqBody = reader.ReadToEnd();
+                    }
+                    string requestedPort = JsonHelper.ExtractJsonString(reqBody, "port");
+                    string normalizedPort;
+                    if (!SerialHelper.TryParsePortName(requestedPort, out normalizedPort))
+                    {
+                        WriteJson(resp, 400, "{\"error\":\"INVALID_SERIAL_PORT\"}");
+                        return;
+                    }
+                    SelectSerialPort(normalizedPort);
+                    string statusBody = JsonHelper.BuildStatusJson(_telemetry.Snapshot(), _isStreaming, _selectedSerialPort, ResolveStatusError());
+                    WriteJson(resp, 200, statusBody);
                     return;
                 }
 
@@ -1628,22 +1811,34 @@ namespace SmartDroneHubBridge
             }
         }
 
+        private void SelectSerialPort(string portName)
+        {
+            string normalized = string.IsNullOrEmpty(portName) ? null : portName.Trim().ToUpperInvariant();
+            _selectedSerialPort = normalized;
+            _lastSerialError = null;
+        }
+
+        private string ResolveStatusError()
+        {
+            if (!string.IsNullOrEmpty(_lastConnectionError)) return _lastConnectionError;
+            return _lastSerialError;
+        }
+
         private void RefreshSerialMenu()
         {
             _serialMenuItem.DropDownItems.Clear();
             ToolStripMenuItem noneItem = new ToolStripMenuItem("Disabled (use UDP 14551 / SITL TCP)");
             noneItem.Checked = string.IsNullOrEmpty(_selectedSerialPort);
-            noneItem.Click += delegate { _selectedSerialPort = null; };
+            noneItem.Click += delegate { SelectSerialPort(null); };
             _serialMenuItem.DropDownItems.Add(noneItem);
 
-            string[] ports = new string[0];
-            try { ports = SerialPort.GetPortNames(); } catch { }
+            string[] ports = SerialHelper.ListSortedPortNames();
             for (int i = 0; i < ports.Length; i++)
             {
                 string p = ports[i];
-                ToolStripMenuItem item = new ToolStripMenuItem(p + " (57600 baud)");
+                ToolStripMenuItem item = new ToolStripMenuItem(p + " (Auto baud)");
                 item.Checked = string.Equals(_selectedSerialPort, p, StringComparison.OrdinalIgnoreCase);
-                item.Click += delegate { _selectedSerialPort = p; };
+                item.Click += delegate { SelectSerialPort(p); };
                 _serialMenuItem.DropDownItems.Add(item);
             }
         }
@@ -1659,6 +1854,7 @@ namespace SmartDroneHubBridge
                 _trayIcon.Icon = nextState == 2 ? _iconGreen : (nextState == 1 ? _iconAmber : _iconGray);
             }
 
+            string statusErr = ResolveStatusError();
             if (_isStreaming)
             {
                 _statusItem.Text = snap.Connected
@@ -1673,9 +1869,10 @@ namespace SmartDroneHubBridge
                     ? "Status: Weak drone signal (" + (snap.SourceLabel ?? "MAVLink") + ")"
                     : "Status: Drone ready (" + (snap.SourceLabel ?? "MAVLink") + ")";
             }
-            else if (!string.IsNullOrEmpty(_lastConnectionError))
+            else if (!string.IsNullOrEmpty(statusErr))
             {
-                _statusItem.Text = "Status: Connection error (retrying...)";
+                string compact = statusErr.Length > 72 ? statusErr.Substring(0, 69) + "..." : statusErr;
+                _statusItem.Text = "Status: " + compact;
             }
             else
             {
@@ -1878,6 +2075,22 @@ namespace SmartDroneHubBridge
             TelemetrySnapshot discSnap = px4State.SnapshotAt(hbTime.AddSeconds(16));
             if (degSnap.SignalState != "DEGRADED" || !degSnap.Connected || !degSnap.Latitude.HasValue) return 36;
             if (discSnap.SignalState != "DISCONNECTED" || discSnap.Connected || discSnap.Latitude.HasValue) return 37;
+
+            // 7. Validate serial auto-baud order, natural COM port sorting, port parsing, and busy-port messages
+            int[] defaultOrder = SerialHelper.BuildBaudProbeOrder(0);
+            if (defaultOrder.Length != 3 || defaultOrder[0] != 57600 || defaultOrder[1] != 115200 || defaultOrder[2] != 9600) return 38;
+            int[] preferredOrder = SerialHelper.BuildBaudProbeOrder(115200);
+            if (preferredOrder.Length != 3 || preferredOrder[0] != 115200 || preferredOrder[1] != 57600 || preferredOrder[2] != 9600) return 39;
+            string[] sortedPorts = SerialHelper.SortPortNames(new string[] { "COM10", "com5", "COM5", " ", "COM3" });
+            if (sortedPorts.Length != 3 || sortedPorts[0] != "COM3" || sortedPorts[1] != "COM5" || sortedPorts[2] != "COM10") return 40;
+            string parsedCom;
+            if (!SerialHelper.TryParsePortName("com5", out parsedCom) || parsedCom != "COM5") return 41;
+            string parsedEmpty;
+            if (!SerialHelper.TryParsePortName("", out parsedEmpty) || parsedEmpty != null) return 42;
+            string parsedBad;
+            if (SerialHelper.TryParsePortName("../evil", out parsedBad)) return 43;
+            string busyMsg = SerialHelper.FormatSerialError("COM5", new UnauthorizedAccessException("Access denied"));
+            if (!busyMsg.Contains("COM5") || !busyMsg.Contains("Mission Planner")) return 44;
 
             Console.WriteLine("SELF_TEST_OK");
             return 0;
