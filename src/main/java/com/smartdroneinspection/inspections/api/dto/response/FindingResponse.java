@@ -24,7 +24,8 @@ public record FindingResponse(
     BigDecimal evidenceLatitude,
     BigDecimal evidenceLongitude,
     Instant evidenceCaptureTime,
-    String evidenceFileName) {
+    String evidenceFileName,
+    String evidenceInspectionItem) {
 
   public FindingResponse(
       UUID id,
@@ -54,6 +55,7 @@ public record FindingResponse(
         confidence,
         isDeleted,
         createdAt,
+        null,
         null,
         null,
         null,

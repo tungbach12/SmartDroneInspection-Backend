@@ -69,6 +69,9 @@ public class EvidenceUploadSession {
   @Column(name = "location_description", length = 1000)
   private String locationDescription;
 
+  @Column(name = "inspection_item", length = 300)
+  private String inspectionItem;
+
   @Column(name = "uploaded_parts_json", nullable = false)
   private String uploadedPartsJson = "[]";
 
@@ -110,6 +113,44 @@ public class EvidenceUploadSession {
       String locationDescription,
       Instant expiresAt,
       Instant now) {
+    this(
+        inspectionId,
+        fieldSessionId,
+        createdByUserId,
+        fileName,
+        contentType,
+        declaredSizeBytes,
+        chunkSizeBytes,
+        totalParts,
+        storageUploadId,
+        rawObjectKey,
+        captureTime,
+        latitude,
+        longitude,
+        locationDescription,
+        null,
+        expiresAt,
+        now);
+  }
+
+  public EvidenceUploadSession(
+      UUID inspectionId,
+      UUID fieldSessionId,
+      UUID createdByUserId,
+      String fileName,
+      String contentType,
+      long declaredSizeBytes,
+      int chunkSizeBytes,
+      int totalParts,
+      String storageUploadId,
+      String rawObjectKey,
+      Instant captureTime,
+      BigDecimal latitude,
+      BigDecimal longitude,
+      String locationDescription,
+      String inspectionItem,
+      Instant expiresAt,
+      Instant now) {
     this.inspectionId = inspectionId;
     this.fieldSessionId = fieldSessionId;
     this.createdByUserId = createdByUserId;
@@ -125,6 +166,7 @@ public class EvidenceUploadSession {
     this.latitude = latitude;
     this.longitude = longitude;
     this.locationDescription = locationDescription;
+    this.inspectionItem = InspectionCategoryOrder.normalizeCategory(inspectionItem);
     this.uploadedPartsJson = "[]";
     this.expiresAt = expiresAt;
     this.createdAt = now;
@@ -256,6 +298,10 @@ public class EvidenceUploadSession {
 
   public String getLocationDescription() {
     return locationDescription;
+  }
+
+  public String getInspectionItem() {
+    return inspectionItem;
   }
 
   public String getUploadedPartsJson() {

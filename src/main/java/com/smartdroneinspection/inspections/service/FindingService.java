@@ -15,6 +15,7 @@ import com.smartdroneinspection.inspections.api.dto.response.VideoScanResponse;
 import com.smartdroneinspection.inspections.domain.Evidence;
 import com.smartdroneinspection.inspections.domain.Finding;
 import com.smartdroneinspection.inspections.domain.Inspection;
+import com.smartdroneinspection.inspections.domain.InspectionCategoryOrder;
 import com.smartdroneinspection.inspections.domain.enums.FindingSeverity;
 import com.smartdroneinspection.inspections.domain.enums.FindingStatus;
 import com.smartdroneinspection.inspections.domain.enums.InspectionStatus;
@@ -515,6 +516,7 @@ public class FindingService {
                 ts,
                 selection.fileName(),
                 selection.locationDescription(),
+                selection.inspectionItem(),
                 frameBytes,
                 detections,
                 nextSeq,
@@ -606,6 +608,7 @@ public class FindingService {
               ts,
               candidate.fileName(),
               candidate.locationDescription(),
+              candidate.inspectionItem(),
               frameBytes,
               detections,
               nextSeq,
@@ -682,6 +685,7 @@ public class FindingService {
       double ts,
       String requestedFileName,
       String requestedLocation,
+      String requestedInspectionItem,
       byte[] frameBytes,
       List<AiInferencePort.Detection> detections,
       long[] nextSeq,
@@ -725,7 +729,8 @@ public class FindingService {
             videoRecord.getLongitude(),
             locationDesc,
             videoRecord.getId(),
-            ts);
+            ts,
+            requestedInspectionItem);
 
     List<Finding> priorForFrame =
         findings.findByEvidenceIdOrderByCreatedAtAsc(savedFrameEvidence.id());
@@ -812,6 +817,31 @@ public class FindingService {
       FindingSourceFilter sourceFilter,
       String defectQuery,
       String evidenceQuery,
+      int page,
+      int pageSize) {
+    return query(
+        actorId,
+        inspectionId,
+        statusFilter,
+        severity,
+        sourceFilter,
+        defectQuery,
+        evidenceQuery,
+        null,
+        page,
+        pageSize);
+  }
+
+  @Transactional(readOnly = true)
+  public FindingPageResponse query(
+      UUID actorId,
+      UUID inspectionId,
+      FindingStatusFilter statusFilter,
+      FindingSeverity severity,
+      FindingSourceFilter sourceFilter,
+      String defectQuery,
+      String evidenceQuery,
+      String inspectionItem,
       int page,
       int pageSize) {
     evidenceService.requireInspectionInScope(actorId, inspectionId);
@@ -905,6 +935,27 @@ public class FindingService {
                                     .toLowerCase()
                                     .contains(cleanEvidence));
                     if (!match) return false;
+                  }
+
+                  // Category filter
+                  if (InspectionCategoryOrder.isUncategorizedFilter(inspectionItem)) {
+                    Evidence ev =
+                        f.getEvidenceId() != null ? evidenceMap.get(f.getEvidenceId()) : null;
+                    if (ev != null && ev.getInspectionItem() != null) {
+                      return false;
+                    }
+                  } else {
+                    String normalizedCategory =
+                        InspectionCategoryOrder.normalizeCategory(inspectionItem);
+                    if (normalizedCategory != null) {
+                      Evidence ev =
+                          f.getEvidenceId() != null ? evidenceMap.get(f.getEvidenceId()) : null;
+                      if (ev == null
+                          || ev.getInspectionItem() == null
+                          || !ev.getInspectionItem().equalsIgnoreCase(normalizedCategory)) {
+                        return false;
+                      }
+                    }
                   }
 
                   return true;
@@ -1315,6 +1366,7 @@ public class FindingService {
         ev == null ? null : ev.getLatitude(),
         ev == null ? null : ev.getLongitude(),
         ev == null ? null : (ev.getCaptureTime() != null ? ev.getCaptureTime() : ev.getCreatedAt()),
-        ev == null ? null : ev.getFileName());
+        ev == null ? null : ev.getFileName(),
+        ev == null ? null : ev.getInspectionItem());
   }
 }

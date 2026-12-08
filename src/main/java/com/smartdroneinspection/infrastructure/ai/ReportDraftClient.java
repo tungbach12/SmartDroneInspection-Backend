@@ -354,6 +354,9 @@ public class ReportDraftClient implements ReportDraftPort {
     } else {
       for (var finding : context.findings()) {
         builder.append("- ");
+        if (hasText(finding.inspectionItem())) {
+          builder.append("Category: ").append(finding.inspectionItem().trim()).append(" | ");
+        }
         if (hasText(finding.findingCode())) {
           builder.append("Code: ").append(finding.findingCode().trim()).append(" | ");
         }
@@ -512,6 +515,9 @@ public class ReportDraftClient implements ReportDraftPort {
         "\nInspector-confirmed Findings (official findings only; confirmation is not independent validation):\n");
     for (var finding : context.findings()) {
       builder.append("- Defect: ").append(finding.defectLabel());
+      if (hasText(finding.inspectionItem())) {
+        builder.append(" | Category: ").append(finding.inspectionItem().trim());
+      }
       builder.append(" | Severity: ").append(finding.severity());
       builder.append(" | Notes: ").append(finding.technicalNotes());
       builder.append("\n");
@@ -577,6 +583,9 @@ public class ReportDraftClient implements ReportDraftPort {
         builder.append(" | Capture time: ").append(item.captureTime());
       if (hasText(item.latitude()) && hasText(item.longitude())) {
         builder.append(" | GPS: ").append(item.latitude()).append(", ").append(item.longitude());
+      }
+      if (hasText(item.inspectionItem())) {
+        builder.append(" | Category: ").append(item.inspectionItem().trim());
       }
       if (hasText(item.locationDescription()))
         builder.append(" | Asset location: ").append(item.locationDescription());

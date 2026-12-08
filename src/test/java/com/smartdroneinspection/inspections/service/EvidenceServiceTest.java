@@ -4,7 +4,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.when;
 
+import com.smartdroneinspection.inspections.domain.Evidence;
 import com.smartdroneinspection.inspections.domain.Inspection;
+import com.smartdroneinspection.inspections.domain.enums.InspectionStatus;
 import com.smartdroneinspection.inspections.repository.EvidenceRepository;
 import com.smartdroneinspection.inspections.repository.FieldSessionRepository;
 import com.smartdroneinspection.inspections.repository.FindingRepository;
@@ -14,6 +16,7 @@ import com.smartdroneinspection.shared.auth.Roles;
 import com.smartdroneinspection.shared.exception.BusinessException;
 import com.smartdroneinspection.shared.storage.EvidenceObjectStore;
 import com.smartdroneinspection.users.UserAccess;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -136,5 +139,53 @@ class EvidenceServiceTest {
     assertThatThrownBy(() -> evidenceService.requireInspectionInScope(otherUserId, inspectionId))
         .isInstanceOf(BusinessException.class)
         .hasMessageContaining("Inspection not found");
+  }
+
+  @Test
+  @DisplayName("Assigned inspector can update and bulk-update evidence category")
+  void updateAndBulkUpdateInspectionItemPersistsNormalizedCategory() {
+    UserAccess.ActiveUser inspector =
+        new UserAccess.ActiveUser(
+            inspectorId,
+            Set.of(Roles.INSPECTOR),
+            "INSPECTOR",
+            "Inspector",
+            "inspector@test.com",
+            null,
+            null,
+            null,
+            null);
+    Inspection inspection =
+        new Inspection(orgId, UUID.randomUUID(), inspectorId, UUID.randomUUID(), null, null);
+    ReflectionTestUtils.setField(inspection, "id", inspectionId);
+    ReflectionTestUtils.setField(inspection, "status", InspectionStatus.FIELD_COMPLETED);
+
+    UUID ev1Id = UUID.randomUUID();
+    Evidence ev1 =
+        new Evidence(
+            inspectionId, null, "roof.jpg", "image/jpeg", 100L, "k1", null, null, null, null, null);
+    ReflectionTestUtils.setField(ev1, "id", ev1Id);
+
+    when(userAccess.findActiveUser(inspectorId)).thenReturn(Optional.of(inspector));
+    when(inspections.findAssignedByInspector(inspectionId, inspectorId))
+        .thenReturn(Optional.of(inspection));
+    when(reports.findFirstByInspectionIdOrderByVersionNoDesc(inspectionId))
+        .thenReturn(Optional.empty());
+    when(evidence.findByIdAndInspectionId(ev1Id, inspectionId)).thenReturn(Optional.of(ev1));
+    when(evidence.saveAndFlush(ev1)).thenReturn(ev1);
+
+    var updated =
+        evidenceService.updateInspectionItem(inspectorId, inspectionId, ev1Id, "  Roof Deck  ");
+    assertThat(updated.inspectionItem()).isEqualTo("Roof Deck");
+
+    when(evidence.findByInspectionIdAndIsDeletedFalseOrderByCreatedAtAsc(inspectionId))
+        .thenReturn(List.of(ev1));
+    when(evidence.saveAllAndFlush(List.of(ev1))).thenReturn(List.of(ev1));
+
+    var cleared =
+        evidenceService.bulkUpdateInspectionItem(
+            inspectorId, inspectionId, List.of(ev1Id), "__UNCATEGORIZED__");
+    assertThat(cleared).hasSize(1);
+    assertThat(cleared.getFirst().inspectionItem()).isNull();
   }
 }

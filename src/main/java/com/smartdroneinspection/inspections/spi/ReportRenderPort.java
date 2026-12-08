@@ -117,7 +117,31 @@ public interface ReportRenderPort {
       String technicalNotes,
       String decision,
       String decidedAt,
-      boolean inspectorConfirmed) {}
+      boolean inspectorConfirmed,
+      String inspectionItem) {
+    public FindingView(
+        String id,
+        String evidenceId,
+        String evidenceFileName,
+        String defectLabel,
+        String severity,
+        String technicalNotes,
+        String decision,
+        String decidedAt,
+        boolean inspectorConfirmed) {
+      this(
+          id,
+          evidenceId,
+          evidenceFileName,
+          defectLabel,
+          severity,
+          technicalNotes,
+          decision,
+          decidedAt,
+          inspectorConfirmed,
+          null);
+    }
+  }
 
   record EvidenceView(
       String id,
@@ -130,7 +154,35 @@ public interface ReportRenderPort {
       String sourceVideoFileName,
       Double sourceTimestampSeconds,
       java.math.BigDecimal latitude,
-      java.math.BigDecimal longitude) {
+      java.math.BigDecimal longitude,
+      String inspectionItem) {
+    public EvidenceView(
+        String id,
+        String fileName,
+        String contentType,
+        String captureTime,
+        String componentLocation,
+        String fieldSessionId,
+        byte[] content,
+        String sourceVideoFileName,
+        Double sourceTimestampSeconds,
+        java.math.BigDecimal latitude,
+        java.math.BigDecimal longitude) {
+      this(
+          id,
+          fileName,
+          contentType,
+          captureTime,
+          componentLocation,
+          fieldSessionId,
+          content,
+          sourceVideoFileName,
+          sourceTimestampSeconds,
+          latitude,
+          longitude,
+          null);
+    }
+
     public EvidenceView(
         String id,
         String fileName,
@@ -152,6 +204,7 @@ public interface ReportRenderPort {
           sourceVideoFileName,
           sourceTimestampSeconds,
           null,
+          null,
           null);
     }
 
@@ -171,6 +224,7 @@ public interface ReportRenderPort {
           componentLocation,
           fieldSessionId,
           content,
+          null,
           null,
           null,
           null,

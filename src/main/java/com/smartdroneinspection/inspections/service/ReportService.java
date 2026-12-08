@@ -13,6 +13,7 @@ import com.smartdroneinspection.inspections.domain.Evidence;
 import com.smartdroneinspection.inspections.domain.FieldSession;
 import com.smartdroneinspection.inspections.domain.Finding;
 import com.smartdroneinspection.inspections.domain.Inspection;
+import com.smartdroneinspection.inspections.domain.InspectionCategoryOrder;
 import com.smartdroneinspection.inspections.domain.InspectionReport;
 import com.smartdroneinspection.inspections.domain.enums.InspectionStatus;
 import com.smartdroneinspection.inspections.domain.enums.InspectionType;
@@ -1031,36 +1032,31 @@ public class ReportService {
             inspection, reportIdentity, assignedDrone, recordedSessions, locale);
     String purposeScopeCriteria = composePurposeScopeCriteria(inspection, reportIdentity, locale);
 
+    List<String> canonicalItems = renderReportContext.inspectionItems();
     List<ReportRenderPort.FindingView> findingViews = new ArrayList<>();
-    Map<UUID, List<String>> componentLocationByEvidence = new LinkedHashMap<>();
     Map<UUID, Evidence> evidenceById = new LinkedHashMap<>();
-    for (Evidence item :
-        evidence.findByInspectionIdAndIsDeletedFalseOrderByCreatedAtAsc(inspectionId)) {
+    List<Evidence> activeEvidence =
+        new ArrayList<>(
+            evidence.findByInspectionIdAndIsDeletedFalseOrderByCreatedAtAsc(inspectionId));
+    for (Evidence item : activeEvidence) {
       evidenceById.put(item.getId(), item);
     }
     List<Finding> confirmed = reportableFindings(inspectionId);
     for (Finding finding : confirmed) {
-      List<String> evidenceRefs = new ArrayList<>();
-      if (finding.getEvidenceId() != null) {
-        evidenceRefs.add(finding.getEvidenceId().toString());
-        Evidence evItem = evidenceById.get(finding.getEvidenceId());
-        if (evItem != null) {
-          evidenceRefs.add(evItem.getFileName());
-        }
-      }
+      Evidence evItem =
+          finding.getEvidenceId() != null ? evidenceById.get(finding.getEvidenceId()) : null;
       findingViews.add(
           new ReportRenderPort.FindingView(
               finding.getId().toString(),
               finding.getEvidenceId() == null ? null : finding.getEvidenceId().toString(),
-              finding.getEvidenceId() == null || !evidenceById.containsKey(finding.getEvidenceId())
-                  ? null
-                  : evidenceById.get(finding.getEvidenceId()).getFileName(),
+              evItem == null ? null : evItem.getFileName(),
               finding.getDefectLabel(),
               finding.getSeverity().name(),
               finding.getTechnicalNotes(),
               finding.getStatus().name(),
               null,
-              finding.isOfficial()));
+              finding.isOfficial(),
+              evItem == null ? null : evItem.getInspectionItem()));
     }
 
     ReportDraftPort.SectionDraft reinspectionDraft = null;
@@ -1071,10 +1067,18 @@ public class ReportService {
       List<ReportDraftPort.DefectVerificationSummary> dvSummaries = new ArrayList<>();
       for (var v : verifications) {
         Finding srcFinding = findings.findById(v.getSourceFindingId()).orElse(null);
+        Evidence srcEv =
+            srcFinding != null && srcFinding.getEvidenceId() != null
+                ? evidence.findById(srcFinding.getEvidenceId()).orElse(null)
+                : null;
         String label = srcFinding != null ? srcFinding.getDefectLabel() : "Target defect";
         String severity = srcFinding != null ? srcFinding.getSeverity().name() : "MEDIUM";
         Evidence verEv =
             v.getNewEvidenceId() != null ? evidenceById.get(v.getNewEvidenceId()) : null;
+        String verificationCategory =
+            verEv != null && verEv.getInspectionItem() != null
+                ? verEv.getInspectionItem()
+                : (srcEv != null ? srcEv.getInspectionItem() : null);
         findingViews.add(
             new ReportRenderPort.FindingView(
                 v.getId().toString(),
@@ -1085,7 +1089,8 @@ public class ReportService {
                 v.getInspectorNotes(),
                 v.getResolutionStatus().name(),
                 null,
-                true));
+                true,
+                verificationCategory));
         dvSummaries.add(
             new ReportDraftPort.DefectVerificationSummary(
                 label, severity, v.getResolutionStatus().name(), v.getInspectorNotes()));
@@ -1116,13 +1121,18 @@ public class ReportService {
       }
     }
 
+    findingViews.sort(
+        InspectionCategoryOrder.comparator(
+            canonicalItems, ReportRenderPort.FindingView::inspectionItem));
+
     MediaCompressionPolicy mediaPolicy =
         mediaPolicyPort
             .map(MediaCompressionPolicyPort::getMediaCompressionPolicy)
             .orElseGet(MediaCompressionPolicy::defaults);
+    activeEvidence.sort(
+        InspectionCategoryOrder.comparator(canonicalItems, Evidence::getInspectionItem));
     List<ReportRenderPort.EvidenceView> evidenceViews = new ArrayList<>();
-    for (Evidence item :
-        evidence.findByInspectionIdAndIsDeletedFalseOrderByCreatedAtAsc(inspectionId)) {
+    for (Evidence item : activeEvidence) {
       ImageCompressionSupport.PdfImageResult pdfImage =
           !item.isVideo() && item.isReady()
               ? loadEvidenceForPdf(item, mediaPolicy)
@@ -1144,7 +1154,8 @@ public class ReportService {
               sourceVideoName,
               item.getSourceTimestampSeconds(),
               item.getLatitude(),
-              item.getLongitude()));
+              item.getLongitude(),
+              item.getInspectionItem()));
     }
 
     return new ReportRenderPort.RenderContext(
@@ -1739,10 +1750,31 @@ public class ReportService {
               .toList();
     }
 
+    List<String> canonicalItems =
+        Inspection.resolveInspectionItems(
+            inspection, reportIdentity == null ? List.of() : reportIdentity.inspectionItems());
+    Map<UUID, Evidence> draftEvidenceById = new LinkedHashMap<>();
+    for (Evidence item : confirmedEvidence) {
+      draftEvidenceById.put(item.getId(), item);
+    }
+    List<Evidence> sortedDraftEvidence = new ArrayList<>(confirmedEvidence);
+    sortedDraftEvidence.sort(
+        InspectionCategoryOrder.comparator(canonicalItems, Evidence::getInspectionItem));
+    List<Finding> sortedDraftFindings = new ArrayList<>(confirmedFindings);
+    sortedDraftFindings.sort(
+        InspectionCategoryOrder.comparator(
+            canonicalItems,
+            finding -> {
+              Evidence ev =
+                  finding.getEvidenceId() != null
+                      ? draftEvidenceById.get(finding.getEvidenceId())
+                      : null;
+              return ev == null ? null : ev.getInspectionItem();
+            }));
+
     return new ReportDraftPort.DraftContext(
         new InspectionSummary(
-            Inspection.resolveInspectionItems(
-                inspection, reportIdentity == null ? List.of() : reportIdentity.inspectionItems()),
+            canonicalItems,
             inspection.getFlightPermitFileName(),
             inspection.getPlannedStartAt() == null
                 ? null
@@ -1753,19 +1785,25 @@ public class ReportService {
                 ? "INITIAL"
                 : inspection.getInspectionType().name(),
             reportIdentity == null ? null : reportIdentity.assetName()),
-        confirmedFindings.stream()
+        sortedDraftFindings.stream()
             .map(
-                finding ->
-                    new ReportDraftPort.FindingSummary(
-                        finding.getDefectLabel(),
-                        finding.getSeverity().name(),
-                        finding.getTechnicalNotes(),
-                        finding.getFindingCode(),
-                        finding.getConfidence() == null
-                            ? null
-                            : finding.getConfidence().toPlainString()))
+                finding -> {
+                  Evidence ev =
+                      finding.getEvidenceId() != null
+                          ? draftEvidenceById.get(finding.getEvidenceId())
+                          : null;
+                  return new ReportDraftPort.FindingSummary(
+                      finding.getDefectLabel(),
+                      finding.getSeverity().name(),
+                      finding.getTechnicalNotes(),
+                      finding.getFindingCode(),
+                      finding.getConfidence() == null
+                          ? null
+                          : finding.getConfidence().toPlainString(),
+                      ev == null ? null : ev.getInspectionItem());
+                })
             .toList(),
-        confirmedEvidence.stream()
+        sortedDraftEvidence.stream()
             .map(
                 item ->
                     new ReportDraftPort.EvidenceSummary(
@@ -1777,7 +1815,8 @@ public class ReportService {
                         item.getFieldSessionId() == null
                             ? null
                             : item.getFieldSessionId().toString(),
-                        item.getLocationDescription()))
+                        item.getLocationDescription(),
+                        item.getInspectionItem()))
             .toList(),
         detectionFindings.stream()
             .map(
@@ -2142,7 +2181,9 @@ public class ReportService {
             .toList(),
         "Application role/organization/separation checks ran; professional qualification was not independently validated.",
         inspection.getFindingsConfirmedAt(),
-        flights);
+        flights,
+        Inspection.resolveInspectionItems(
+            inspection, identity == null ? List.of() : identity.inspectionItems()));
   }
 
   private ReportRenderPort.ReportContext buildRenderReportContext(

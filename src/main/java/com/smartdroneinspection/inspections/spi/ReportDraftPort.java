@@ -176,10 +176,20 @@ public interface ReportDraftPort {
       String severity,
       String technicalNotes,
       String findingCode,
-      String confidence) {
+      String confidence,
+      String inspectionItem) {
+
+    public FindingSummary(
+        String defectLabel,
+        String severity,
+        String technicalNotes,
+        String findingCode,
+        String confidence) {
+      this(defectLabel, severity, technicalNotes, findingCode, confidence, null);
+    }
 
     public FindingSummary(String defectLabel, String severity, String technicalNotes) {
-      this(defectLabel, severity, technicalNotes, null, null);
+      this(defectLabel, severity, technicalNotes, null, null, null);
     }
   }
 
@@ -190,5 +200,26 @@ public interface ReportDraftPort {
       String latitude,
       String longitude,
       String fieldSessionId,
-      String locationDescription) {}
+      String locationDescription,
+      String inspectionItem) {
+
+    public EvidenceSummary(
+        String fileName,
+        String contentType,
+        String captureTime,
+        String latitude,
+        String longitude,
+        String fieldSessionId,
+        String locationDescription) {
+      this(
+          fileName,
+          contentType,
+          captureTime,
+          latitude,
+          longitude,
+          fieldSessionId,
+          locationDescription,
+          null);
+    }
+  }
 }

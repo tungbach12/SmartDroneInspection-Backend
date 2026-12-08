@@ -367,11 +367,15 @@ public class InspectionFieldSessionController {
       @AuthenticationPrincipal Jwt jwt,
       @PathVariable UUID inspectionId,
       @PathVariable UUID sessionId,
-      @RequestParam(required = false) UUID flightId) {
+      @RequestParam(required = false) UUID flightId,
+      @RequestParam(required = false) String inspectionItem) {
     return ApiResponse.success(
-        flightId != null
-            ? droneHub.syncFlightVideo(subject(jwt), inspectionId, sessionId, flightId)
-            : droneHub.syncFlightVideo(subject(jwt), inspectionId, sessionId));
+        inspectionItem != null
+            ? droneHub.syncFlightVideo(
+                subject(jwt), inspectionId, sessionId, flightId, inspectionItem)
+            : flightId != null
+                ? droneHub.syncFlightVideo(subject(jwt), inspectionId, sessionId, flightId)
+                : droneHub.syncFlightVideo(subject(jwt), inspectionId, sessionId));
   }
 
   @PostMapping("/{sessionId}/drone-hub/capture")
@@ -380,11 +384,15 @@ public class InspectionFieldSessionController {
       @AuthenticationPrincipal Jwt jwt,
       @PathVariable UUID inspectionId,
       @PathVariable UUID sessionId,
-      @RequestParam(required = false) UUID flightId) {
+      @RequestParam(required = false) UUID flightId,
+      @RequestParam(required = false) String inspectionItem) {
     return ApiResponse.success(
-        flightId != null
-            ? droneHub.captureSnapshot(subject(jwt), inspectionId, sessionId, flightId)
-            : droneHub.captureSnapshot(subject(jwt), inspectionId, sessionId));
+        inspectionItem != null
+            ? droneHub.captureSnapshot(
+                subject(jwt), inspectionId, sessionId, flightId, inspectionItem)
+            : flightId != null
+                ? droneHub.captureSnapshot(subject(jwt), inspectionId, sessionId, flightId)
+                : droneHub.captureSnapshot(subject(jwt), inspectionId, sessionId));
   }
 
   private static SmartDroneHubMissionResponse missionResponse(SmartDroneHubPort.Mission value) {

@@ -137,4 +137,124 @@ class ReportHtmlTemplateLocalizationTest {
         .contains("data:image/jpeg;base64,AQEB")
         .doesNotContain("CQkJ");
   }
+
+  @Test
+  void groupsAndSortsEvidenceFindingsAndAppendicesByInspectionCategory() {
+    byte[] img = new byte[] {1, 2, 3};
+    var context =
+        new ReportRenderPort.RenderContext(
+            "SDI-RPT-CAT-V1",
+            1,
+            "SUBMITTED",
+            "Inspect tower",
+            "Skyline Tower",
+            "Organization",
+            "Inspector",
+            null,
+            null,
+            new ReportRenderPort.ReportContext(
+                "Org",
+                "BLD-1",
+                "Skyline Tower",
+                "HCMC",
+                "High-rise",
+                null,
+                null,
+                null,
+                "permit.pdf",
+                List.of("Roof Deck", "Curtain Wall"),
+                List.of(),
+                null),
+            null,
+            null,
+            null,
+            new ReportRenderPort.Sections("Summary", null, null, null, null, null, null),
+            List.of(
+                new ReportRenderPort.FindingView(
+                    "F-uncat",
+                    "ev-uncat",
+                    "uncat.jpg",
+                    "Unlinked Crack",
+                    "LOW",
+                    "Notes",
+                    "CONFIRMED",
+                    "2026-10-08T09:00:00Z",
+                    true,
+                    null),
+                new ReportRenderPort.FindingView(
+                    "F-curtain",
+                    "ev-curtain",
+                    "curtain.jpg",
+                    "Glass Chip",
+                    "MEDIUM",
+                    "Notes",
+                    "CONFIRMED",
+                    "2026-10-08T09:01:00Z",
+                    true,
+                    "Curtain Wall"),
+                new ReportRenderPort.FindingView(
+                    "F-roof",
+                    "ev-roof",
+                    "roof.jpg",
+                    "Membrane Tear",
+                    "HIGH",
+                    "Notes",
+                    "CONFIRMED",
+                    "2026-10-08T09:02:00Z",
+                    true,
+                    "Roof Deck")),
+            List.of(
+                new ReportRenderPort.EvidenceView(
+                    "ev-uncat",
+                    "uncat.jpg",
+                    "image/jpeg",
+                    "2026-10-08T08:00:00Z",
+                    "Courtyard",
+                    "s1",
+                    img,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null),
+                new ReportRenderPort.EvidenceView(
+                    "ev-curtain",
+                    "curtain.jpg",
+                    "image/jpeg",
+                    "2026-10-08T08:05:00Z",
+                    "East facade",
+                    "s1",
+                    img,
+                    null,
+                    null,
+                    null,
+                    null,
+                    "Curtain Wall"),
+                new ReportRenderPort.EvidenceView(
+                    "ev-roof",
+                    "roof.jpg",
+                    "image/jpeg",
+                    "2026-10-08T08:10:00Z",
+                    "Top slab",
+                    "s1",
+                    img,
+                    null,
+                    null,
+                    null,
+                    null,
+                    "Roof Deck")),
+            Locale.forLanguageTag("vi"));
+
+    String html = ReportHtmlTemplate.render(context, false);
+
+    assertThat(html)
+        .contains("Roof Deck (1)")
+        .contains("Curtain Wall (1)")
+        .contains("Chưa phân loại / Chung (1)");
+    int roofFindingPos = html.indexOf("Membrane Tear");
+    int curtainFindingPos = html.indexOf("Glass Chip");
+    int uncatFindingPos = html.indexOf("Unlinked Crack");
+    assertThat(roofFindingPos).isLessThan(curtainFindingPos);
+    assertThat(curtainFindingPos).isLessThan(uncatFindingPos);
+  }
 }

@@ -89,6 +89,9 @@ public class Evidence {
   @Column(name = "location_description", length = 1000)
   private String locationDescription;
 
+  @Column(name = "inspection_item", length = 300)
+  private String inspectionItem;
+
   @Column(name = "source_video_evidence_id")
   private UUID sourceVideoEvidenceId;
 
@@ -243,6 +246,14 @@ public class Evidence {
         locationDescription == null || locationDescription.isBlank()
             ? null
             : locationDescription.trim();
+  }
+
+  public String getInspectionItem() {
+    return inspectionItem;
+  }
+
+  public void setInspectionItem(String inspectionItem) {
+    this.inspectionItem = InspectionCategoryOrder.normalizeCategory(inspectionItem);
   }
 
   public UUID getId() {

@@ -755,12 +755,18 @@ public class InspectionDroneHubService {
 
   @Transactional
   public EvidenceResponse syncFlightVideo(UUID actorId, UUID inspectionId, UUID sessionId) {
-    return syncFlightVideo(actorId, inspectionId, sessionId, null);
+    return syncFlightVideo(actorId, inspectionId, sessionId, null, null);
   }
 
   @Transactional
   public EvidenceResponse syncFlightVideo(
       UUID actorId, UUID inspectionId, UUID sessionId, UUID flightId) {
+    return syncFlightVideo(actorId, inspectionId, sessionId, flightId, null);
+  }
+
+  @Transactional
+  public EvidenceResponse syncFlightVideo(
+      UUID actorId, UUID inspectionId, UUID sessionId, UUID flightId, String inspectionItem) {
     Scope scope = requireInspectorSession(actorId, inspectionId, sessionId);
     FieldSession session = scope.session();
     if (evidenceService == null) {
@@ -789,17 +795,32 @@ public class InspectionDroneHubService {
     UUID hubSlotId = flightId != null ? flightId : sessionId;
     SmartDroneHubPort.CapturedMedia recording = hub.missionRecording(inspectionId, hubSlotId);
     EvidenceResponse saved =
-        evidenceService.storeCapturedMedia(
-            actorId,
-            inspectionId,
-            sessionId,
-            recording.fileName(),
-            recording.contentType(),
-            recording.content(),
-            recording.capturedAt(),
-            recording.latitude(),
-            recording.longitude(),
-            recording.locationDescription());
+        inspectionItem == null
+            ? evidenceService.storeCapturedMedia(
+                actorId,
+                inspectionId,
+                sessionId,
+                recording.fileName(),
+                recording.contentType(),
+                recording.content(),
+                recording.capturedAt(),
+                recording.latitude(),
+                recording.longitude(),
+                recording.locationDescription())
+            : evidenceService.storeCapturedMedia(
+                actorId,
+                inspectionId,
+                sessionId,
+                recording.fileName(),
+                recording.contentType(),
+                recording.content(),
+                recording.capturedAt(),
+                recording.latitude(),
+                recording.longitude(),
+                recording.locationDescription(),
+                null,
+                null,
+                inspectionItem);
     session.recordFlightVideoEvidenceId(saved.id());
     sessions.saveAndFlush(session);
     if (targetFlight != null) {
@@ -811,12 +832,18 @@ public class InspectionDroneHubService {
 
   @Transactional
   public EvidenceResponse captureSnapshot(UUID actorId, UUID inspectionId, UUID sessionId) {
-    return captureSnapshot(actorId, inspectionId, sessionId, null);
+    return captureSnapshot(actorId, inspectionId, sessionId, null, null);
   }
 
   @Transactional
   public EvidenceResponse captureSnapshot(
       UUID actorId, UUID inspectionId, UUID sessionId, UUID flightId) {
+    return captureSnapshot(actorId, inspectionId, sessionId, flightId, null);
+  }
+
+  @Transactional
+  public EvidenceResponse captureSnapshot(
+      UUID actorId, UUID inspectionId, UUID sessionId, UUID flightId, String inspectionItem) {
     requireInspectorSession(actorId, inspectionId, sessionId);
     if (evidenceService == null) {
       throw failure(
@@ -826,17 +853,32 @@ public class InspectionDroneHubService {
     }
     UUID hubSlotId = flightId != null ? flightId : sessionId;
     SmartDroneHubPort.CapturedMedia snapshot = hub.captureSnapshot(inspectionId, hubSlotId);
-    return evidenceService.storeCapturedMedia(
-        actorId,
-        inspectionId,
-        sessionId,
-        snapshot.fileName(),
-        snapshot.contentType(),
-        snapshot.content(),
-        snapshot.capturedAt(),
-        snapshot.latitude(),
-        snapshot.longitude(),
-        snapshot.locationDescription());
+    return inspectionItem == null
+        ? evidenceService.storeCapturedMedia(
+            actorId,
+            inspectionId,
+            sessionId,
+            snapshot.fileName(),
+            snapshot.contentType(),
+            snapshot.content(),
+            snapshot.capturedAt(),
+            snapshot.latitude(),
+            snapshot.longitude(),
+            snapshot.locationDescription())
+        : evidenceService.storeCapturedMedia(
+            actorId,
+            inspectionId,
+            sessionId,
+            snapshot.fileName(),
+            snapshot.contentType(),
+            snapshot.content(),
+            snapshot.capturedAt(),
+            snapshot.latitude(),
+            snapshot.longitude(),
+            snapshot.locationDescription(),
+            null,
+            null,
+            inspectionItem);
   }
 
   private FieldSessionFlight resolveOrCreateFlight(
