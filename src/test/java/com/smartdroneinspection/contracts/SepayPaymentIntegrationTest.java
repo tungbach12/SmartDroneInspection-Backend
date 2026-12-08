@@ -62,6 +62,7 @@ import tools.jackson.databind.ObjectMapper;
 
 @SpringBootTest(
     properties = {
+      "app.payment.mock-enabled=true",
       "app.payment.sepay.enabled=true",
       "app.payment.sepay.api-key=test-sepay-api-key",
       "app.payment.sepay.account-number=0123456789",

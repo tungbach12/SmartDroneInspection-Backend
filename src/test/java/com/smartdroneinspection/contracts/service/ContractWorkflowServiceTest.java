@@ -239,6 +239,19 @@ class ContractWorkflowServiceTest {
   }
 
   @Test
+  void rejectsMockPaymentsByDefaultWithoutAccessingPaymentState() {
+    assertThatThrownBy(() -> service.mockConfirmDepositSepayPayment(customerId, UUID.randomUUID()))
+        .isInstanceOfSatisfying(
+            BusinessException.class,
+            failure -> assertThat(failure.status()).isEqualTo(HttpStatus.FORBIDDEN));
+    assertThatThrownBy(() -> service.mockConfirmSepayPayment(customerId, UUID.randomUUID()))
+        .isInstanceOfSatisfying(
+            BusinessException.class,
+            failure -> assertThat(failure.status()).isEqualTo(HttpStatus.FORBIDDEN));
+    verifyNoInteractions(requests, occurrences, events);
+  }
+
+  @Test
   void customerCreatesValidOneTimeRequestWithOneRequestedDate() {
     Asset asset = mock(Asset.class);
     when(asset.getId()).thenReturn(assetId);
