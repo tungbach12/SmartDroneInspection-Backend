@@ -78,6 +78,17 @@ public class FieldSessionFlight {
 
   protected FieldSessionFlight() {}
 
+  static FieldSessionFlight inMemoryTelemetryBuffer(UUID inspectionId) {
+    FieldSessionFlight buffer = new FieldSessionFlight();
+    buffer.inspectionId = inspectionId;
+    buffer.flightNumber = 1;
+    buffer.flightDate = LocalDate.now();
+    buffer.flightLabel = "Flight #1";
+    buffer.createdAt = Instant.now();
+    buffer.updatedAt = buffer.createdAt;
+    return buffer;
+  }
+
   public FieldSessionFlight(
       UUID fieldSessionId,
       UUID inspectionId,

@@ -35,12 +35,6 @@ public class ServiceRequestQuote {
   @Column(name = "first_occurrence_end_at", nullable = false)
   private Instant firstOccurrenceEndAt;
 
-  @Column(name = "inspector_id")
-  private UUID inspectorId;
-
-  @Column(name = "drone_id")
-  private UUID droneId;
-
   @Column(name = "price_per_occurrence_vnd", nullable = false, precision = 15, scale = 2)
   private BigDecimal pricePerOccurrenceVnd;
 
@@ -210,11 +204,11 @@ public class ServiceRequestQuote {
   }
 
   public UUID getInspectorId() {
-    return inspectorId;
+    return null;
   }
 
   public UUID getDroneId() {
-    return droneId;
+    return null;
   }
 
   public String getCurrency() {

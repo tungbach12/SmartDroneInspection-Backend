@@ -65,11 +65,17 @@ public class ReportAssetContextAccess implements ReportContextAccess {
 
   private String locationLabel(String raw) {
     if (raw == null || raw.isBlank()) return null;
-    try {
-      var node = objectMapper.readTree(raw).get("label");
-      return node == null || node.isNull() || node.asString().isBlank() ? null : node.asString();
-    } catch (JacksonException exception) {
-      return null;
+    String trimmed = raw.trim();
+    if (trimmed.startsWith("{")) {
+      try {
+        var node = objectMapper.readTree(trimmed).get("label");
+        return node == null || node.isNull() || node.asString().isBlank()
+            ? null
+            : node.asString().trim();
+      } catch (JacksonException exception) {
+        return trimmed;
+      }
     }
+    return trimmed;
   }
 }

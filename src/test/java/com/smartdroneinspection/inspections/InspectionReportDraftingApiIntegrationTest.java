@@ -252,7 +252,7 @@ class InspectionReportDraftingApiIntegrationTest {
         INSERT INTO field_sessions
           (id, inspection_id,
            status, started_at, ended_at, created_at, updated_at, row_version)
-        VALUES (?, ?, 'POSTPONED', '2026-10-12T10:00:00Z',
+        VALUES (?, ?, 'ABORTED', '2026-10-12T10:00:00Z',
                 '2026-10-12T10:30:00Z', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0)
         """,
         sessionId,
@@ -285,7 +285,7 @@ class InspectionReportDraftingApiIntegrationTest {
         .satisfies(
             session -> {
               assertThat(session.sessionId()).isEqualTo(sessionId.toString());
-              assertThat(session.status()).isEqualTo("POSTPONED");
+              assertThat(session.status()).isEqualTo("ABORTED");
               assertThat(session.startedAt()).isEqualTo("2026-10-12T10:00:00Z");
               assertThat(session.endedAt()).isEqualTo("2026-10-12T10:30:00Z");
               assertThat(session.assignedDroneId()).isNull();

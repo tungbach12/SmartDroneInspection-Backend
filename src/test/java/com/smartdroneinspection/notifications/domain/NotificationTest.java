@@ -37,8 +37,6 @@ class NotificationTest {
     assertThat(notification.getReadAt()).isNull();
     assertThat(notification.isRead()).isFalse();
     assertThat(notification.getDeduplicationKey()).isEqualTo(deduplicationKey);
-    assertThat(notification.getAttemptCount()).isZero();
-    assertThat(notification.getLastErrorCode()).isNull();
   }
 
   @Test

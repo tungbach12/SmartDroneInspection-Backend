@@ -9,12 +9,10 @@ import com.smartdroneinspection.users.api.dto.request.InspectorRegistrationReque
 import com.smartdroneinspection.users.api.dto.request.OrganizationRegistrationRequest;
 import com.smartdroneinspection.users.api.dto.response.OrganizationRegistrationResponse;
 import com.smartdroneinspection.users.api.dto.response.UserResponse;
-import com.smartdroneinspection.users.domain.ProspectiveCustomerRegistration;
 import com.smartdroneinspection.users.domain.User;
 import com.smartdroneinspection.users.domain.enums.UserRole;
 import com.smartdroneinspection.users.domain.enums.UserStatus;
 import com.smartdroneinspection.users.repository.InspectorProfileRepository;
-import com.smartdroneinspection.users.repository.ProspectiveCustomerRegistrationRepository;
 import com.smartdroneinspection.users.repository.UserRepository;
 import java.util.Locale;
 import org.springframework.http.HttpStatus;
@@ -27,7 +25,6 @@ public class OrganizationRegistrationService {
 
   private final UserRepository users;
   private final InspectorProfileRepository inspectorProfiles;
-  private final ProspectiveCustomerRegistrationRepository prospectiveRegistrations;
   private final org.springframework.context.ApplicationEventPublisher events;
   private final CustomerAirspacePolicy airspace;
   private final PasswordEncoder passwords;
@@ -41,7 +38,6 @@ public class OrganizationRegistrationService {
   public OrganizationRegistrationService(
       UserRepository users,
       InspectorProfileRepository inspectorProfiles,
-      ProspectiveCustomerRegistrationRepository prospectiveRegistrations,
       org.springframework.context.ApplicationEventPublisher events,
       CustomerAirspacePolicy airspace,
       PasswordEncoder passwords,
@@ -52,7 +48,6 @@ public class OrganizationRegistrationService {
       InspectorApplicationService inspectorApplications) {
     this.users = users;
     this.inspectorProfiles = inspectorProfiles;
-    this.prospectiveRegistrations = prospectiveRegistrations;
     this.events = events;
     this.airspace = airspace;
     this.passwords = passwords;
@@ -65,7 +60,6 @@ public class OrganizationRegistrationService {
 
   public OrganizationRegistrationService(
       UserRepository users,
-      ProspectiveCustomerRegistrationRepository prospectiveRegistrations,
       org.springframework.context.ApplicationEventPublisher events,
       CustomerAirspacePolicy airspace,
       PasswordEncoder passwords,
@@ -75,7 +69,6 @@ public class OrganizationRegistrationService {
     this(
         users,
         null,
-        prospectiveRegistrations,
         events,
         airspace,
         passwords,
@@ -117,32 +110,9 @@ public class OrganizationRegistrationService {
       }
     }
 
-    User rejectedProspect = null;
-    var existingUserOpt = users.findByNormalizedEmail(email);
-    if (existingUserOpt.isPresent()) {
-      User existingUser = existingUserOpt.get();
-      ProspectiveCustomerRegistration rejectedRegistration = null;
-      if (existingUser.roleValues().contains(UserRole.CUSTOMER.value())
-          && existingUser.getStatus() == UserStatus.DISABLED) {
-        rejectedRegistration =
-            prospectiveRegistrations
-                .findByUserId(existingUser.getId())
-                .filter(reg -> "REJECTED".equals(reg.getStatus()))
-                .orElse(null);
-      }
-      if (rejectedRegistration == null) {
-        throw new AuthException(
-            HttpStatus.CONFLICT, "EMAIL_ALREADY_EXISTS", "Email is already in use.");
-      }
-      rejectedProspect = existingUser;
-    }
-
-    if (prospectiveRegistrations.existsByOrganizationCodeIgnoreCaseAndStatus(
-        organizationCode, "PENDING")) {
+    if (users.findByNormalizedEmail(email).isPresent()) {
       throw new AuthException(
-          HttpStatus.CONFLICT,
-          "ORGANIZATION_CODE_ALREADY_EXISTS",
-          "Organization code is already reserved by a pending registration.");
+          HttpStatus.CONFLICT, "EMAIL_ALREADY_EXISTS", "Email is already in use.");
     }
     passwordPolicy.validate(request.password(), email, fullName);
     if (registrationOtp.isReady()) {
@@ -162,26 +132,17 @@ public class OrganizationRegistrationService {
     }
 
     String normalizedPhone = request.phoneNumber() != null ? request.phoneNumber().trim() : null;
-    User customer;
-    if (rejectedProspect != null) {
-      rejectedProspect.setFullName(fullName);
-      rejectedProspect.setPhoneNumber(normalizedPhone);
-      rejectedProspect.setPasswordHash(passwords.encode(request.password()));
-      rejectedProspect.approveAsCustomer();
-      customer = users.saveAndFlush(rejectedProspect);
-    } else {
-      customer =
-          new User(
-              email,
-              fullName,
-              normalizedPhone,
-              null,
-              passwords.encode(request.password()),
-              UserStatus.ACTIVE);
-      customer.setOtpVerified(true);
-      customer.addRole(UserRole.CUSTOMER);
-      customer = users.saveAndFlush(customer);
-    }
+    User customer =
+        new User(
+            email,
+            fullName,
+            normalizedPhone,
+            null,
+            passwords.encode(request.password()),
+            UserStatus.ACTIVE);
+    customer.setOtpVerified(true);
+    customer.addRole(UserRole.CUSTOMER);
+    customer = users.saveAndFlush(customer);
 
     if (firstAsset != null) {
       events.publishEvent(

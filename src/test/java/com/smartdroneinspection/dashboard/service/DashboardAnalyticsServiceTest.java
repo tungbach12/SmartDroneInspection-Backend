@@ -401,14 +401,6 @@ class DashboardAnalyticsServiceTest {
                         "model", "Mavic 3 [Specs]",
                         "status", "PENDING"));
               }
-              if (sql.contains("FROM prospective_customer_registrations")) {
-                return List.of(
-                    Map.of(
-                        "asset_name", "Site C",
-                        "asset_code", "AS-01",
-                        "airspace_classification", "CLEAR",
-                        "status", "PENDING"));
-              }
               if (sql.contains("FROM audit_events")) {
                 return List.of(
                     Map.of(

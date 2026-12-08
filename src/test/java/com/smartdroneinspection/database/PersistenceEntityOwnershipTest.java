@@ -67,10 +67,6 @@ class PersistenceEntityOwnershipTest {
             "com.smartdroneinspection.inspections.domain.FieldSession"),
         Arguments.of(
             "inspections",
-            "field_session_telemetry",
-            "com.smartdroneinspection.inspections.domain.FieldSessionTelemetry"),
-        Arguments.of(
-            "inspections",
             "field_session_flights",
             "com.smartdroneinspection.inspections.domain.FieldSessionFlight"),
         Arguments.of(
@@ -121,6 +117,10 @@ class PersistenceEntityOwnershipTest {
             "contracts",
             "service_request_assets",
             "com.smartdroneinspection.contracts.domain.ServiceRequestAsset"),
+        Arguments.of(
+            "contracts",
+            "service_request_deposits",
+            "com.smartdroneinspection.contracts.domain.ServiceRequestDeposit"),
         Arguments.of(
             "contracts",
             "service_request_quote_items",

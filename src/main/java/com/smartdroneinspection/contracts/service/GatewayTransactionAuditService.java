@@ -84,8 +84,8 @@ public class GatewayTransactionAuditService {
     String fromClause =
         """
          from gateway_inbound_transactions g
-         left join service_requests dep_req on dep_req.deposit_order_code = g.order_code
-         left join service_payments sp on sp.payos_order_code = g.order_code
+         left join service_request_deposits dep_req on dep_req.deposit_order_code = g.order_code
+         left join service_payments sp on sp.gateway_order_code = g.order_code
          left join service_request_occurrences occ on occ.id = sp.occurrence_id
         """;
 
@@ -116,7 +116,7 @@ public class GatewayTransactionAuditService {
             """
             select g.id, g.gateway, g.external_id, g.order_code, g.amount, g.account_number,
                    g.status, g.detail, g.received_at, g.updated_at,
-                   dep_req.id as matched_dep_request_id,
+                   dep_req.request_id as matched_dep_request_id,
                    occ.request_id as matched_occ_request_id,
                    occ.id as matched_occurrence_id
             """

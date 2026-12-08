@@ -8,7 +8,6 @@ import jakarta.persistence.Enumerated;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
-import jakarta.persistence.UniqueConstraint;
 import jakarta.persistence.Version;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -26,12 +25,7 @@ import org.hibernate.type.SqlTypes;
 
 /** An organization-scoped or Inspector-partner-owned airframe registered in the Drone inventory. */
 @Entity
-@Table(
-    name = "drones",
-    uniqueConstraints =
-        @UniqueConstraint(
-            name = "uq_drones_owner_customer_serial",
-            columnNames = {"owner_customer_id", "serial_number"}))
+@Table(name = "drones")
 public class Drone {
 
   @Id @GeneratedValue private UUID id;
@@ -64,9 +58,6 @@ public class Drone {
 
   @Column(name = "registration_number", length = 100)
   private String registrationNumber;
-
-  @Column(name = "registration_file_key", length = 1000)
-  private String registrationFileKey;
 
   @Column(name = "registration_expires_at")
   private Instant registrationExpiresAt;
@@ -141,7 +132,7 @@ public class Drone {
     this(
         ownerCustomerId, serialNumber, model, manufacturer, payloadMetadata, serviceability, notes);
     this.registrationNumber = registrationNumber;
-    this.registrationFileKey = registrationFileKey;
+    setRegistrationFileKey(registrationFileKey);
     this.registrationExpiresAt = registrationExpiresAt;
   }
 
@@ -190,7 +181,7 @@ public class Drone {
     this.model = model;
     this.manufacturer = manufacturer;
     this.registrationNumber = registrationNumber;
-    this.registrationFileKey = registrationFileKey;
+    setRegistrationFileKey(registrationFileKey);
     this.registrationExpiresAt = registrationExpiresAt;
     this.serviceability = DroneServiceability.ACTIVE;
     this.createdAt = Instant.now();
@@ -282,7 +273,24 @@ public class Drone {
   }
 
   public String getRegistrationFileKey() {
-    return registrationFileKey;
+    return documentFiles != null ? documentFiles.get("REGISTRATION") : null;
+  }
+
+  private void setRegistrationFileKey(String registrationFileKey) {
+    String normalized =
+        registrationFileKey != null && !registrationFileKey.isBlank()
+            ? registrationFileKey.trim()
+            : null;
+    if (normalized == null) {
+      if (this.documentFiles != null) {
+        this.documentFiles.remove("REGISTRATION");
+      }
+      return;
+    }
+    if (this.documentFiles == null) {
+      this.documentFiles = new HashMap<>();
+    }
+    this.documentFiles.put("REGISTRATION", normalized);
   }
 
   public Instant getRegistrationExpiresAt() {
@@ -298,7 +306,7 @@ public class Drone {
   public void updateRegistration(
       String registrationNumber, String registrationFileKey, Instant registrationExpiresAt) {
     this.registrationNumber = registrationNumber;
-    this.registrationFileKey = registrationFileKey;
+    setRegistrationFileKey(registrationFileKey);
     this.registrationExpiresAt = registrationExpiresAt;
     this.updatedAt = Instant.now();
   }
@@ -322,7 +330,13 @@ public class Drone {
     if (hasRtk && !this.features.contains("RTK_POSITIONING")) {
       this.features.add("RTK_POSITIONING");
     }
-    this.documentFiles = documentFiles != null ? new HashMap<>(documentFiles) : null;
+    String existingRegistration = getRegistrationFileKey();
+    Map<String, String> mergedDocs =
+        documentFiles != null ? new HashMap<>(documentFiles) : new HashMap<>();
+    if (existingRegistration != null && !existingRegistration.isBlank()) {
+      mergedDocs.putIfAbsent("REGISTRATION", existingRegistration);
+    }
+    this.documentFiles = mergedDocs.isEmpty() ? null : mergedDocs;
     this.imageFileKeys = imageFileKeys != null ? new ArrayList<>(imageFileKeys) : new ArrayList<>();
     this.updatedAt = Instant.now();
   }
@@ -412,7 +426,7 @@ public class Drone {
       this.manufacturer = manufacturer;
     }
     this.registrationNumber = registrationNumber;
-    this.registrationFileKey = registrationFileKey;
+    setRegistrationFileKey(registrationFileKey);
     this.registrationExpiresAt = registrationExpiresAt;
     this.updatedAt = Instant.now();
   }
@@ -433,11 +447,12 @@ public class Drone {
   /** Checks current serviceability and registration validity at the requested assignment time. */
   public boolean isEligibleForAssignment(Instant at) {
     Instant checkTime = at != null ? at : Instant.now();
+    String regFileKey = getRegistrationFileKey();
     return serviceability == DroneServiceability.ACTIVE
         && registrationNumber != null
         && !registrationNumber.isBlank()
-        && registrationFileKey != null
-        && !registrationFileKey.isBlank()
+        && regFileKey != null
+        && !regFileKey.isBlank()
         && registrationExpiresAt != null
         && registrationExpiresAt.isAfter(checkTime);
   }
@@ -445,10 +460,11 @@ public class Drone {
   /** True when registration evidence and expiry are present and current at the given instant. */
   public boolean hasCurrentRegistration(Instant at) {
     Instant checkTime = at != null ? at : Instant.now();
+    String regFileKey = getRegistrationFileKey();
     return registrationNumber != null
         && !registrationNumber.isBlank()
-        && registrationFileKey != null
-        && !registrationFileKey.isBlank()
+        && regFileKey != null
+        && !regFileKey.isBlank()
         && registrationExpiresAt != null
         && registrationExpiresAt.isAfter(checkTime);
   }

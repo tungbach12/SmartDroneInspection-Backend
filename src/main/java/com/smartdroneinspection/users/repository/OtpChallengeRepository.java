@@ -8,6 +8,7 @@ import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -29,4 +30,9 @@ public interface OtpChallengeRepository extends JpaRepository<OtpChallenge, UUID
   @Query("select c from OtpChallenge c where c.challengeHash = :hash and c.purpose = :purpose")
   Optional<OtpChallenge> findForUpdateByChallengeHashAndPurpose(
       @Param("hash") String hash, @Param("purpose") OtpChallengePurpose purpose);
+
+  @Modifying
+  @Query(
+      "delete from OtpChallenge c where c.expiresAt < :cutoff or (c.consumedAt is not null and c.consumedAt < :cutoff)")
+  int purgeStaleChallenges(@Param("cutoff") Instant cutoff);
 }

@@ -2,14 +2,16 @@ package com.smartdroneinspection.inspections.domain;
 
 import com.smartdroneinspection.inspections.api.dto.FieldSessionChecklistDto.ChecklistItemSnapshot;
 import com.smartdroneinspection.inspections.api.dto.FieldSessionChecklistDto.PreFlightConditions;
-import jakarta.persistence.CascadeType;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.FetchType;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.Id;
-import jakarta.persistence.OneToOne;
+import jakarta.persistence.JoinColumn;
+import jakarta.persistence.OneToMany;
+import jakarta.persistence.OrderBy;
 import jakarta.persistence.Table;
+import jakarta.persistence.Transient;
 import jakarta.persistence.Version;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -34,9 +36,6 @@ public class FieldSession {
   public static final String PLANNED = "PLANNED";
   public static final String IN_PROGRESS = "IN_PROGRESS";
   public static final String FIELD_COMPLETED = "FIELD_COMPLETED";
-
-  /** Deprecated: field sessions are aborted rather than postponed. */
-  @Deprecated public static final String POSTPONED = "POSTPONED";
 
   public static final String ABORTED = "ABORTED";
 
@@ -78,12 +77,13 @@ public class FieldSession {
   @Column(name = "post_flight_checklist_snapshot", columnDefinition = "jsonb", nullable = false)
   private List<ChecklistItemSnapshot> postFlightChecklistSnapshot = new ArrayList<>();
 
-  @OneToOne(
-      mappedBy = "fieldSession",
-      cascade = CascadeType.ALL,
-      orphanRemoval = true,
-      fetch = FetchType.EAGER)
-  private FieldSessionTelemetry telemetry;
+  @OneToMany(fetch = FetchType.EAGER)
+  @JoinColumn(name = "field_session_id", insertable = false, updatable = false)
+  @OrderBy("flightNumber ASC")
+  private List<FieldSessionFlight> flights = new ArrayList<>();
+
+  @Transient private FieldSessionFlight transientFlightReport;
+  @Transient private boolean transientCleared;
 
   @Column(name = "hung_notified_at")
   private Instant hungNotifiedAt;
@@ -286,6 +286,8 @@ public class FieldSession {
     ensureTelemetry()
         .recordReport(
             telemetrySource,
+            startedAt,
+            endedAt,
             durationSeconds,
             distanceFlownMeters,
             maxAltitudeMeters,
@@ -303,10 +305,9 @@ public class FieldSession {
   }
 
   public void clearFlightReport() {
-    if (this.telemetry != null) {
-      this.telemetry = null;
-      this.updatedAt = Instant.now();
-    }
+    this.transientFlightReport = null;
+    this.transientCleared = true;
+    this.updatedAt = Instant.now();
   }
 
   public void syncFlightReportFrom(FieldSessionFlight flight) {
@@ -314,59 +315,131 @@ public class FieldSession {
       clearFlightReport();
       return;
     }
-    ensureTelemetry().syncFromFlight(flight);
+    this.transientCleared = false;
+    this.transientFlightReport = flight;
     this.updatedAt = Instant.now();
   }
 
-  private FieldSessionTelemetry ensureTelemetry() {
-    if (this.telemetry == null) {
-      this.telemetry = new FieldSessionTelemetry(this);
+  private FieldSessionFlight ensureTelemetry() {
+    this.transientCleared = false;
+    if (this.transientFlightReport == null) {
+      FieldSessionFlight buffer = FieldSessionFlight.inMemoryTelemetryBuffer(inspectionId);
+      FieldSessionFlight existing = resolvePersistedTelemetryFlight();
+      if (existing != null) {
+        if (existing.hasPersistedReport()) {
+          buffer.recordReport(
+              existing.getTelemetrySource(),
+              existing.getStartedAt(),
+              existing.getEndedAt(),
+              existing.getFlightDurationSeconds(),
+              existing.getDistanceFlownMeters() != null
+                  ? existing.getDistanceFlownMeters().doubleValue()
+                  : null,
+              existing.getMaxAltitudeMeters() != null
+                  ? existing.getMaxAltitudeMeters().doubleValue()
+                  : null,
+              existing.getStartBatteryPercent(),
+              existing.getEndBatteryPercent(),
+              existing.getFlightFinalState(),
+              existing.getFlightReportNote(),
+              existing.getFlightTraceJson());
+        }
+        if (existing.getFlightVideoEvidenceId() != null) {
+          buffer.recordVideoEvidenceId(existing.getFlightVideoEvidenceId());
+        }
+      }
+      this.transientFlightReport = buffer;
     }
-    return this.telemetry;
+    return this.transientFlightReport;
+  }
+
+  private FieldSessionFlight resolveEffectiveTelemetryFlight() {
+    if (transientCleared) {
+      return null;
+    }
+    if (transientFlightReport != null) {
+      return transientFlightReport;
+    }
+    return resolvePersistedTelemetryFlight();
+  }
+
+  private FieldSessionFlight resolvePersistedTelemetryFlight() {
+    if (flights == null || flights.isEmpty()) {
+      return null;
+    }
+    FieldSessionFlight latestReported = null;
+    FieldSessionFlight latestVideo = null;
+    for (FieldSessionFlight flight : flights) {
+      if (flight == null) {
+        continue;
+      }
+      if (flight.hasPersistedReport()) {
+        latestReported = flight;
+      }
+      if (flight.getFlightVideoEvidenceId() != null) {
+        latestVideo = flight;
+      }
+    }
+    return latestReported != null ? latestReported : latestVideo;
   }
 
   public boolean hasPersistedFlightReport() {
-    return telemetry != null && telemetry.hasPersistedReport();
+    FieldSessionFlight source = resolveEffectiveTelemetryFlight();
+    return source != null && source.hasPersistedReport();
   }
 
   public String getTelemetrySource() {
-    return telemetry == null ? null : telemetry.getTelemetrySource();
+    FieldSessionFlight source = resolveEffectiveTelemetryFlight();
+    return source == null ? null : source.getTelemetrySource();
   }
 
   public Integer getFlightDurationSeconds() {
-    return telemetry == null ? null : telemetry.getFlightDurationSeconds();
+    FieldSessionFlight source = resolveEffectiveTelemetryFlight();
+    return source == null ? null : source.getFlightDurationSeconds();
   }
 
   public java.math.BigDecimal getDistanceFlownMeters() {
-    return telemetry == null ? null : telemetry.getDistanceFlownMeters();
+    FieldSessionFlight source = resolveEffectiveTelemetryFlight();
+    return source == null ? null : source.getDistanceFlownMeters();
   }
 
   public java.math.BigDecimal getMaxAltitudeMeters() {
-    return telemetry == null ? null : telemetry.getMaxAltitudeMeters();
+    FieldSessionFlight source = resolveEffectiveTelemetryFlight();
+    return source == null ? null : source.getMaxAltitudeMeters();
   }
 
   public Integer getStartBatteryPercent() {
-    return telemetry == null ? null : telemetry.getStartBatteryPercent();
+    FieldSessionFlight source = resolveEffectiveTelemetryFlight();
+    return source == null ? null : source.getStartBatteryPercent();
   }
 
   public Integer getEndBatteryPercent() {
-    return telemetry == null ? null : telemetry.getEndBatteryPercent();
+    FieldSessionFlight source = resolveEffectiveTelemetryFlight();
+    return source == null ? null : source.getEndBatteryPercent();
   }
 
   public String getFlightFinalState() {
-    return telemetry == null ? null : telemetry.getFlightFinalState();
+    FieldSessionFlight source = resolveEffectiveTelemetryFlight();
+    return source == null ? null : source.getFlightFinalState();
   }
 
   public String getFlightReportNote() {
-    return telemetry == null ? null : telemetry.getFlightReportNote();
+    FieldSessionFlight source = resolveEffectiveTelemetryFlight();
+    return source == null ? null : source.getFlightReportNote();
   }
 
   public String getFlightTraceJson() {
-    return telemetry == null ? null : telemetry.getFlightTraceJson();
+    FieldSessionFlight source = resolveEffectiveTelemetryFlight();
+    return source == null ? null : source.getFlightTraceJson();
   }
 
   public UUID getFlightVideoEvidenceId() {
-    return telemetry == null ? null : telemetry.getFlightVideoEvidenceId();
+    FieldSessionFlight source = resolveEffectiveTelemetryFlight();
+    if (source != null && source.getFlightVideoEvidenceId() != null) {
+      return source.getFlightVideoEvidenceId();
+    }
+    FieldSessionFlight persisted = transientCleared ? null : resolvePersistedTelemetryFlight();
+    return persisted == null ? null : persisted.getFlightVideoEvidenceId();
   }
 
   public Instant getCreatedAt() {

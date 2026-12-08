@@ -15,13 +15,11 @@ import com.smartdroneinspection.shared.api.CustomerRegistrationEvent;
 import com.smartdroneinspection.shared.exception.AuthException;
 import com.smartdroneinspection.users.api.dto.request.FirstAssetRegistrationRequest;
 import com.smartdroneinspection.users.api.dto.request.OrganizationRegistrationRequest;
-import com.smartdroneinspection.users.domain.ProspectiveCustomerRegistration;
 import com.smartdroneinspection.users.domain.User;
 import com.smartdroneinspection.users.domain.enums.LoginOtpChannel;
 import com.smartdroneinspection.users.domain.enums.UserRole;
 import com.smartdroneinspection.users.domain.enums.UserStatus;
 import com.smartdroneinspection.users.repository.OtpChallengeRepository;
-import com.smartdroneinspection.users.repository.ProspectiveCustomerRegistrationRepository;
 import com.smartdroneinspection.users.repository.UserRepository;
 import com.smartdroneinspection.users.service.LoginOtpDelivery;
 import com.smartdroneinspection.users.service.LoginOtpProperties;
@@ -41,7 +39,6 @@ import org.springframework.test.util.ReflectionTestUtils;
 class OrganizationRegistrationServiceTest {
 
   private UserRepository users;
-  private ProspectiveCustomerRegistrationRepository prospectiveRegistrations;
   private ApplicationEventPublisher events;
   private CustomerAirspacePolicy airspace;
   private PasswordEncoder passwords;
@@ -54,7 +51,6 @@ class OrganizationRegistrationServiceTest {
   @BeforeEach
   void setUp() {
     users = mock(UserRepository.class);
-    prospectiveRegistrations = mock(ProspectiveCustomerRegistrationRepository.class);
     events = mock(ApplicationEventPublisher.class);
     airspace = mock(CustomerAirspacePolicy.class);
     passwords = mock(PasswordEncoder.class);
@@ -66,55 +62,26 @@ class OrganizationRegistrationServiceTest {
 
     service =
         new OrganizationRegistrationService(
-            users,
-            prospectiveRegistrations,
-            events,
-            airspace,
-            passwords,
-            new PasswordPolicy(),
-            audit,
-            registrationOtp);
+            users, events, airspace, passwords, new PasswordPolicy(), audit, registrationOtp);
   }
 
   @Test
-  void rejectedProspectOrRestrictedZoneActivatesCustomerImmediatelyWithWarning() {
+  void restrictedZoneActivatesCustomerImmediatelyWithWarning() {
     String email = "prospect@company.test";
     UUID userId = UUID.randomUUID();
-    UUID regId = UUID.randomUUID();
-    UUID adminId = UUID.randomUUID();
 
-    User rejectedUser = new User(email, "Old Name", null, null, "old-hash", UserStatus.DISABLED);
-    rejectedUser.addRole(UserRole.CUSTOMER);
-    ReflectionTestUtils.setField(rejectedUser, "id", userId);
-
-    ProspectiveCustomerRegistration rejectedReg =
-        new ProspectiveCustomerRegistration(
-            userId,
-            "Old Org",
-            "OLD_ORG",
-            categoryId,
-            "OLD-01",
-            "Old Asset",
-            null,
-            "Old Location",
-            BigDecimal.valueOf(10.90),
-            BigDecimal.valueOf(106.70),
-            null,
-            null,
-            null,
-            "RESTRICTED_ZONE");
-    rejectedReg.reject(adminId, "Wrong coordinates");
-    ReflectionTestUtils.setField(rejectedReg, "id", regId);
-
-    when(users.findByNormalizedEmail(email)).thenReturn(Optional.of(rejectedUser));
-    when(prospectiveRegistrations.findByUserId(userId)).thenReturn(Optional.of(rejectedReg));
+    when(users.findByNormalizedEmail(email)).thenReturn(Optional.empty());
     when(airspace.evaluateCustomerOnboarding(BigDecimal.valueOf(10.95), BigDecimal.valueOf(106.75)))
         .thenReturn(
             new CustomerAirspaceEvaluation(
                 CustomerAirspaceStatus.RESTRICTED_ZONE, "Restricted airspace advisory warning"));
-    when(prospectiveRegistrations.existsByOrganizationCodeIgnoreCaseAndStatus("NEW_ORG", "PENDING"))
-        .thenReturn(false);
-    when(users.saveAndFlush(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
+    when(users.saveAndFlush(any(User.class)))
+        .thenAnswer(
+            inv -> {
+              User saved = inv.getArgument(0);
+              ReflectionTestUtils.setField(saved, "id", userId);
+              return saved;
+            });
 
     OrganizationRegistrationRequest request =
         new OrganizationRegistrationRequest(
@@ -140,8 +107,7 @@ class OrganizationRegistrationServiceTest {
     assertThat(response.registrationStatus()).isEqualTo("ACTIVE");
     assertThat(response.airspaceClassification()).isEqualTo("RESTRICTED_ZONE");
     assertThat(response.reviewMessage()).contains("Restricted airspace advisory warning");
-    assertThat(rejectedUser.getStatus()).isEqualTo(UserStatus.ACTIVE);
-    assertThat(rejectedUser.getFullName()).isEqualTo("Corrected Name");
+    assertThat(response.user().roles()).containsExactly("CUSTOMER");
     verify(events).publishEvent(any(CustomerRegistrationEvent.class));
     verify(audit)
         .record(
@@ -155,41 +121,20 @@ class OrganizationRegistrationServiceTest {
   }
 
   @Test
-  void rejectedProspectCanReRegisterIntoClearZoneAndBecomeActiveCustomer() {
+  void clearZoneActivatesCustomerImmediately() {
     String email = "clear@company.test";
     UUID userId = UUID.randomUUID();
-    UUID adminId = UUID.randomUUID();
 
-    User rejectedUser = new User(email, "Old Name", null, null, "old-hash", UserStatus.DISABLED);
-    rejectedUser.addRole(UserRole.CUSTOMER);
-    ReflectionTestUtils.setField(rejectedUser, "id", userId);
-
-    ProspectiveCustomerRegistration rejectedReg =
-        new ProspectiveCustomerRegistration(
-            userId,
-            "Old Org",
-            "OLD_ORG",
-            categoryId,
-            "OLD-01",
-            "Old Asset",
-            null,
-            "Old Location",
-            BigDecimal.valueOf(10.90),
-            BigDecimal.valueOf(106.70),
-            null,
-            null,
-            null,
-            "RESTRICTED_ZONE");
-    rejectedReg.reject(adminId, "Please choose clear zone");
-
-    when(users.findByNormalizedEmail(email)).thenReturn(Optional.of(rejectedUser));
-    when(prospectiveRegistrations.findByUserId(userId)).thenReturn(Optional.of(rejectedReg));
+    when(users.findByNormalizedEmail(email)).thenReturn(Optional.empty());
     when(airspace.evaluateCustomerOnboarding(BigDecimal.valueOf(10.55), BigDecimal.valueOf(106.85)))
         .thenReturn(new CustomerAirspaceEvaluation(CustomerAirspaceStatus.CLEAR_ZONE, "Clear"));
-    when(prospectiveRegistrations.existsByOrganizationCodeIgnoreCaseAndStatus(
-            "CLEAR_ORG", "PENDING"))
-        .thenReturn(false);
-    when(users.saveAndFlush(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
+    when(users.saveAndFlush(any(User.class)))
+        .thenAnswer(
+            inv -> {
+              User saved = inv.getArgument(0);
+              ReflectionTestUtils.setField(saved, "id", userId);
+              return saved;
+            });
 
     OrganizationRegistrationRequest request =
         new OrganizationRegistrationRequest(
@@ -213,44 +158,27 @@ class OrganizationRegistrationServiceTest {
     var response = service.register(request, "127.0.0.1", "agent", "corr-2");
 
     assertThat(response.registrationStatus()).isEqualTo("ACTIVE");
-    assertThat(rejectedUser.getStatus()).isEqualTo(UserStatus.ACTIVE);
-    assertThat(rejectedUser.roleValues()).containsExactly("CUSTOMER");
+    assertThat(response.airspaceClassification()).isEqualTo("CLEAR_ZONE");
+    assertThat(response.user().roles()).containsExactly("CUSTOMER");
     verify(events).publishEvent(any(CustomerRegistrationEvent.class));
   }
 
   @Test
-  void pendingProspectAndActiveUserStillRejectDuplicateEmail() {
-    String pendingEmail = "pending@company.test";
-    UUID pendingUserId = UUID.randomUUID();
-    User pendingUser =
-        new User(pendingEmail, "Pending Name", null, null, "hash", UserStatus.DISABLED);
-    pendingUser.addRole(UserRole.CUSTOMER);
-    ReflectionTestUtils.setField(pendingUser, "id", pendingUserId);
-    ProspectiveCustomerRegistration pendingReg =
-        new ProspectiveCustomerRegistration(
-            pendingUserId,
-            "Pend Org",
-            "PEND_ORG",
-            categoryId,
-            "P-01",
-            "Asset",
-            null,
-            "Loc",
-            BigDecimal.valueOf(10.90),
-            BigDecimal.valueOf(106.70),
-            null,
-            null,
-            null,
-            "RESTRICTED_ZONE");
+  void existingUserRejectsDuplicateEmail() {
+    String existingEmail = "existing@company.test";
+    UUID existingUserId = UUID.randomUUID();
+    User existingUser =
+        new User(existingEmail, "Existing Name", null, null, "hash", UserStatus.ACTIVE);
+    existingUser.addRole(UserRole.CUSTOMER);
+    ReflectionTestUtils.setField(existingUser, "id", existingUserId);
 
-    when(users.findByNormalizedEmail(pendingEmail)).thenReturn(Optional.of(pendingUser));
-    when(prospectiveRegistrations.findByUserId(pendingUserId)).thenReturn(Optional.of(pendingReg));
+    when(users.findByNormalizedEmail(existingEmail)).thenReturn(Optional.of(existingUser));
     when(airspace.evaluateCustomerOnboarding(any(), any()))
         .thenReturn(new CustomerAirspaceEvaluation(CustomerAirspaceStatus.CLEAR_ZONE, "Clear"));
 
     OrganizationRegistrationRequest req =
         new OrganizationRegistrationRequest(
-            pendingEmail,
+            existingEmail,
             "Name",
             "Org",
             "ORG_CODE",
@@ -273,7 +201,7 @@ class OrganizationRegistrationServiceTest {
   }
 
   @Test
-  void registrationOtpAllowsRejectedProspectEmailAndBlocksPending() {
+  void registrationOtpIssuesForFreshEmailAndBlocksExistingEmail() {
     OtpChallengeRepository challenges = mock(OtpChallengeRepository.class);
     LoginOtpProperties props = new LoginOtpProperties();
     props.setEnabled(true);
@@ -283,40 +211,15 @@ class OrganizationRegistrationServiceTest {
     LoginOtpDelivery delivery = mock(LoginOtpDelivery.class);
 
     RegistrationOtpService otpService =
-        new RegistrationOtpService(
-            challenges, users, Optional.of(prospectiveRegistrations), props, delivery);
+        new RegistrationOtpService(challenges, users, props, delivery);
 
-    String rejectedEmail = "rejected@company.test";
-    UUID rejectedId = UUID.randomUUID();
-    User rejectedUser =
-        new User(rejectedEmail, "Rejected", null, null, "hash", UserStatus.DISABLED);
-    rejectedUser.addRole(UserRole.CUSTOMER);
-    ReflectionTestUtils.setField(rejectedUser, "id", rejectedId);
-    ProspectiveCustomerRegistration rejectedReg =
-        new ProspectiveCustomerRegistration(
-            rejectedId,
-            "Org",
-            "ORG",
-            categoryId,
-            "A-1",
-            "Asset",
-            null,
-            "Loc",
-            BigDecimal.valueOf(10.9),
-            BigDecimal.valueOf(106.7),
-            null,
-            null,
-            null,
-            "RESTRICTED_ZONE");
-    rejectedReg.reject(UUID.randomUUID(), "Rejected");
-
-    when(users.findByNormalizedEmail(rejectedEmail)).thenReturn(Optional.of(rejectedUser));
-    when(prospectiveRegistrations.findByUserId(rejectedId)).thenReturn(Optional.of(rejectedReg));
+    String freshEmail = "fresh@company.test";
+    when(users.findByNormalizedEmail(freshEmail)).thenReturn(Optional.empty());
     when(challenges.countByPurposeAndDestinationAndCreatedAtAfter(any(), any(), any()))
         .thenReturn(0L);
     when(challenges.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
-    var otpResult = otpService.send(rejectedEmail, LoginOtpChannel.EMAIL, "127.0.0.1");
+    var otpResult = otpService.send(freshEmail, LoginOtpChannel.EMAIL, "127.0.0.1");
     assertThat(otpResult.challengeToken()).isNotBlank();
 
     String activeEmail = "active@company.test";

@@ -130,7 +130,9 @@ class AssetServiceTest {
     UpdateAssetRequest updateLabelOnly =
         new UpdateAssetRequest(null, null, "Updated District", null, null, null);
     var updated = service.update(actorId, assetId, updateLabelOnly);
-    assertThat(updated.locationText()).contains("10.55").contains("106.6519");
+    assertThat(updated.locationText()).isEqualTo("Updated District");
+    assertThat(updated.latitude()).isEqualByComparingTo("10.55");
+    assertThat(updated.longitude()).isEqualByComparingTo("106.6519");
   }
 
   @Test

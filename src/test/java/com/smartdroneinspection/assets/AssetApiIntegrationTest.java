@@ -75,7 +75,7 @@ class AssetApiIntegrationTest {
 
     String persistedLocation =
         jdbcTemplate.queryForObject(
-            "SELECT location->>'label' FROM assets WHERE owner_customer_id = ? AND asset_code = ?",
+            "SELECT location_label FROM assets WHERE owner_customer_id = ? AND asset_code = ?",
             String.class,
             fixture.clientId(),
             "BR-01");

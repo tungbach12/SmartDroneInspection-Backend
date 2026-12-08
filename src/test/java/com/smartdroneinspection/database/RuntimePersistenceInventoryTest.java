@@ -34,14 +34,12 @@ class RuntimePersistenceInventoryTest {
           "inspection_flight_permits",
           "reinspection_defect_verifications",
           "notifications",
-          "prospective_customer_registrations",
           "drone_registration_applications",
           "users",
           "inspector_flight_logs",
           "inspector_reliability_events",
           "field_sessions",
           "field_session_flights",
-          "field_session_telemetry",
           "evidence",
           "evidence_upload_sessions",
           "findings",
@@ -53,6 +51,7 @@ class RuntimePersistenceInventoryTest {
           "inspector_applications",
           "otp_challenges",
           "service_requests",
+          "service_request_deposits",
           "service_request_assets",
           "service_request_messages",
           "service_request_message_attachments",
@@ -85,7 +84,6 @@ class RuntimePersistenceInventoryTest {
           "drones",
           "drone_document_configs",
           "drone_feature_configs",
-          "prospective_customer_registrations",
           "drone_registration_applications",
           "asset_categories",
           "checklist_templates",
@@ -97,7 +95,6 @@ class RuntimePersistenceInventoryTest {
           "reinspection_defect_verifications",
           "field_sessions",
           "field_session_flights",
-          "field_session_telemetry",
           "evidence",
           "evidence_upload_sessions",
           "findings",
@@ -108,6 +105,7 @@ class RuntimePersistenceInventoryTest {
           "notifications",
           "platform_ai_settings",
           "service_requests",
+          "service_request_deposits",
           "service_request_assets",
           "service_request_messages",
           "service_request_message_attachments",
@@ -169,8 +167,8 @@ class RuntimePersistenceInventoryTest {
             .stream()
             .collect(Collectors.toSet());
 
-    assertThat(TARGET_APPLICATION_TABLES).hasSize(58);
-    assertThat(RUNTIME_ENTITY_TABLES).hasSize(57);
+    assertThat(TARGET_APPLICATION_TABLES).hasSize(57);
+    assertThat(RUNTIME_ENTITY_TABLES).hasSize(56);
     assertThat(actualApplicationTables)
         .containsExactlyInAnyOrderElementsOf(TARGET_APPLICATION_TABLES);
     assertThat(normalized(mappedTableNames()))

@@ -28,8 +28,8 @@ public class HistoricalFindingCase {
   @Column(name = "source_inspection_id")
   private UUID sourceInspectionId;
 
-  @Column(name = "organization_id")
-  private UUID organizationId;
+  @Column(name = "owner_customer_id")
+  private UUID ownerCustomerId;
 
   @Column(name = "asset_id")
   private UUID assetId;
@@ -72,8 +72,12 @@ public class HistoricalFindingCase {
     return sourceInspectionId;
   }
 
+  public UUID getOwnerCustomerId() {
+    return ownerCustomerId;
+  }
+
   public UUID getOrganizationId() {
-    return organizationId;
+    return ownerCustomerId;
   }
 
   public UUID getAssetId() {

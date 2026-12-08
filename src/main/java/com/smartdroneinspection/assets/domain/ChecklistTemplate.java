@@ -28,15 +28,6 @@ public class ChecklistTemplate {
   @Column(name = "label_vi", length = 300)
   private String labelVi;
 
-  @Column(length = 1000)
-  private String details;
-
-  @Column(name = "details_vi", length = 1000)
-  private String detailsVi;
-
-  @Column(name = "reference_threshold", length = 120)
-  private String referenceThreshold;
-
   @Column(name = "safety_critical", nullable = false)
   private boolean safetyCritical;
 
@@ -87,9 +78,6 @@ public class ChecklistTemplate {
     this.category = normalizeCategory(category);
     this.label = label.trim();
     this.labelVi = trimToNull(labelVi);
-    this.details = trimToNull(details);
-    this.detailsVi = trimToNull(detailsVi);
-    this.referenceThreshold = trimToNull(referenceThreshold);
     this.safetyCritical = safetyCritical;
     this.sortOrder = sortOrder;
     this.active = active;
@@ -119,15 +107,15 @@ public class ChecklistTemplate {
   }
 
   public String getDetails() {
-    return details;
+    return null;
   }
 
   public String getDetailsVi() {
-    return detailsVi;
+    return null;
   }
 
   public String getReferenceThreshold() {
-    return referenceThreshold;
+    return null;
   }
 
   public boolean isSafetyCritical() {
@@ -182,15 +170,6 @@ public class ChecklistTemplate {
     }
     if (newLabelVi != null) {
       this.labelVi = trimToNull(newLabelVi);
-    }
-    if (newDetails != null) {
-      this.details = trimToNull(newDetails);
-    }
-    if (newDetailsVi != null) {
-      this.detailsVi = trimToNull(newDetailsVi);
-    }
-    if (newReferenceThreshold != null) {
-      this.referenceThreshold = trimToNull(newReferenceThreshold);
     }
     if (newSafetyCritical != null) {
       this.safetyCritical = newSafetyCritical;

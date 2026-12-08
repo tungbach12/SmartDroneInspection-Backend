@@ -45,16 +45,27 @@ public interface ServiceRequestRepository extends JpaRepository<ServiceRequest, 
 
   Optional<ServiceRequest> findByIdAndOwnerCustomerId(UUID id, UUID ownerCustomerId);
 
-  Optional<ServiceRequest> findByDepositOrderCode(Long depositOrderCode);
+  @Query(
+      "select request from ServiceRequest request join request.deposit d where d.depositOrderCode = :depositOrderCode")
+  Optional<ServiceRequest> findByDepositOrderCode(@Param("depositOrderCode") Long depositOrderCode);
 
+  @Query(
+      "select request from ServiceRequest request join request.deposit d "
+          + "where request.ownerCustomerId = :ownerCustomerId and d.depositStatus = :depositStatus "
+          + "order by d.depositConfirmedAt desc")
   List<ServiceRequest> findByOwnerCustomerIdAndDepositStatusOrderByDepositConfirmedAtDesc(
-      UUID ownerCustomerId, ServiceRequest.DepositStatus depositStatus);
+      @Param("ownerCustomerId") UUID ownerCustomerId,
+      @Param("depositStatus") ServiceRequest.DepositStatus depositStatus);
 
+  @Query(
+      "select request from ServiceRequest request join request.deposit d "
+          + "where d.depositStatus = :depositStatus order by d.depositConfirmedAt desc")
   List<ServiceRequest> findByDepositStatusOrderByDepositConfirmedAtDesc(
-      ServiceRequest.DepositStatus depositStatus);
+      @Param("depositStatus") ServiceRequest.DepositStatus depositStatus);
 
   @Lock(LockModeType.PESSIMISTIC_WRITE)
-  @Query("select request from ServiceRequest request where request.depositOrderCode = :orderCode")
+  @Query(
+      "select request from ServiceRequest request join request.deposit d where d.depositOrderCode = :orderCode")
   Optional<ServiceRequest> findWithLockByDepositOrderCode(@Param("orderCode") Long orderCode);
 
   @Lock(LockModeType.PESSIMISTIC_WRITE)

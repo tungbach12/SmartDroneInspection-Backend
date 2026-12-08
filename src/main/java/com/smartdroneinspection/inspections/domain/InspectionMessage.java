@@ -8,6 +8,7 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.Id;
 import jakarta.persistence.OneToMany;
 import jakarta.persistence.Table;
+import jakarta.persistence.Transient;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -29,8 +30,7 @@ public class InspectionMessage {
   @Column(nullable = false, length = 4000)
   private String body;
 
-  @Column(name = "has_attachments", nullable = false)
-  private boolean hasAttachments;
+  @Transient private boolean pendingAttachments;
 
   @Column(name = "read_at")
   private Instant readAt;
@@ -61,7 +61,7 @@ public class InspectionMessage {
     this.inspectionId = inspectionId;
     this.authorUserId = authorUserId;
     this.body = normalizedBody;
-    this.hasAttachments = hasAttachments;
+    this.pendingAttachments = hasAttachments;
   }
 
   public InspectionMessageAttachment addAttachment(
@@ -74,7 +74,7 @@ public class InspectionMessage {
         new InspectionMessageAttachment(
             this, fileName, contentType, sizeBytes, checksumSha256, objectKey);
     attachments.add(attachment);
-    this.hasAttachments = true;
+    this.pendingAttachments = true;
     return attachment;
   }
 
@@ -95,7 +95,7 @@ public class InspectionMessage {
   }
 
   public boolean isHasAttachments() {
-    return hasAttachments;
+    return !attachments.isEmpty() || pendingAttachments;
   }
 
   public Instant getReadAt() {

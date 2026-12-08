@@ -823,9 +823,11 @@ public class InspectionDroneHubService {
                 inspectionItem);
     session.recordFlightVideoEvidenceId(saved.id());
     sessions.saveAndFlush(session);
-    if (targetFlight != null) {
-      targetFlight.recordVideoEvidenceId(saved.id());
-      flights.saveAndFlush(targetFlight);
+    if (flights != null) {
+      FieldSessionFlight videoTarget =
+          targetFlight != null ? targetFlight : resolveOrCreateFlight(session, null, null, null);
+      videoTarget.recordVideoEvidenceId(saved.id());
+      flights.saveAndFlush(videoTarget);
     }
     return saved;
   }

@@ -10,11 +10,8 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.time.Instant;
-import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
-import java.util.stream.Collectors;
 
 @Entity
 @Table(name = "users")
@@ -68,8 +65,9 @@ public class User {
   @Column(name = "updated_at", nullable = false)
   private Instant updatedAt;
 
-  @Column(name = "roles", nullable = false, length = 255)
-  private String roles = "";
+  @Enumerated(EnumType.STRING)
+  @Column(name = "role", length = 32)
+  private UserRole role;
 
   protected User() {}
 
@@ -174,40 +172,36 @@ public class User {
     this.updatedAt = Instant.now();
   }
 
+  public UserRole getRole() {
+    return role;
+  }
+
   public void addRole(UserRole role) {
     if (role == null) {
       return;
     }
-    List<UserRole> next = new ArrayList<>(parsedRoles());
-    if (!next.contains(role)) {
-      next.add(role);
+    if (this.role != null && this.role != role) {
+      throw new IllegalArgumentException(
+          "User already has role " + this.role + "; use replaceRoles to assign a new role.");
     }
-    this.roles = serializeRoles(next);
+    this.role = role;
   }
 
   public void replaceRoles(List<UserRole> nextRoles) {
-    this.roles =
-        serializeRoles(nextRoles == null ? List.of() : nextRoles.stream().distinct().toList());
+    if (nextRoles == null) {
+      this.role = null;
+      return;
+    }
+    List<UserRole> distinct =
+        nextRoles.stream().filter(java.util.Objects::nonNull).distinct().toList();
+    if (distinct.size() > 1) {
+      throw new IllegalArgumentException("Exactly one role is allowed per user.");
+    }
+    this.role = distinct.isEmpty() ? null : distinct.getFirst();
   }
 
   public List<String> roleValues() {
-    return parsedRoles().stream().map(UserRole::value).distinct().toList();
-  }
-
-  private List<UserRole> parsedRoles() {
-    if (roles == null || roles.isBlank()) {
-      return List.of();
-    }
-    return Arrays.stream(roles.split(","))
-        .map(String::trim)
-        .filter(value -> !value.isEmpty())
-        .map(UserRole::fromName)
-        .distinct()
-        .toList();
-  }
-
-  private static String serializeRoles(List<UserRole> values) {
-    return values.stream().map(UserRole::name).collect(Collectors.joining(","));
+    return role == null ? List.of() : List.of(role.value());
   }
 
   public void recordSuccessfulLogin(String ip) {

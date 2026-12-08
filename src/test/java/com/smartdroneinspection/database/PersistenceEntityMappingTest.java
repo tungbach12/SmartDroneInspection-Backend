@@ -8,13 +8,14 @@ import com.smartdroneinspection.assets.domain.AssetCategory;
 import com.smartdroneinspection.assets.domain.AssetDocument;
 import com.smartdroneinspection.assets.domain.Drone;
 import com.smartdroneinspection.contracts.domain.GatewayInboundTransaction;
+import com.smartdroneinspection.contracts.domain.ServiceRequest;
 import com.smartdroneinspection.contracts.domain.ServiceRequestAsset;
+import com.smartdroneinspection.contracts.domain.ServiceRequestDeposit;
 import com.smartdroneinspection.contracts.domain.ServiceRequestQuoteItem;
 import com.smartdroneinspection.inspections.domain.Evidence;
 import com.smartdroneinspection.inspections.domain.EvidenceUploadSession;
 import com.smartdroneinspection.inspections.domain.FieldSession;
 import com.smartdroneinspection.inspections.domain.FieldSessionFlight;
-import com.smartdroneinspection.inspections.domain.FieldSessionTelemetry;
 import com.smartdroneinspection.inspections.domain.Finding;
 import com.smartdroneinspection.inspections.domain.FlightAirspaceViolation;
 import com.smartdroneinspection.inspections.domain.Inspection;
@@ -47,7 +48,9 @@ class PersistenceEntityMappingTest {
           AssetDocument.class,
           Drone.class,
           GatewayInboundTransaction.class,
+          ServiceRequest.class,
           ServiceRequestAsset.class,
+          ServiceRequestDeposit.class,
           ServiceRequestQuoteItem.class,
           FlightAirspaceViolation.class,
           Inspection.class,
@@ -55,7 +58,6 @@ class PersistenceEntityMappingTest {
           InspectorReliabilityEvent.class,
           FieldSession.class,
           FieldSessionFlight.class,
-          FieldSessionTelemetry.class,
           InspectorRating.class,
           RatingCriterionConfig.class,
           Evidence.class,

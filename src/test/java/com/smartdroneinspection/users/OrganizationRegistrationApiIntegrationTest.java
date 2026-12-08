@@ -12,7 +12,6 @@ import com.smartdroneinspection.assets.domain.AssetCategory;
 import com.smartdroneinspection.assets.repository.AssetCategoryRepository;
 import com.smartdroneinspection.assets.repository.AssetRepository;
 import com.smartdroneinspection.users.domain.User;
-import com.smartdroneinspection.users.repository.ProspectiveCustomerRegistrationRepository;
 import com.smartdroneinspection.users.repository.UserRepository;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -36,7 +35,6 @@ class OrganizationRegistrationApiIntegrationTest {
 
   @Autowired WebApplicationContext webApplicationContext;
   @Autowired UserRepository users;
-  @Autowired ProspectiveCustomerRegistrationRepository prospectiveRegistrations;
   @Autowired AssetCategoryRepository categories;
   @Autowired AssetRepository assets;
   @Autowired JdbcTemplate jdbcTemplate;
@@ -144,9 +142,6 @@ class OrganizationRegistrationApiIntegrationTest {
 
     User customer = users.findByNormalizedEmail(User.normalizeEmail(email)).orElseThrow();
     assertThat(customer.getStatus().name()).isEqualTo("ACTIVE");
-    assertThat(
-            prospectiveRegistrations.existsByOrganizationCodeIgnoreCaseAndStatus(code, "PENDING"))
-        .isFalse();
   }
 
   @Test

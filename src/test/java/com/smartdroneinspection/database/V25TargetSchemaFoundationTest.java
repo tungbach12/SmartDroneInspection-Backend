@@ -25,7 +25,7 @@ class V25TargetSchemaFoundationTest {
   void createsTheTargetColumnContractAcrossAllTargetTables() {
     Map<String, Set<String>> targetColumns =
         Map.ofEntries(
-            Map.entry("users", Set.of("normalized_email", "full_name", "auth_version", "roles")),
+            Map.entry("users", Set.of("normalized_email", "full_name", "auth_version", "role")),
             Map.entry(
                 "inspector_profiles",
                 Set.of(
@@ -74,7 +74,6 @@ class V25TargetSchemaFoundationTest {
                     "model",
                     "serviceability",
                     "registration_number",
-                    "registration_file_key",
                     "registration_expires_at")),
             Map.entry("asset_categories", Set.of("code", "name", "active")),
             Map.entry(
@@ -82,7 +81,8 @@ class V25TargetSchemaFoundationTest {
             Map.entry("inspection_items", Set.of("category_id", "label", "sort_order", "active")),
             Map.entry(
                 "assets",
-                Set.of("asset_code", "category_id", "location", "inspection_items", "status")),
+                Set.of(
+                    "asset_code", "category_id", "location_label", "inspection_items", "status")),
             Map.entry(
                 "asset_documents",
                 Set.of("asset_id", "document_type", "object_key", "checksum_sha256")),
@@ -108,12 +108,13 @@ class V25TargetSchemaFoundationTest {
                     "pre_flight_checklist_note",
                     "outcome_notes")),
             Map.entry(
-                "field_session_telemetry",
+                "service_request_deposits",
                 Set.of(
-                    "field_session_id",
-                    "telemetry_source",
-                    "flight_duration_seconds",
-                    "flight_trace_json")),
+                    "request_id",
+                    "deposit_rate",
+                    "deposit_status",
+                    "deposit_amount",
+                    "deposit_order_code")),
             Map.entry(
                 "evidence",
                 Set.of(
@@ -170,7 +171,7 @@ class V25TargetSchemaFoundationTest {
                 Set.of("occurrence_id", "total_price", "commission_rate", "report_accepted_at")),
             Map.entry(
                 "service_payments",
-                Set.of("occurrence_id", "payment_status", "payos_order_code", "payment_method")),
+                Set.of("occurrence_id", "payment_status", "gateway_order_code", "payment_method")),
             Map.entry(
                 "inspector_payouts",
                 Set.of(
@@ -306,7 +307,7 @@ class V25TargetSchemaFoundationTest {
   void keepsV24RoleConstraintAndProviderColumnsRetired() {
     String roleCheck =
         jdbcTemplate.queryForObject(
-            "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'ck_users_roles'",
+            "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'ck_users_role'",
             String.class);
     Set<String> userColumns =
         jdbcTemplate
