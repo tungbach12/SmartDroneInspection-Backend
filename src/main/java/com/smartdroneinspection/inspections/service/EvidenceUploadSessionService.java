@@ -127,6 +127,8 @@ public class EvidenceUploadSessionService {
         request.locationDescription() == null || request.locationDescription().isBlank()
             ? null
             : request.locationDescription().trim();
+    String normalizedInspectionItem =
+        EvidenceService.validateAndNormalizeInspectionItem(request.inspectionItem());
 
     EvidenceUploadSession session =
         new EvidenceUploadSession(
@@ -144,6 +146,7 @@ public class EvidenceUploadSessionService {
             request.latitude(),
             request.longitude(),
             normalizedLocation,
+            normalizedInspectionItem,
             expiresAt,
             now);
     EvidenceUploadSession saved = sessions.saveAndFlush(session);
@@ -336,6 +339,7 @@ public class EvidenceUploadSessionService {
             session.getLongitude(),
             session.getLocationDescription(),
             Instant.now());
+    record.setInspectionItem(session.getInspectionItem());
     record.markVideoPending(session.getRawObjectKey(), session.getDeclaredSizeBytes());
     Evidence savedEvidence = evidence.saveAndFlush(record);
 
@@ -500,7 +504,8 @@ public class EvidenceUploadSessionService {
         session.getExpiresAt(),
         session.getCreatedAt(),
         session.getUpdatedAt(),
-        session.getCompletedAt());
+        session.getCompletedAt(),
+        session.getInspectionItem());
   }
 
   private record StoredPartRecord(int partNumber, String etag, long sizeBytes) {}

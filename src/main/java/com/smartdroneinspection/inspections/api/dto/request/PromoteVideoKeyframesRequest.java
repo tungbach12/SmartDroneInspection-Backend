@@ -11,7 +11,18 @@ public record PromoteVideoKeyframesRequest(List<KeyframeSelection> keyframes) {
       String fileName,
       String locationDescription,
       String imageBase64,
-      List<DetectionPayload> detections) {}
+      List<DetectionPayload> detections,
+      String inspectionItem) {
+
+    public KeyframeSelection(
+        double timestampSeconds,
+        String fileName,
+        String locationDescription,
+        String imageBase64,
+        List<DetectionPayload> detections) {
+      this(timestampSeconds, fileName, locationDescription, imageBase64, detections, null);
+    }
+  }
 
   public record DetectionPayload(
       String modelName, String predictedLabel, BigDecimal confidence, String boundingBox) {}

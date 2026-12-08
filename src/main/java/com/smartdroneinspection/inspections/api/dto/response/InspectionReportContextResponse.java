@@ -18,11 +18,38 @@ public record InspectionReportContextResponse(
     List<FieldSessionContext> fieldSessions,
     String reviewerQualificationDisclosure,
     Instant findingsConfirmedAt,
-    List<FieldSessionFlightResponse> flights) {
+    List<FieldSessionFlightResponse> flights,
+    List<String> inspectionItems) {
 
   public InspectionReportContextResponse {
     fieldSessions = fieldSessions == null ? List.of() : List.copyOf(fieldSessions);
     flights = flights == null ? List.of() : List.copyOf(flights);
+    inspectionItems = inspectionItems == null ? List.of() : List.copyOf(inspectionItems);
+  }
+
+  public InspectionReportContextResponse(
+      String organizationName,
+      String assetCode,
+      String assetName,
+      String assetLocation,
+      String assetCategory,
+      DroneContext assignedDrone,
+      List<FieldSessionContext> fieldSessions,
+      String reviewerQualificationDisclosure,
+      Instant findingsConfirmedAt,
+      List<FieldSessionFlightResponse> flights) {
+    this(
+        organizationName,
+        assetCode,
+        assetName,
+        assetLocation,
+        assetCategory,
+        assignedDrone,
+        fieldSessions,
+        reviewerQualificationDisclosure,
+        findingsConfirmedAt,
+        flights,
+        List.of());
   }
 
   public InspectionReportContextResponse(
@@ -45,6 +72,7 @@ public record InspectionReportContextResponse(
         fieldSessions,
         reviewerQualificationDisclosure,
         findingsConfirmedAt,
+        List.of(),
         List.of());
   }
 

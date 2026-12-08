@@ -159,7 +159,8 @@ class FullDatabaseSchemaMigrationTest {
             "uq_assets_owner_customer_asset_code",
             "ix_notifications_recipient_status",
             "ix_assets_owner_customer",
-            "ix_drones_owner_customer");
+            "ix_drones_owner_customer",
+            "idx_evidence_inspection_item");
     assertThat(constraints).contains("assets_owner_customer_id_fkey");
   }
 
@@ -173,7 +174,9 @@ class FullDatabaseSchemaMigrationTest {
             "1", "2", "3", "4", "60", "61", "62", "63", "64", "65", "66", "67", "68", "69", "70",
             "71", "72", "73", "74", "75", "76", "77", "78", "79", "80", "81", "82", "83", "84",
             "85", "86", "87", "88", "89", "90", "91", "92", "93", "94", "95", "96", "97", "98",
-            "99", "100");
+            "99", "100", "101");
+    assertColumns("evidence", "inspection_item");
+    assertColumns("evidence_upload_sessions", "inspection_item");
     assertColumns("inspection_items", "default_unit_price_vnd");
 
     assertColumns(

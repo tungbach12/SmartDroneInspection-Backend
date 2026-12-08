@@ -290,7 +290,8 @@ class ReportDraftClientTest {
                     "MEDIUM",
                     "Surface spalling observed. Inspector's current note: abscission. Reference EN 1504-9 advises define repair; a comparable case recorded published.",
                     "F-1",
-                    "0.83")),
+                    "0.83",
+                    "Curtain Wall")),
             context().evidence(),
             context().candidates(),
             context().fieldSessions(),
@@ -300,6 +301,7 @@ class ReportDraftClientTest {
 
     assertThat(requestBody.get())
         .contains("Highlands Building")
+        .contains("Category: Curtain Wall")
         .contains("Code: F-1")
         .contains("AI confidence: 83%")
         .doesNotContain("Inspector's current note: abscission")

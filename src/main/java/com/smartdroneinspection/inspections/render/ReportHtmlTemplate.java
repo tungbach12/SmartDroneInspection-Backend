@@ -1,7 +1,12 @@
 package com.smartdroneinspection.inspections.render;
 
+import com.smartdroneinspection.inspections.domain.InspectionCategoryOrder;
 import com.smartdroneinspection.inspections.spi.ReportRenderPort;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * Builds the delivered report document.
@@ -149,6 +154,16 @@ public final class ReportHtmlTemplate {
       return;
     }
     java.util.Set<String> findingEvidenceIds = collectFindingEvidenceKeys(context);
+    List<String> canonicalItems =
+        context.reportContext() != null ? context.reportContext().inspectionItems() : List.of();
+    List<ReportRenderPort.EvidenceView> sortedEvidence = new ArrayList<>(context.evidence());
+    sortedEvidence.sort(
+        InspectionCategoryOrder.comparator(
+            canonicalItems, ReportRenderPort.EvidenceView::inspectionItem));
+    List<CategoryGroup<ReportRenderPort.EvidenceView>> groupedEvidence =
+        groupByCategory(
+            sortedEvidence, canonicalItems, ReportRenderPort.EvidenceView::inspectionItem);
+
     body.append("<table class=\"grid\">")
         .append("<thead><tr><th>")
         .append(text(context, "Category"))
@@ -159,32 +174,39 @@ public final class ReportHtmlTemplate {
         .append("</th><th>")
         .append(text(context, "Location"))
         .append("</th></tr></thead><tbody>");
-    for (ReportRenderPort.EvidenceView item : context.evidence()) {
-      String categoryLabel;
-      if (isVideoMedia(item.contentType())) {
-        categoryLabel = text(context, "Flight Video");
-      } else if (findingEvidenceIds.contains(item.id())
-          || findingEvidenceIds.contains(item.fileName())) {
-        categoryLabel = text(context, "Defect Evidence");
-      } else {
-        categoryLabel = text(context, "Clear / Reference Capture");
+    for (CategoryGroup<ReportRenderPort.EvidenceView> group : groupedEvidence) {
+      body.append("<tr class=\"cat-group\"><td colspan=\"4\">")
+          .append(escape(categoryDisplayLabel(context, group.label())))
+          .append(" (")
+          .append(group.items().size())
+          .append(")</td></tr>");
+      for (ReportRenderPort.EvidenceView item : group.items()) {
+        String categoryLabel;
+        if (isVideoMedia(item.contentType())) {
+          categoryLabel = text(context, "Flight Video");
+        } else if (findingEvidenceIds.contains(item.id())
+            || findingEvidenceIds.contains(item.fileName())) {
+          categoryLabel = text(context, "Defect Evidence");
+        } else {
+          categoryLabel = text(context, "Clear / Reference Capture");
+        }
+        StringBuilder fileCell = new StringBuilder(escape(item.fileName()));
+        if (item.sourceVideoFileName() != null) {
+          fileCell
+              .append("<div style=\"color:#475569;font-size:8pt;\">")
+              .append(escape(formatVideoTrace(context, item)))
+              .append("</div>");
+        }
+        body.append("<tr><td>")
+            .append(escape(categoryLabel))
+            .append("</td><td>")
+            .append(fileCell)
+            .append("</td><td>")
+            .append(escape(orNotSupplied(item.captureTime(), context)))
+            .append("</td><td>")
+            .append(escape(formatLocationWithGps(item, context)))
+            .append("</td></tr>");
       }
-      StringBuilder fileCell = new StringBuilder(escape(item.fileName()));
-      if (item.sourceVideoFileName() != null) {
-        fileCell
-            .append("<div style=\"color:#475569;font-size:8pt;\">")
-            .append(escape(formatVideoTrace(context, item)))
-            .append("</div>");
-      }
-      body.append("<tr><td>")
-          .append(escape(categoryLabel))
-          .append("</td><td>")
-          .append(fileCell)
-          .append("</td><td>")
-          .append(escape(orNotSupplied(item.captureTime(), context)))
-          .append("</td><td>")
-          .append(escape(formatLocationWithGps(item, context)))
-          .append("</td></tr>");
     }
     body.append("</tbody></table>");
   }
@@ -198,97 +220,114 @@ public final class ReportHtmlTemplate {
           .append("</p>");
       return;
     }
-    for (ReportRenderPort.FindingView finding : context.findings()) {
-      body.append("<div class=\"finding\">")
-          .append("<table class=\"finding-head\"><tr>")
-          .append("<td class=\"finding-id\">")
-          .append(escape(finding.id()))
-          .append("</td>")
-          .append("<td class=\"finding-sev sev-")
-          .append(severityClass(finding.severity()))
-          .append("\">")
-          .append(escape(finding.severity()))
-          .append("</td>")
-          .append("<td class=\"finding-dec\">")
-          .append(escape(finding.decision()))
-          .append("</td>")
-          .append("</tr></table>")
-          .append("<table>");
-      row(body, context, "Defect", finding.defectLabel());
-      row(body, context, "Note", finding.technicalNotes());
-      row(
-          body,
-          context,
-          "Decision",
-          finding.decision() + " at " + orNotSupplied(finding.decidedAt(), context));
+    List<String> canonicalItems =
+        context.reportContext() != null ? context.reportContext().inspectionItems() : List.of();
+    List<ReportRenderPort.FindingView> sortedFindings = new ArrayList<>(context.findings());
+    sortedFindings.sort(
+        InspectionCategoryOrder.comparator(
+            canonicalItems, ReportRenderPort.FindingView::inspectionItem));
+    List<CategoryGroup<ReportRenderPort.FindingView>> groupedFindings =
+        groupByCategory(
+            sortedFindings, canonicalItems, ReportRenderPort.FindingView::inspectionItem);
 
-      ReportRenderPort.EvidenceView attachedEvidence = null;
-      if (finding.evidenceId() != null) {
-        attachedEvidence =
-            context.evidence().stream()
-                .filter(ev -> finding.evidenceId().equals(ev.id()))
-                .findFirst()
-                .orElse(null);
-      }
+    for (CategoryGroup<ReportRenderPort.FindingView> group : groupedFindings) {
+      body.append("<h3>")
+          .append(escape(categoryDisplayLabel(context, group.label())))
+          .append(" (")
+          .append(group.items().size())
+          .append(")</h3>");
+      for (ReportRenderPort.FindingView finding : group.items()) {
+        body.append("<div class=\"finding\">")
+            .append("<table class=\"finding-head\"><tr>")
+            .append("<td class=\"finding-id\">")
+            .append(escape(finding.id()))
+            .append("</td>")
+            .append("<td class=\"finding-sev sev-")
+            .append(severityClass(finding.severity()))
+            .append("\">")
+            .append(escape(finding.severity()))
+            .append("</td>")
+            .append("<td class=\"finding-dec\">")
+            .append(escape(finding.decision()))
+            .append("</td>")
+            .append("</tr></table>")
+            .append("<table>");
+        row(body, context, "Defect", finding.defectLabel());
+        row(body, context, "Note", finding.technicalNotes());
+        row(
+            body,
+            context,
+            "Decision",
+            finding.decision() + " at " + orNotSupplied(finding.decidedAt(), context));
 
-      if (attachedEvidence != null) {
-        body.append("<tr><th>")
-            .append(text(context, "Evidence"))
-            .append("</th><td>")
-            .append(escape(attachedEvidence.fileName()))
-            .append(" (")
-            .append(escape(attachedEvidence.id()))
-            .append(")");
-        if (attachedEvidence.sourceVideoFileName() != null) {
-          body.append(" — ").append(escape(formatVideoTrace(context, attachedEvidence)));
+        ReportRenderPort.EvidenceView attachedEvidence = null;
+        if (finding.evidenceId() != null) {
+          attachedEvidence =
+              context.evidence().stream()
+                  .filter(ev -> finding.evidenceId().equals(ev.id()))
+                  .findFirst()
+                  .orElse(null);
         }
-        body.append("</td></tr>");
-      } else if (finding.evidenceId() != null) {
-        body.append("<tr><th>")
-            .append(text(context, "Evidence"))
-            .append("</th><td>")
-            .append(
-                escape(
-                    finding.evidenceFileName() == null
-                        ? finding.evidenceId()
-                        : finding.evidenceFileName()))
-            .append(" (")
-            .append(escape(finding.evidenceId()))
-            .append(")</td></tr>");
-      }
-      body.append("</table>");
 
-      if (attachedEvidence != null
-          && isRenderableImage(attachedEvidence.contentType())
-          && attachedEvidence.content() != null
-          && attachedEvidence.content().length > 0) {
-        body.append("<div class=\"plate\" style=\"margin-top: 6pt;\">")
-            .append("<div class=\"plate-img\"><img src=\"data:")
-            .append(escape(attachedEvidence.contentType()))
-            .append(";base64,")
-            .append(java.util.Base64.getEncoder().encodeToString(attachedEvidence.content()))
-            .append("\" alt=\"")
-            .append(escape(attachedEvidence.fileName()))
-            .append("\"/></div>")
-            .append("<div class=\"plate-cap\"><b>")
-            .append(text(context, "Defect evidence photograph:"))
-            .append("</b> ")
-            .append(escape(attachedEvidence.fileName()))
-            .append(" · ")
-            .append(escape(attachedEvidence.id()));
-        if (attachedEvidence.sourceVideoFileName() != null) {
-          body.append(" · ").append(escape(formatVideoTrace(context, attachedEvidence)));
+        if (attachedEvidence != null) {
+          body.append("<tr><th>")
+              .append(text(context, "Evidence"))
+              .append("</th><td>")
+              .append(escape(attachedEvidence.fileName()))
+              .append(" (")
+              .append(escape(attachedEvidence.id()))
+              .append(")");
+          if (attachedEvidence.sourceVideoFileName() != null) {
+            body.append(" — ").append(escape(formatVideoTrace(context, attachedEvidence)));
+          }
+          body.append("</td></tr>");
+        } else if (finding.evidenceId() != null) {
+          body.append("<tr><th>")
+              .append(text(context, "Evidence"))
+              .append("</th><td>")
+              .append(
+                  escape(
+                      finding.evidenceFileName() == null
+                          ? finding.evidenceId()
+                          : finding.evidenceFileName()))
+              .append(" (")
+              .append(escape(finding.evidenceId()))
+              .append(")</td></tr>");
         }
-        String coords = formatGpsCoords(attachedEvidence);
-        if (coords != null) {
-          body.append(" · GPS: ").append(escape(coords));
+        body.append("</table>");
+
+        if (attachedEvidence != null
+            && isRenderableImage(attachedEvidence.contentType())
+            && attachedEvidence.content() != null
+            && attachedEvidence.content().length > 0) {
+          body.append("<div class=\"plate\" style=\"margin-top: 6pt;\">")
+              .append("<div class=\"plate-img\"><img src=\"data:")
+              .append(escape(attachedEvidence.contentType()))
+              .append(";base64,")
+              .append(java.util.Base64.getEncoder().encodeToString(attachedEvidence.content()))
+              .append("\" alt=\"")
+              .append(escape(attachedEvidence.fileName()))
+              .append("\"/></div>")
+              .append("<div class=\"plate-cap\"><b>")
+              .append(text(context, "Defect evidence photograph:"))
+              .append("</b> ")
+              .append(escape(attachedEvidence.fileName()))
+              .append(" · ")
+              .append(escape(attachedEvidence.id()));
+          if (attachedEvidence.sourceVideoFileName() != null) {
+            body.append(" · ").append(escape(formatVideoTrace(context, attachedEvidence)));
+          }
+          String coords = formatGpsCoords(attachedEvidence);
+          if (coords != null) {
+            body.append(" · GPS: ").append(escape(coords));
+          }
+          if (attachedEvidence.captureTime() != null && !attachedEvidence.captureTime().isBlank()) {
+            body.append(" · ").append(escape(attachedEvidence.captureTime()));
+          }
+          body.append("</div></div>");
         }
-        if (attachedEvidence.captureTime() != null && !attachedEvidence.captureTime().isBlank()) {
-          body.append(" · ").append(escape(attachedEvidence.captureTime()));
-        }
-        body.append("</div></div>");
+        body.append("</div>");
       }
-      body.append("</div>");
     }
   }
 
@@ -308,13 +347,21 @@ public final class ReportHtmlTemplate {
         .append("</p>");
 
     java.util.Set<String> findingEvidenceIds = collectFindingEvidenceKeys(context);
+    List<String> canonicalItems =
+        context.reportContext() != null ? context.reportContext().inspectionItems() : List.of();
+    List<ReportRenderPort.EvidenceView> sortedEvidence = new ArrayList<>(context.evidence());
+    sortedEvidence.sort(
+        InspectionCategoryOrder.comparator(
+            canonicalItems, ReportRenderPort.EvidenceView::inspectionItem));
 
     java.util.List<ReportRenderPort.EvidenceView> videoCaptures =
-        context.evidence().stream().filter(item -> isVideoMedia(item.contentType())).toList();
+        sortedEvidence.stream().filter(item -> isVideoMedia(item.contentType())).toList();
 
     if (!videoCaptures.isEmpty()) {
       body.append("<h3>").append(text(context, "Flight video captures")).append("</h3>");
       body.append("<table class=\"grid\"><thead><tr><th>")
+          .append(text(context, "Inspection category"))
+          .append("</th><th>")
           .append(text(context, "File"))
           .append("</th><th>")
           .append(text(context, "Capture time"))
@@ -323,6 +370,8 @@ public final class ReportHtmlTemplate {
           .append("</th></tr></thead><tbody>");
       for (ReportRenderPort.EvidenceView video : videoCaptures) {
         body.append("<tr><td>")
+            .append(escape(categoryDisplayLabel(context, video.inspectionItem())))
+            .append("</td><td>")
             .append(escape(video.fileName()))
             .append("</td><td>")
             .append(escape(orNotSupplied(video.captureTime(), context)))
@@ -334,7 +383,7 @@ public final class ReportHtmlTemplate {
     }
 
     java.util.List<ReportRenderPort.EvidenceView> clearReferenceCaptures =
-        context.evidence().stream()
+        sortedEvidence.stream()
             .filter(item -> !isVideoMedia(item.contentType()))
             .filter(
                 item ->
@@ -355,6 +404,8 @@ public final class ReportHtmlTemplate {
                   "clean captures recorded with zero defects (full plates omitted from PDF for clarity)."))
           .append("</p>");
       body.append("<table class=\"grid\"><thead><tr><th>")
+          .append(text(context, "Inspection category"))
+          .append("</th><th>")
           .append(text(context, "File"))
           .append("</th><th>")
           .append(text(context, "Capture time"))
@@ -363,6 +414,8 @@ public final class ReportHtmlTemplate {
           .append("</th></tr></thead><tbody>");
       for (ReportRenderPort.EvidenceView item : clearReferenceCaptures) {
         body.append("<tr><td>")
+            .append(escape(categoryDisplayLabel(context, item.inspectionItem())))
+            .append("</td><td>")
             .append(escape(item.fileName()))
             .append("</td><td>")
             .append(escape(orNotSupplied(item.captureTime(), context)))
@@ -635,6 +688,8 @@ public final class ReportHtmlTemplate {
           "Bằng chứng liên quan đến các phát hiện đã xác nhận được trình bày tại mục 6. Danh mục bằng chứng và bối cảnh kiểm tra đã ghi nhận nằm ở mục 4 và 5.";
       case "Additional survey photographs" -> "Ảnh khảo sát bổ sung";
       case "Category" -> "Phân loại";
+      case "Inspection category" -> "Hạng mục kiểm tra";
+      case "Uncategorized / General" -> "Chưa phân loại / Chung";
       case "Defect Evidence" -> "Bằng chứng khuyết tật";
       case "Flight Video" -> "Video chuyến bay";
       case "Clear / Reference Capture" -> "Ảnh đối chiếu (Không có khuyết tật)";
@@ -679,6 +734,57 @@ public final class ReportHtmlTemplate {
       case "of" -> "trên";
       default -> english;
     };
+  }
+
+  private record CategoryGroup<T>(String label, List<T> items) {}
+
+  private static <T> List<CategoryGroup<T>> groupByCategory(
+      List<T> sortedItems,
+      List<String> canonicalItems,
+      java.util.function.Function<T, String> extractor) {
+    Map<String, CategoryGroup<T>> grouped = new LinkedHashMap<>();
+    for (T item : sortedItems) {
+      String normalized = InspectionCategoryOrder.normalizeCategory(extractor.apply(item));
+      String lookupKey =
+          normalized != null
+              ? normalized.toLowerCase(Locale.ROOT)
+              : InspectionCategoryOrder.UNCATEGORIZED_SENTINEL;
+      String displayLabel = resolveCanonicalDisplayLabel(normalized, canonicalItems);
+      grouped
+          .computeIfAbsent(
+              lookupKey,
+              unused ->
+                  new CategoryGroup<>(
+                      displayLabel != null
+                          ? displayLabel
+                          : InspectionCategoryOrder.UNCATEGORIZED_SENTINEL,
+                      new ArrayList<>()))
+          .items()
+          .add(item);
+    }
+    return new ArrayList<>(grouped.values());
+  }
+
+  private static String resolveCanonicalDisplayLabel(
+      String normalized, List<String> canonicalItems) {
+    if (normalized == null) {
+      return null;
+    }
+    if (canonicalItems != null) {
+      for (String candidate : canonicalItems) {
+        String cleanCandidate = InspectionCategoryOrder.normalizeCategory(candidate);
+        if (cleanCandidate != null && cleanCandidate.equalsIgnoreCase(normalized)) {
+          return cleanCandidate;
+        }
+      }
+    }
+    return normalized;
+  }
+
+  private static String categoryDisplayLabel(
+      ReportRenderPort.RenderContext context, String rawCategory) {
+    String normalized = InspectionCategoryOrder.normalizeCategory(rawCategory);
+    return normalized != null ? normalized : text(context, "Uncategorized / General");
   }
 
   private static boolean isRenderableImage(String contentType) {
@@ -790,6 +896,9 @@ public final class ReportHtmlTemplate {
           padding: 4pt 6pt; font-size: 8.5pt; text-align: left; color: #334155;
         }
         .grid td { border: 0.5pt solid #cbd5e1; padding: 4pt 6pt; font-size: 8.5pt; }
+        .cat-group td {
+          background: #e2e8f0; color: #0f172a; font-weight: bold; font-size: 8.5pt;
+        }
         .finding { margin: 0 0 12pt 0; page-break-inside: avoid; }
         .finding-head td { padding: 0; }
         .finding-id { font-size: 9.5pt; font-weight: bold; color: #0f172a; padding-bottom: 3pt; }

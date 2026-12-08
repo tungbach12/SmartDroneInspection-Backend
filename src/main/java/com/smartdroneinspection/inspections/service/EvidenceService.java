@@ -7,6 +7,7 @@ import com.smartdroneinspection.inspections.api.dto.response.EvidenceResponse;
 import com.smartdroneinspection.inspections.domain.Evidence;
 import com.smartdroneinspection.inspections.domain.FieldSession;
 import com.smartdroneinspection.inspections.domain.Inspection;
+import com.smartdroneinspection.inspections.domain.InspectionCategoryOrder;
 import com.smartdroneinspection.inspections.domain.InspectionReport;
 import com.smartdroneinspection.inspections.domain.enums.EvidenceProcessingStatus;
 import com.smartdroneinspection.inspections.domain.enums.InspectionStatus;
@@ -172,6 +173,32 @@ public class EvidenceService {
       BigDecimal longitude,
       UUID sourceVideoEvidenceId,
       Double sourceTimestampSeconds) {
+    return upload(
+        actorId,
+        inspectionId,
+        fieldSessionId,
+        file,
+        captureTime,
+        latitude,
+        longitude,
+        sourceVideoEvidenceId,
+        sourceTimestampSeconds,
+        null,
+        null);
+  }
+
+  public EvidenceResponse upload(
+      UUID actorId,
+      UUID inspectionId,
+      UUID fieldSessionId,
+      MultipartFile file,
+      Instant captureTime,
+      BigDecimal latitude,
+      BigDecimal longitude,
+      UUID sourceVideoEvidenceId,
+      Double sourceTimestampSeconds,
+      String locationDescription,
+      String inspectionItem) {
     if (file == null || file.isEmpty()) {
       throw new BusinessException(
           HttpStatus.BAD_REQUEST, "EVIDENCE_INVALID", "The uploaded file is empty");
@@ -205,9 +232,10 @@ public class EvidenceService {
         captureTime,
         latitude,
         longitude,
-        null,
+        locationDescription,
         sourceVideoEvidenceId,
-        sourceTimestampSeconds);
+        sourceTimestampSeconds,
+        inspectionItem);
   }
 
   @Transactional
@@ -234,6 +262,7 @@ public class EvidenceService {
         longitude,
         locationDescription,
         null,
+        null,
         null);
   }
 
@@ -251,9 +280,41 @@ public class EvidenceService {
       String locationDescription,
       UUID sourceVideoEvidenceId,
       Double sourceTimestampSeconds) {
+    return storeCapturedMedia(
+        actorId,
+        inspectionId,
+        fieldSessionId,
+        rawFileName,
+        rawContentType,
+        content,
+        captureTime,
+        latitude,
+        longitude,
+        locationDescription,
+        sourceVideoEvidenceId,
+        sourceTimestampSeconds,
+        null);
+  }
+
+  @Transactional
+  public EvidenceResponse storeCapturedMedia(
+      UUID actorId,
+      UUID inspectionId,
+      UUID fieldSessionId,
+      String rawFileName,
+      String rawContentType,
+      byte[] content,
+      Instant captureTime,
+      BigDecimal latitude,
+      BigDecimal longitude,
+      String locationDescription,
+      UUID sourceVideoEvidenceId,
+      Double sourceTimestampSeconds,
+      String inspectionItem) {
 
     Inspection inspection = requireAssignedInspection(actorId, inspectionId);
     requireEvidenceEditable(inspectionId, inspection);
+    String resolvedInspectionItem = validateAndNormalizeInspectionItem(inspectionItem);
     if (sourceTimestampSeconds != null
         && (Double.isNaN(sourceTimestampSeconds)
             || Double.isInfinite(sourceTimestampSeconds)
@@ -292,6 +353,9 @@ public class EvidenceService {
       if (latitude == null && longitude == null && sourceVideo.getLatitude() != null) {
         latitude = sourceVideo.getLatitude();
         longitude = sourceVideo.getLongitude();
+      }
+      if (resolvedInspectionItem == null && sourceVideo.getInspectionItem() != null) {
+        resolvedInspectionItem = sourceVideo.getInspectionItem();
       }
     }
     if (fieldSessionId != null) {
@@ -426,6 +490,7 @@ public class EvidenceService {
             longitude,
             normalizedLocation,
             Instant.now());
+    record.setInspectionItem(resolvedInspectionItem);
     if (sourceVideoEvidenceId != null) {
       record.linkVideoSource(sourceVideoEvidenceId, sourceTimestampSeconds);
     }
@@ -513,6 +578,68 @@ public class EvidenceService {
       syncFindingsConfirmationAfterEvidenceEdit(inspection);
     }
     return toResponse(record);
+  }
+
+  @Transactional
+  public EvidenceResponse updateInspectionItem(
+      UUID actorId, UUID inspectionId, UUID evidenceId, String inspectionItem) {
+    Inspection inspection = requireAssignedInspection(actorId, inspectionId);
+    requireEvidenceEditable(inspectionId, inspection);
+    Evidence record =
+        evidence
+            .findByIdAndInspectionId(evidenceId, inspectionId)
+            .orElseThrow(this::inspectionNotFound);
+    String normalized = validateAndNormalizeInspectionItem(inspectionItem);
+    if (!java.util.Objects.equals(record.getInspectionItem(), normalized)) {
+      record.setInspectionItem(normalized);
+      evidence.saveAndFlush(record);
+      syncFindingsConfirmationAfterEvidenceEdit(inspection);
+    }
+    return toResponse(record);
+  }
+
+  @Transactional
+  public List<EvidenceResponse> bulkUpdateInspectionItem(
+      UUID actorId, UUID inspectionId, List<UUID> evidenceIds, String inspectionItem) {
+    Inspection inspection = requireAssignedInspection(actorId, inspectionId);
+    requireEvidenceEditable(inspectionId, inspection);
+    String normalized = validateAndNormalizeInspectionItem(inspectionItem);
+    if (evidenceIds == null || evidenceIds.isEmpty()) {
+      return List.of();
+    }
+    Set<UUID> idSet = new HashSet<>(evidenceIds);
+    List<Evidence> targets =
+        evidence.findByInspectionIdAndIsDeletedFalseOrderByCreatedAtAsc(inspectionId).stream()
+            .filter(item -> idSet.contains(item.getId()))
+            .toList();
+    if (targets.isEmpty()) {
+      return List.of();
+    }
+    boolean changed = false;
+    for (Evidence target : targets) {
+      if (!java.util.Objects.equals(target.getInspectionItem(), normalized)) {
+        target.setInspectionItem(normalized);
+        changed = true;
+      }
+    }
+    List<Evidence> saved = changed ? evidence.saveAllAndFlush(targets) : targets;
+    if (changed) {
+      syncFindingsConfirmationAfterEvidenceEdit(inspection);
+    }
+    return saved.stream().map(this::toResponse).toList();
+  }
+
+  static String validateAndNormalizeInspectionItem(String raw) {
+    String normalized = InspectionCategoryOrder.normalizeCategory(raw);
+    if (normalized != null && normalized.length() > InspectionCategoryOrder.MAX_CATEGORY_LENGTH) {
+      throw new BusinessException(
+          HttpStatus.BAD_REQUEST,
+          "EVIDENCE_INVALID",
+          "Inspection item category must not exceed "
+              + InspectionCategoryOrder.MAX_CATEGORY_LENGTH
+              + " characters");
+    }
+    return normalized;
   }
 
   /**
@@ -668,12 +795,25 @@ public class EvidenceService {
       String search,
       int page,
       int pageSize) {
+    return query(actorId, inspectionId, status, mediaType, search, null, page, pageSize);
+  }
+
+  @Transactional(readOnly = true)
+  public EvidencePageResponse query(
+      UUID actorId,
+      UUID inspectionId,
+      EvidenceStatusFilter status,
+      EvidenceMediaTypeFilter mediaType,
+      String search,
+      String inspectionItem,
+      int page,
+      int pageSize) {
     requireInspectionInScope(actorId, inspectionId);
     int safePage = Math.max(page, 1);
     int safePageSize = clampEvidencePageSize(pageSize);
     Page<Evidence> result =
         evidence.findAll(
-            evidenceFilter(inspectionId, status, mediaType, search),
+            evidenceFilter(inspectionId, status, mediaType, search, inspectionItem),
             PageRequest.of(safePage - 1, safePageSize, EVIDENCE_ORDER));
     EvidenceRepository.EvidenceSummary summary = evidence.summarizeInspectionEvidence(inspectionId);
     Instant latestCreatedAt = summary != null ? summary.getLatestCreatedAt() : null;
@@ -694,7 +834,8 @@ public class EvidenceService {
       UUID inspectionId,
       EvidenceStatusFilter status,
       EvidenceMediaTypeFilter mediaType,
-      String search) {
+      String search,
+      String inspectionItem) {
     return (root, query, builder) -> {
       var predicates = new java.util.ArrayList<Predicate>();
       predicates.add(builder.equal(root.get("inspectionId"), inspectionId));
@@ -713,12 +854,25 @@ public class EvidenceService {
         }
         case ALL -> {}
       }
+      if (InspectionCategoryOrder.isUncategorizedFilter(inspectionItem)) {
+        predicates.add(builder.isNull(root.get("inspectionItem")));
+      } else {
+        String normalizedCategory = InspectionCategoryOrder.normalizeCategory(inspectionItem);
+        if (normalizedCategory != null) {
+          predicates.add(
+              builder.equal(
+                  builder.lower(root.<String>get("inspectionItem")),
+                  normalizedCategory.toLowerCase(Locale.ROOT)));
+        }
+      }
       if (search != null && !search.isBlank()) {
         String term = "%" + escapeLike(search.trim().toLowerCase(Locale.ROOT)) + "%";
         predicates.add(
             builder.or(
                 builder.like(builder.lower(root.<String>get("fileName")), term, LIKE_ESCAPE),
-                builder.like(contentType, term, LIKE_ESCAPE)));
+                builder.like(contentType, term, LIKE_ESCAPE),
+                builder.like(
+                    builder.lower(root.<String>get("inspectionItem")), term, LIKE_ESCAPE)));
       }
       return builder.and(predicates.toArray(Predicate[]::new));
     };
@@ -1090,7 +1244,8 @@ public class EvidenceService {
         record.getDurationSeconds(),
         record.getProcessedAt(),
         record.getSourceVideoEvidenceId(),
-        record.getSourceTimestampSeconds());
+        record.getSourceTimestampSeconds(),
+        record.getInspectionItem());
   }
 
   void copyStoredObjectToFile(Evidence record, java.nio.file.Path destination) throws IOException {

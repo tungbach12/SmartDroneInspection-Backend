@@ -9,9 +9,10 @@ Create or update documentation only when the user explicitly requests it. Consul
 ## Commands
 
 - `docker compose up -d` - start postgres + MinIO (required before run/tests)
-- `./mvnw verify` (`.\mvnw.cmd verify` on Windows) - Spotless check + tests + JaCoCo 80% gate + Modulith boundary check
+- `./mvnw test "-Dtest=..."` (`.\mvnw.cmd test "-Dtest=..."` on Windows) - preferred check for commits (edited unit tests) and scoped PRs (affected tests + `FullDatabaseSchemaMigrationTest,ModulithArchitectureTest` when applicable) to limit local RAM pressure from Testcontainers
+- `./mvnw verify` (`.\mvnw.cmd verify` on Windows) - full Spotless + all tests + JaCoCo 80% gate + Modulith check (run only when changing `shared/`, auth/security, core schema, or before release milestones; avoid running concurrently with frontend/mobile test suites)
 - `./mvnw spring-boot:run` - run API; Swagger UI at `/swagger-ui.html`, OpenAPI at `/v3/api-docs`
-- `mvn spotless:apply` - auto-fix formatting (Google Java Format)
+- `./mvnw spotless:apply` (`.\mvnw.cmd spotless:apply` on Windows) - auto-fix formatting (Google Java Format)
 
 ## Structure
 

@@ -5,6 +5,7 @@ import com.smartdroneinspection.inspections.api.dto.EvidenceStatusFilter;
 import com.smartdroneinspection.inspections.api.dto.request.AnalyzeVideoRequest;
 import com.smartdroneinspection.inspections.api.dto.request.BeginEvidenceUploadRequest;
 import com.smartdroneinspection.inspections.api.dto.request.BulkRetireEvidenceRequest;
+import com.smartdroneinspection.inspections.api.dto.request.BulkUpdateEvidenceCategoryRequest;
 import com.smartdroneinspection.inspections.api.dto.request.ConfirmFindingsRequest;
 import com.smartdroneinspection.inspections.api.dto.request.CreateReinspectionRequest;
 import com.smartdroneinspection.inspections.api.dto.request.DeclineInspectionRequest;
@@ -16,6 +17,7 @@ import com.smartdroneinspection.inspections.api.dto.request.PromoteVideoKeyframe
 import com.smartdroneinspection.inspections.api.dto.request.ReassignCandidatesRequest;
 import com.smartdroneinspection.inspections.api.dto.request.ReviewFindingRequest;
 import com.smartdroneinspection.inspections.api.dto.request.UpdateDefectVerificationRequest;
+import com.smartdroneinspection.inspections.api.dto.request.UpdateEvidenceCategoryRequest;
 import com.smartdroneinspection.inspections.api.dto.request.UpdateEvidenceLocationRequest;
 import com.smartdroneinspection.inspections.api.dto.request.UpdateFindingRequest;
 import com.smartdroneinspection.inspections.api.dto.request.UpdateInspectionDispatchRequest;
@@ -442,6 +444,30 @@ public class InspectionController {
     return reassignCandidates(jwt, inspectionId, null);
   }
 
+  public ApiResponse<EvidenceResponse> uploadEvidence(
+      Jwt jwt,
+      UUID inspectionId,
+      MultipartFile file,
+      UUID fieldSessionId,
+      Instant captureTime,
+      BigDecimal latitude,
+      BigDecimal longitude,
+      UUID sourceVideoEvidenceId,
+      Double sourceTimestampSeconds) {
+    return uploadEvidence(
+        jwt,
+        inspectionId,
+        file,
+        fieldSessionId,
+        captureTime,
+        latitude,
+        longitude,
+        sourceVideoEvidenceId,
+        sourceTimestampSeconds,
+        null,
+        null);
+  }
+
   @PostMapping(path = "/evidence", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
   @PreAuthorize("hasAnyRole('INSPECTOR', 'CUSTOMER', 'MANAGER')")
   public ApiResponse<EvidenceResponse> uploadEvidence(
@@ -454,18 +480,33 @@ public class InspectionController {
       @RequestParam(required = false) BigDecimal latitude,
       @RequestParam(required = false) BigDecimal longitude,
       @RequestParam(required = false) UUID sourceVideoEvidenceId,
-      @RequestParam(required = false) Double sourceTimestampSeconds) {
+      @RequestParam(required = false) Double sourceTimestampSeconds,
+      @RequestParam(required = false) String locationDescription,
+      @RequestParam(required = false) String inspectionItem) {
     return ApiResponse.success(
-        evidenceService.upload(
-            actorId(jwt),
-            inspectionId,
-            fieldSessionId,
-            file,
-            captureTime,
-            latitude,
-            longitude,
-            sourceVideoEvidenceId,
-            sourceTimestampSeconds));
+        locationDescription == null && inspectionItem == null
+            ? evidenceService.upload(
+                actorId(jwt),
+                inspectionId,
+                fieldSessionId,
+                file,
+                captureTime,
+                latitude,
+                longitude,
+                sourceVideoEvidenceId,
+                sourceTimestampSeconds)
+            : evidenceService.upload(
+                actorId(jwt),
+                inspectionId,
+                fieldSessionId,
+                file,
+                captureTime,
+                latitude,
+                longitude,
+                sourceVideoEvidenceId,
+                sourceTimestampSeconds,
+                locationDescription,
+                inspectionItem));
   }
 
   @GetMapping("/evidence")
@@ -473,6 +514,17 @@ public class InspectionController {
   public ApiResponse<List<EvidenceResponse>> listEvidence(
       @AuthenticationPrincipal Jwt jwt, @PathVariable UUID inspectionId) {
     return ApiResponse.success(evidenceService.list(actorId(jwt), inspectionId));
+  }
+
+  public ApiResponse<EvidencePageResponse> queryEvidence(
+      Jwt jwt,
+      UUID inspectionId,
+      EvidenceStatusFilter status,
+      EvidenceMediaTypeFilter mediaType,
+      String search,
+      int page,
+      int pageSize) {
+    return queryEvidence(jwt, inspectionId, status, mediaType, search, null, page, pageSize);
   }
 
   @GetMapping("/evidence/query")
@@ -483,11 +535,22 @@ public class InspectionController {
       @RequestParam(defaultValue = "ALL") EvidenceStatusFilter status,
       @RequestParam(defaultValue = "ALL") EvidenceMediaTypeFilter mediaType,
       @RequestParam(required = false) String search,
+      @RequestParam(required = false) String inspectionItem,
       @RequestParam(defaultValue = "1") int page,
       @RequestParam(defaultValue = "50") int pageSize) {
     return ApiResponse.success(
-        evidenceService.query(
-            actorId(jwt), inspectionId, status, mediaType, search, page, pageSize));
+        inspectionItem == null
+            ? evidenceService.query(
+                actorId(jwt), inspectionId, status, mediaType, search, page, pageSize)
+            : evidenceService.query(
+                actorId(jwt),
+                inspectionId,
+                status,
+                mediaType,
+                search,
+                inspectionItem,
+                page,
+                pageSize));
   }
 
   @PutMapping("/evidence/{evidenceId}/location")
@@ -500,6 +563,29 @@ public class InspectionController {
     return ApiResponse.success(
         evidenceService.updateLocation(
             actorId(jwt), inspectionId, evidenceId, request.locationDescription()));
+  }
+
+  @PutMapping("/evidence/{evidenceId}/category")
+  @PreAuthorize("hasRole('INSPECTOR')")
+  public ApiResponse<EvidenceResponse> updateEvidenceCategory(
+      @AuthenticationPrincipal Jwt jwt,
+      @PathVariable UUID inspectionId,
+      @PathVariable UUID evidenceId,
+      @Valid @RequestBody UpdateEvidenceCategoryRequest request) {
+    return ApiResponse.success(
+        evidenceService.updateInspectionItem(
+            actorId(jwt), inspectionId, evidenceId, request.inspectionItem()));
+  }
+
+  @PostMapping("/evidence/bulk-category")
+  @PreAuthorize("hasRole('INSPECTOR')")
+  public ApiResponse<List<EvidenceResponse>> bulkUpdateEvidenceCategory(
+      @AuthenticationPrincipal Jwt jwt,
+      @PathVariable UUID inspectionId,
+      @Valid @RequestBody BulkUpdateEvidenceCategoryRequest request) {
+    return ApiResponse.success(
+        evidenceService.bulkUpdateInspectionItem(
+            actorId(jwt), inspectionId, request.evidenceIds(), request.inspectionItem()));
   }
 
   @PostMapping("/evidence/{evidenceId}/retire")
@@ -827,6 +913,29 @@ public class InspectionController {
             .orElseGet(() -> HistoricalCaseService.emptyRecommendations()));
   }
 
+  public ApiResponse<FindingPageResponse> queryFindings(
+      Jwt jwt,
+      UUID inspectionId,
+      FindingStatusFilter status,
+      FindingSeverity severity,
+      FindingSourceFilter source,
+      String defectQuery,
+      String evidenceQuery,
+      int page,
+      int pageSize) {
+    return queryFindings(
+        jwt,
+        inspectionId,
+        status,
+        severity,
+        source,
+        defectQuery,
+        evidenceQuery,
+        null,
+        page,
+        pageSize);
+  }
+
   @GetMapping("/findings/query")
   @PreAuthorize("hasAnyRole('INSPECTOR', 'CUSTOMER', 'MANAGER', 'ADMIN')")
   public ApiResponse<FindingPageResponse> queryFindings(
@@ -837,19 +946,32 @@ public class InspectionController {
       @RequestParam(defaultValue = "ALL") FindingSourceFilter source,
       @RequestParam(required = false) String defectQuery,
       @RequestParam(required = false) String evidenceQuery,
+      @RequestParam(required = false) String inspectionItem,
       @RequestParam(defaultValue = "1") int page,
       @RequestParam(defaultValue = "50") int pageSize) {
     return ApiResponse.success(
-        findingService.query(
-            actorId(jwt),
-            inspectionId,
-            status,
-            severity,
-            source,
-            defectQuery,
-            evidenceQuery,
-            page,
-            pageSize));
+        inspectionItem == null
+            ? findingService.query(
+                actorId(jwt),
+                inspectionId,
+                status,
+                severity,
+                source,
+                defectQuery,
+                evidenceQuery,
+                page,
+                pageSize)
+            : findingService.query(
+                actorId(jwt),
+                inspectionId,
+                status,
+                severity,
+                source,
+                defectQuery,
+                evidenceQuery,
+                inspectionItem,
+                page,
+                pageSize));
   }
 
   @PostMapping("/report/draft")
