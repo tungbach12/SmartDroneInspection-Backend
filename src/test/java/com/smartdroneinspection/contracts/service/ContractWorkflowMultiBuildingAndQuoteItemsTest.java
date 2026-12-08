@@ -227,6 +227,18 @@ class ContractWorkflowMultiBuildingAndQuoteItemsTest {
                     .filter(link -> link.getRequestId().equals(inv.getArgument(0)))
                     .sorted(Comparator.comparingInt(ServiceRequestAsset::getSortOrder))
                     .toList());
+    when(requestAssets.findByRequestIdInOrderBySortOrderAsc(any()))
+        .thenAnswer(
+            inv -> {
+              @SuppressWarnings("unchecked")
+              List<UUID> reqIds = inv.getArgument(0);
+              return storedLinks.stream()
+                  .filter(link -> reqIds.contains(link.getRequestId()))
+                  .sorted(Comparator.comparingInt(ServiceRequestAsset::getSortOrder))
+                  .toList();
+            });
+    when(requests.findManagerQueue(managerId))
+        .thenAnswer(inv -> storedRequest != null ? List.of(storedRequest) : List.of());
 
     when(quotes.saveAndFlush(any(ServiceRequestQuote.class)))
         .thenAnswer(
@@ -322,6 +334,16 @@ class ContractWorkflowMultiBuildingAndQuoteItemsTest {
 
     // Manager claims and saves an itemized quote (1.2M + 2x0.8M = 2.8M VND per occurrence).
     ReflectionTestUtils.setField(storedRequest, "assignedManagerId", managerId);
+    List<ServiceRequestResponse> managerList = service.list(managerId);
+    assertThat(managerList).hasSize(1);
+    assertThat(managerList.get(0).assetIds()).containsExactly(b1Id, b2Id, b3Id);
+    assertThat(managerList.get(0).requestAssets())
+        .extracting(ServiceRequestResponse.ServiceRequestAssetSummary::assetName)
+        .containsExactly("Block A", "Block B", "Block C");
+
+    ServiceRequestResponse managerDetail = service.get(managerId, created.id());
+    assertThat(managerDetail.assetIds()).containsExactly(b1Id, b2Id, b3Id);
+    assertThat(managerDetail.requestAssets()).hasSize(3);
     Instant firstStart =
         requestedFrom.atTime(9, 0).atZone(ZoneId.of("Asia/Ho_Chi_Minh")).toInstant();
     Instant firstEnd =
@@ -570,5 +592,29 @@ class ContractWorkflowMultiBuildingAndQuoteItemsTest {
         service.managerFinanceHistory(
             adminId, 0, 10, "REVENUE", "ALL", "ALL", "SEPAY", "Block", null, null);
     assertThat(adminAll.contractDeposits()).hasSize(1);
+  }
+
+  @Test
+  void blankDescriptionMultiBuildingRequestUsesNeutralBuildingCountTitle() {
+    LocalDate requestedFrom = LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")).plusDays(25);
+    CreateServiceRequest blankDesc =
+        new CreateServiceRequest(
+            b1Id,
+            "   ",
+            requestedFrom,
+            requestedFrom.plusDays(2),
+            "Asia/Ho_Chi_Minh",
+            LocalTime.of(8, 0),
+            LocalTime.of(17, 0),
+            RequestType.ONE_TIME,
+            null,
+            null,
+            null,
+            null,
+            null,
+            List.of(b1Id, b2Id, b3Id));
+
+    ServiceRequestResponse created = service.create(customerId, blankDesc);
+    assertThat(created.description()).isEqualTo("3 buildings · Inspection");
   }
 }

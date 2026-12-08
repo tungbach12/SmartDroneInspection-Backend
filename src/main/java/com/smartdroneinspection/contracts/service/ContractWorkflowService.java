@@ -509,11 +509,9 @@ public class ContractWorkflowService
               : input.recurrenceInterval() != null && input.recurrenceInterval() == 1
                   ? "Monthly inspection"
                   : "Every " + input.recurrenceInterval() + "-month inspection";
-      String assetLabel =
-          selectedAssets.size() > 1
-              ? asset.getName() + " (+" + (selectedAssets.size() - 1) + ")"
-              : asset.getName();
-      description = assetLabel + " · " + cadence;
+      String descriptionPrefix =
+          selectedAssets.size() > 1 ? selectedAssets.size() + " buildings" : asset.getName();
+      description = descriptionPrefix + " · " + cadence;
     }
 
     ServiceRequest request;
@@ -5208,7 +5206,9 @@ public class ContractWorkflowService
         response.messages(),
         response.sourceInspectionId(),
         response.inspectionItems(),
-        response.canClaim());
+        response.canClaim(),
+        response.assetIds(),
+        response.requestAssets());
   }
 
   private void recordManagerAssignmentAudit(
