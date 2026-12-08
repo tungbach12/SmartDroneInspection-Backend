@@ -601,8 +601,9 @@ class ContractWorkflowServiceTest {
   }
 
   @Test
-  void rejectsAcceptingRecurringQuoteIfPilotLicenseExpiresBeforeLastOccurrence() {
+  void rejectsOccurrenceAssignmentIfPilotLicenseExpiresBeforeScheduledWindow() {
     UUID requestId = UUID.randomUUID();
+    UUID occurrenceId = UUID.randomUUID();
     LocalDate requestedFrom = LocalDate.of(2026, 12, 4);
     ServiceRequest request =
         new ServiceRequest(
@@ -621,26 +622,48 @@ class ContractWorkflowServiceTest {
             4,
             null);
     request.markQuoted();
+    request.claimByManager(managerId, Instant.now());
     setRequestId(request, requestId);
-    // A quote issued before assignment moved to dispatch still carries a partner pair, and that
-    // pair is re-validated when the customer accepts it.
-    ServiceRequestQuote currentQuote =
-        quoteEntityWithPartnerPair(
+    ServiceRequestQuote acceptedQuote =
+        quoteEntity(
             requestId,
             Instant.parse("2026-12-04T01:00:00Z"),
             Instant.parse("2026-12-04T03:00:00Z"));
-    ReflectionTestUtils.setField(currentQuote, "rowVersion", 3L);
-    when(requests.findWithLockByIdAndOwnerCustomerId(requestId, orgId))
-        .thenReturn(Optional.of(request));
-    when(quotes.findWithLockByRequestId(requestId)).thenReturn(Optional.of(currentQuote));
-    when(partners.isEligibleInspectorForAllDates(eq(inspectorId), any())).thenReturn(false);
+    request.acceptQuote(acceptedQuote, customerId);
+    request.recordSignedContract(
+        "contracts/key", "signed.pdf", "application/pdf", 8, "a".repeat(64), managerId);
+    markDepositPaid(request);
+    ServiceRequestOccurrence occurrence =
+        new ServiceRequestOccurrence(
+            requestId,
+            1,
+            Instant.parse("2026-12-04T01:00:00Z"),
+            Instant.parse("2026-12-04T03:00:00Z"));
+    occurrence.confirmDeposit("DEP-REC-1", "SEPAY", Instant.now());
+    when(requests.findWithLockById(requestId)).thenReturn(Optional.of(request));
+    when(occurrences.findWithLockById(occurrenceId)).thenReturn(Optional.of(occurrence));
+    when(quotes.findByRequestId(requestId)).thenReturn(Optional.of(acceptedQuote));
+    when(partners.lockEligibleInspector(eq(inspectorId), any(Instant.class)))
+        .thenThrow(
+            new BusinessException(
+                HttpStatus.BAD_REQUEST,
+                "INVALID_PARTNER_INSPECTOR",
+                "Partner inspector is not eligible or pilot license expires before the scheduled mission"));
 
     assertThatThrownBy(
-            () -> service.acceptQuote(customerId, requestId, new AcceptServiceQuoteRequest(3L)))
+            () ->
+                service.assignOccurrence(
+                    managerId,
+                    requestId,
+                    occurrenceId,
+                    new AssignOccurrenceRequest(
+                        Instant.parse("2026-12-04T01:00:00Z"),
+                        Instant.parse("2026-12-04T03:00:00Z"),
+                        inspectorId,
+                        droneId)))
         .isInstanceOf(BusinessException.class)
-        .hasMessageContaining("pilot license must remain valid for every scheduled occurrence");
-    verify(requests, never()).saveAndFlush(any(ServiceRequest.class));
-    verify(occurrences, never()).save(any(ServiceRequestOccurrence.class));
+        .hasMessageContaining("pilot license expires");
+    verify(assignment, never()).assign(any(), any(), any(), any(), any(), any(), any());
   }
 
   @Test
@@ -3441,15 +3464,6 @@ class ContractWorkflowServiceTest {
         new ServiceRequestQuote(
             requestId, "Bridge scope", start, end, new BigDecimal("150.00"), managerId);
     ReflectionTestUtils.setField(quote, "id", UUID.randomUUID());
-    return quote;
-  }
-
-  /** A quote issued while quotes still recorded the partner pair, kept to cover legacy rows. */
-  private ServiceRequestQuote quoteEntityWithPartnerPair(
-      UUID requestId, Instant start, Instant end) {
-    ServiceRequestQuote quote = quoteEntity(requestId, start, end);
-    ReflectionTestUtils.setField(quote, "inspectorId", inspectorId);
-    ReflectionTestUtils.setField(quote, "droneId", droneId);
     return quote;
   }
 

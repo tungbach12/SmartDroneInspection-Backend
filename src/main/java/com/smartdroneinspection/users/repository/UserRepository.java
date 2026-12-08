@@ -1,6 +1,7 @@
 package com.smartdroneinspection.users.repository;
 
 import com.smartdroneinspection.users.domain.User;
+import com.smartdroneinspection.users.domain.enums.UserRole;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -24,28 +25,29 @@ public interface UserRepository extends JpaRepository<User, UUID> {
   List<User> findAllWithRoles();
 
   @Query(
-      "select u from User u where concat(',', u.roles, ',') like '%,INSPECTOR,%' "
+      "select u from User u where u.role = com.smartdroneinspection.users.domain.enums.UserRole.INSPECTOR "
           + "and u.status = com.smartdroneinspection.users.domain.enums.UserStatus.ACTIVE "
           + "order by u.fullName asc")
   List<User> findActiveInspectorPartners();
 
   @Query(
-      "select u from User u where concat(',', u.roles, ',') like '%,MANAGER,%' "
+      "select u from User u where u.role = com.smartdroneinspection.users.domain.enums.UserRole.MANAGER "
           + "and u.status = com.smartdroneinspection.users.domain.enums.UserStatus.ACTIVE "
           + "order by u.fullName asc")
   List<User> findActiveManagers();
 
   @Query(
-      "select u from User u where concat(',', u.roles, ',') like '%,ADMIN,%' "
+      "select u from User u where u.role = com.smartdroneinspection.users.domain.enums.UserRole.ADMIN "
           + "and u.status = com.smartdroneinspection.users.domain.enums.UserStatus.ACTIVE "
           + "order by u.fullName asc")
   List<User> findActiveAdmins();
 
-  @Query(
-      "select count(u) > 0 from User u where concat(',', u.roles, ',') like concat('%,', :roleName, ',%')")
+  boolean existsByRole(UserRole role);
+
+  @Query("select count(u) > 0 from User u where cast(u.role as string) = :roleName")
   boolean existsByRoleName(@Param("roleName") String roleName);
 
   @Query(
-      "select distinct u from User u where concat(',', u.roles, ',') like '%,INSPECTOR,%' order by u.fullName")
+      "select distinct u from User u where u.role = com.smartdroneinspection.users.domain.enums.UserRole.INSPECTOR order by u.fullName")
   List<User> findAllInspectors();
 }

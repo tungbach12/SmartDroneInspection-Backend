@@ -112,6 +112,25 @@ class ReportAssetContextAccessTest {
     assertThat(identity.droneManufacturer()).isNull();
   }
 
+  @Test
+  @DisplayName("plain text location_label resolves directly into identity assetLocation")
+  void plainTextLocationLabelResolvesDirectly() {
+    Asset asset = mock(Asset.class);
+    when(asset.getCode()).thenReturn("AST-2");
+    when(asset.getName()).thenReturn("Tower");
+    when(asset.getLocationText()).thenReturn("District 1");
+    when(asset.getCategoryId()).thenReturn(UUID.randomUUID());
+    when(asset.getInspectionItems()).thenReturn(List.of());
+    when(categories.findById(any())).thenReturn(Optional.empty());
+    when(assets.findByIdAndOwnerCustomerId(assetId, ownerCustomerId))
+        .thenReturn(Optional.of(asset));
+
+    ReportContextAccess.Identity identity =
+        access.find(ownerCustomerId, assetId, null).orElseThrow();
+
+    assertThat(identity.assetLocation()).isEqualTo("District 1");
+  }
+
   private Asset asset() {
     Asset asset = mock(Asset.class);
     when(asset.getCode()).thenReturn("AST-1");

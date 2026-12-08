@@ -33,6 +33,9 @@ spring:
   threads:
     virtual:
       enabled: true
+  modulith:
+    events:
+      completion-mode: delete
 server:
   port: ${SERVER_PORT:8080}
   forward-headers-strategy: ${SERVER_FORWARD_HEADERS_STRATEGY:framework}
@@ -135,6 +138,11 @@ app:
     enabled: ${PAYMENT_DUE_ENABLED:true}
     due-window: ${PAYMENT_DUE_WINDOW:15d}
     expiry-cron: ${PAYMENT_DUE_EXPIRY_CRON:0 15 8 * * *}
+  auth-retention:
+    enabled: ${AUTH_RETENTION_ENABLED:true}
+    session-retention: ${AUTH_SESSION_RETENTION:30d}
+    otp-retention: ${AUTH_OTP_RETENTION:7d}
+    cleanup-cron: ${AUTH_RETENTION_CLEANUP_CRON:0 30 3 * * *}
   smartdronehub:
     base-url: ${SMARTDRONEHUB_BASE_URL:http://localhost:8090}
     connect-timeout: ${SMARTDRONEHUB_CONNECT_TIMEOUT:5s}

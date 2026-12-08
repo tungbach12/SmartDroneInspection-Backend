@@ -11,6 +11,7 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.Id;
 import jakarta.persistence.OneToOne;
 import jakarta.persistence.Table;
+import jakarta.persistence.Transient;
 import jakarta.persistence.Version;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -58,6 +59,8 @@ public class ServiceRequestOccurrence {
 
   @Column(name = "deposit_allocated_amount", precision = 15, scale = 2)
   private BigDecimal depositAllocatedAmount;
+
+  @Transient private Instant legacyDepositPaidAt;
 
   @OneToOne(
       mappedBy = "occurrence",
@@ -112,7 +115,6 @@ public class ServiceRequestOccurrence {
 
   public void snapshotFinance(BigDecimal totalPrice, BigDecimal commissionRate) {
     invoice.snapshotFinance(totalPrice, commissionRate);
-    payment.initializeDepositSchedule(totalPrice);
     this.updatedAt = Instant.now();
   }
 
@@ -125,7 +127,7 @@ public class ServiceRequestOccurrence {
   }
 
   public boolean isDepositPaid() {
-    return hasPaidContractDepositAllocation() || (payment != null && payment.isDepositPaid());
+    return hasPaidContractDepositAllocation();
   }
 
   private boolean hasPaidContractDepositAllocation() {
@@ -141,15 +143,12 @@ public class ServiceRequestOccurrence {
           .multiply(BigDecimal.valueOf(100))
           .divide(getTotalPrice(), 2, java.math.RoundingMode.HALF_UP);
     }
-    return payment != null ? payment.getDepositRate() : ServicePayment.DEFAULT_DEPOSIT_RATE;
+    return ServicePayment.DEFAULT_DEPOSIT_RATE;
   }
 
   public BigDecimal getDepositAmount() {
     if (hasPaidContractDepositAllocation()) {
       return depositAllocatedAmount;
-    }
-    if (payment != null && payment.getDepositAmount() != null) {
-      return payment.getDepositAmount();
     }
     BigDecimal total = getTotalPrice();
     if (total == null || total.signum() <= 0) {
@@ -163,9 +162,6 @@ public class ServiceRequestOccurrence {
   public BigDecimal getBalanceAmount() {
     if (hasPaidContractDepositAllocation() && getTotalPrice() != null) {
       return getTotalPrice().subtract(depositAllocatedAmount).max(BigDecimal.ZERO);
-    }
-    if (payment != null && payment.getBalanceAmount() != null) {
-      return payment.getBalanceAmount();
     }
     BigDecimal total = getTotalPrice();
     BigDecimal deposit = getDepositAmount();
@@ -184,33 +180,26 @@ public class ServiceRequestOccurrence {
   }
 
   public String getDepositStatus() {
-    return isDepositPaid() ? "PAID" : (payment != null ? payment.getDepositStatus() : "UNPAID");
+    return isDepositPaid() ? "PAID" : "UNPAID";
   }
 
   public Long getDepositOrderCode() {
-    return payment != null ? payment.getDepositOrderCode() : null;
+    return null;
   }
 
   public Instant getDepositPaidAt() {
-    return payment != null ? payment.getDepositPaidAt() : null;
-  }
-
-  public void assignDepositSepayOrder(long orderCode) {
-    if (payment.getDepositAmount() == null && getTotalPrice() != null) {
-      payment.initializeDepositSchedule(getTotalPrice());
-    }
-    payment.assignDepositSepayOrder(orderCode);
-    this.updatedAt = Instant.now();
+    return legacyDepositPaidAt;
   }
 
   public void confirmDeposit(String reference, String method, Instant paidAt) {
     if (hasPaidContractDepositAllocation()) {
       return;
     }
-    if (payment.getDepositAmount() == null && getTotalPrice() != null) {
-      payment.initializeDepositSchedule(getTotalPrice());
+    BigDecimal defaultDeposit = getDepositAmount();
+    if (defaultDeposit != null && defaultDeposit.signum() > 0) {
+      this.depositAllocatedAmount = defaultDeposit.setScale(2, java.math.RoundingMode.HALF_UP);
     }
-    payment.confirmDeposit(reference, method, paidAt);
+    this.legacyDepositPaidAt = paidAt != null ? paidAt : Instant.now();
     this.updatedAt = Instant.now();
   }
 

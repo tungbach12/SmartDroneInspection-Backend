@@ -99,12 +99,12 @@ public class PlatformAiSettingsService {
 
     jdbcTemplate.update(
         """
-        INSERT INTO platform_ai_settings (id, auto_confirm_enabled, auto_confirm_threshold, updated_by, updated_at)
+        INSERT INTO platform_ai_settings (id, auto_confirm_enabled, auto_confirm_threshold, updated_by_user_id, updated_at)
         VALUES (1, ?, ?, ?, CURRENT_TIMESTAMP)
         ON CONFLICT (id) DO UPDATE
         SET auto_confirm_enabled = EXCLUDED.auto_confirm_enabled,
             auto_confirm_threshold = EXCLUDED.auto_confirm_threshold,
-            updated_by = EXCLUDED.updated_by,
+            updated_by_user_id = EXCLUDED.updated_by_user_id,
             updated_at = CURRENT_TIMESTAMP
         """,
         enabled,

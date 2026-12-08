@@ -78,9 +78,9 @@ class EvidenceOwnershipServiceTest {
     UUID assetId = UUID.randomUUID();
     jdbcTemplate.update(
         """
-        INSERT INTO assets (id, owner_customer_id, category_id, asset_code, name, location, status,
+        INSERT INTO assets (id, owner_customer_id, category_id, asset_code, name, location_label, status,
                             created_at, updated_at, row_version)
-        VALUES (?, ?, ?, ?, 'Foreign span', '{"label":"District 9"}', 'ACTIVE',
+        VALUES (?, ?, ?, ?, 'Foreign span', 'District 9', 'ACTIVE',
                 CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0)
         """,
         assetId,

@@ -53,7 +53,7 @@ class ServicePaymentSchemaMigrationTest {
         .isEqualTo(3);
     assertThat(
             jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'service_request_occurrences' AND column_name IN ('total_price', 'payment_status', 'payos_order_code', 'payout_status')",
+                "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'service_request_occurrences' AND column_name IN ('total_price', 'payment_status', 'payos_order_code', 'gateway_order_code', 'payout_status')",
                 Integer.class))
         .isZero();
     assertColumns(
@@ -66,7 +66,7 @@ class ServicePaymentSchemaMigrationTest {
         "service_payments",
         "occurrence_id",
         "payment_status",
-        "payos_order_code",
+        "gateway_order_code",
         "payment_method",
         "payment_due_at",
         "payment_overdue_notified_at",
@@ -223,7 +223,7 @@ class ServicePaymentSchemaMigrationTest {
         .isEqualTo("PAID");
     assertThat(
             jdbcTemplate.queryForObject(
-                "SELECT payos_order_code FROM service_payments WHERE occurrence_id = ?",
+                "SELECT gateway_order_code FROM service_payments WHERE occurrence_id = ?",
                 Long.class,
                 occurrenceId))
         .isEqualTo(9922334455L);

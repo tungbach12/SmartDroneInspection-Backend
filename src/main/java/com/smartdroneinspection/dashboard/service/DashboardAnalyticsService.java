@@ -100,20 +100,15 @@ public class DashboardAnalyticsService {
     int currentYear = LocalDate.now().getYear();
     long activeUsers = queryCount("SELECT count(*) FROM users WHERE status = 'ACTIVE'");
     long customerUsers =
-        queryCount(
-            "SELECT count(*) FROM users WHERE status = 'ACTIVE' AND roles LIKE '%CUSTOMER%'");
+        queryCount("SELECT count(*) FROM users WHERE status = 'ACTIVE' AND role = 'CUSTOMER'");
     long inspectorUsers =
-        queryCount(
-            "SELECT count(*) FROM users WHERE status = 'ACTIVE' AND roles LIKE '%INSPECTOR%'");
+        queryCount("SELECT count(*) FROM users WHERE status = 'ACTIVE' AND role = 'INSPECTOR'");
 
     long pendingInspectors =
         queryCount("SELECT count(*) FROM inspector_applications WHERE status = 'PENDING_REVIEW'");
     long pendingDrones =
         queryCount("SELECT count(*) FROM drone_registration_applications WHERE status = 'PENDING'");
-    long pendingCustomers =
-        queryCount(
-            "SELECT count(*) FROM prospective_customer_registrations WHERE status = 'PENDING'");
-    long mf1Pending = pendingInspectors + pendingDrones + pendingCustomers;
+    long mf1Pending = pendingInspectors + pendingDrones;
 
     long findingsThisMonth =
         queryCount(
@@ -221,8 +216,7 @@ public class DashboardAnalyticsService {
 
     long totalApps =
         queryCount("SELECT count(*) FROM inspector_applications")
-            + queryCount("SELECT count(*) FROM drone_registration_applications")
-            + queryCount("SELECT count(*) FROM prospective_customer_registrations");
+            + queryCount("SELECT count(*) FROM drone_registration_applications");
     long resolvedApps = Math.max(0, totalApps - mf1Pending);
     int mf1Rate = totalApps > 0 ? (int) Math.round((double) resolvedApps / totalApps * 100) : 100;
     int aiRate =
@@ -253,7 +247,7 @@ public class DashboardAnalyticsService {
 
     StackedBarChartDto stackedBarChart = buildAdminAiSourceStackedBar(vi);
     List<PipelineStageDto> adminMix =
-        buildAdminMixStages(pendingInspectors, pendingDrones, pendingCustomers, activeUsers, vi);
+        buildAdminMixStages(pendingInspectors, pendingDrones, activeUsers, vi);
     List<ActionItemDto> adminActionItems = buildAdminActionItems(vi);
     List<ServiceHealthDto> serviceHealth = buildAdminServiceHealth(failedEvidenceCount, vi);
 
@@ -1074,11 +1068,7 @@ public class DashboardAnalyticsService {
   }
 
   private List<PipelineStageDto> buildAdminMixStages(
-      long pendingInspectors,
-      long pendingDrones,
-      long pendingCustomers,
-      long activeUsers,
-      boolean vi) {
+      long pendingInspectors, long pendingDrones, long activeUsers, boolean vi) {
     long yoloCount =
         queryCount(
             "SELECT count(*) FROM findings WHERE is_deleted = false AND LOWER(COALESCE(model_name, '')) LIKE '%yolo%'");
@@ -1093,7 +1083,7 @@ public class DashboardAnalyticsService {
     long activeDrones = queryCount("SELECT count(*) FROM drones WHERE serviceability = 'ACTIVE'");
     long totalDrones =
         Math.max(1, queryCount("SELECT count(*) FROM drones WHERE serviceability != 'RETIRED'"));
-    long pendingTotal = Math.max(1, pendingInspectors + pendingDrones + pendingCustomers);
+    long pendingTotal = Math.max(1, pendingInspectors + pendingDrones);
 
     return List.of(
         new PipelineStageDto(
@@ -1118,10 +1108,8 @@ public class DashboardAnalyticsService {
             "#10B981"),
         new PipelineStageDto(
             text(vi, "Hồ sơ chờ xét duyệt", "Applications awaiting review"),
-            pendingInspectors + pendingDrones + pendingCustomers,
-            pct(
-                pendingInspectors + pendingDrones + pendingCustomers,
-                Math.max(pendingTotal, activeUsers)),
+            pendingInspectors + pendingDrones,
+            pct(pendingInspectors + pendingDrones, Math.max(pendingTotal, activeUsers)),
             "#F59E0B"));
   }
 
@@ -1300,7 +1288,7 @@ public class DashboardAnalyticsService {
               + "COALESCE((SELECT AVG(ir.overall_score)::double precision FROM inspector_ratings ir WHERE ir.inspector_id = u.id), 0) AS avg_rating, "
               + "COALESCE((SELECT count(*) FROM inspector_ratings ir WHERE ir.inspector_id = u.id), 0) AS rating_count "
               + "FROM users u LEFT JOIN inspector_profiles ip ON ip.user_id = u.id "
-              + "WHERE u.status = 'ACTIVE' AND u.roles LIKE '%INSPECTOR%' "
+              + "WHERE u.status = 'ACTIVE' AND u.role = 'INSPECTOR' "
               + "ORDER BY active_missions DESC, avg_rating DESC LIMIT 5";
       for (Map<String, Object> r : jdbcTemplate.queryForList(sql)) {
         Number active = (Number) r.get("active_missions");

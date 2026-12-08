@@ -36,9 +36,6 @@ public class DroneRegistrationApplication {
   @Column(name = "registration_number", nullable = false, length = 100)
   private String registrationNumber;
 
-  @Column(name = "registration_file_key", nullable = false, length = 1000)
-  private String registrationFileKey;
-
   @Column(name = "registration_expires_at", nullable = false)
   private Instant registrationExpiresAt;
 
@@ -221,11 +218,10 @@ public class DroneRegistrationApplication {
     this.model = model;
     this.manufacturer = manufacturer;
     this.registrationNumber = registrationNumber.trim();
-    this.registrationFileKey = registrationFileKey.trim();
     this.registrationExpiresAt = registrationExpiresAt;
     this.documentFiles = documentFiles != null ? new HashMap<>(documentFiles) : new HashMap<>();
-    if (this.registrationFileKey != null && !this.registrationFileKey.isBlank()) {
-      this.documentFiles.putIfAbsent("REGISTRATION", this.registrationFileKey);
+    if (registrationFileKey != null && !registrationFileKey.isBlank()) {
+      this.documentFiles.putIfAbsent("REGISTRATION", registrationFileKey.trim());
     }
     if (ownershipFileKey != null && !ownershipFileKey.isBlank()) {
       this.documentFiles.putIfAbsent("OWNERSHIP", ownershipFileKey.trim());
@@ -354,11 +350,10 @@ public class DroneRegistrationApplication {
     this.model = model;
     this.manufacturer = manufacturer;
     this.registrationNumber = registrationNumber.trim();
-    this.registrationFileKey = registrationFileKey.trim();
     this.registrationExpiresAt = registrationExpiresAt;
     this.documentFiles = documentFiles != null ? new HashMap<>(documentFiles) : new HashMap<>();
-    if (this.registrationFileKey != null && !this.registrationFileKey.isBlank()) {
-      this.documentFiles.putIfAbsent("REGISTRATION", this.registrationFileKey);
+    if (registrationFileKey != null && !registrationFileKey.isBlank()) {
+      this.documentFiles.putIfAbsent("REGISTRATION", registrationFileKey.trim());
     }
     if (ownershipFileKey != null && !ownershipFileKey.isBlank()) {
       this.documentFiles.putIfAbsent("OWNERSHIP", ownershipFileKey.trim());
@@ -421,7 +416,7 @@ public class DroneRegistrationApplication {
   }
 
   public String getRegistrationFileKey() {
-    return registrationFileKey;
+    return documentFiles != null ? documentFiles.get("REGISTRATION") : null;
   }
 
   public Instant getRegistrationExpiresAt() {

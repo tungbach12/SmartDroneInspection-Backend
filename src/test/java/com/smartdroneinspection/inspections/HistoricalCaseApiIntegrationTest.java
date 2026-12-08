@@ -156,7 +156,7 @@ class HistoricalCaseApiIntegrationTest {
     jdbcTemplate.update(
         """
         INSERT INTO historical_finding_cases
-          (id, source_finding_id, source_inspection_id, organization_id, asset_id,
+          (id, source_finding_id, source_inspection_id, owner_customer_id, asset_id,
            asset_category_code, asset_label, defect_label, severity, technical_notes,
            report_outcome, is_anonymized_benchmark)
         VALUES (?, ?, ?, ?, ?, 'HIGH_RISE_OFFICE', 'Other tenant asset', 'Facade crack',
@@ -209,7 +209,7 @@ class HistoricalCaseApiIntegrationTest {
     assertThat(indexedCaseId).isNotNull();
     UUID organizationId =
         jdbcTemplate.queryForObject(
-            "SELECT organization_id FROM historical_finding_cases WHERE id = ?",
+            "SELECT owner_customer_id FROM historical_finding_cases WHERE id = ?",
             UUID.class,
             indexedCaseId);
     assertThat(organizationId).isEqualTo(fixture.reviewerId());

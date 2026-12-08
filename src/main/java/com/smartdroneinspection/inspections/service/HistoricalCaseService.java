@@ -418,11 +418,11 @@ public class HistoricalCaseService {
     String vectorLiteral = toPgVectorLiteral(queryEmbedding);
     return jdbcTemplate.query(
         """
-        SELECT id, asset_id, organization_id, asset_category_code, asset_label, defect_label,
+        SELECT id, asset_id, owner_customer_id, asset_category_code, asset_label, defect_label,
                severity, technical_notes, report_outcome, is_anonymized_benchmark, published_at,
                1 - (embedding <=> CAST(? AS vector)) AS similarity
         FROM historical_finding_cases
-        WHERE (organization_id = CAST(? AS uuid) OR is_anonymized_benchmark = TRUE)
+        WHERE (owner_customer_id = CAST(? AS uuid) OR is_anonymized_benchmark = TRUE)
           AND (source_inspection_id IS NULL OR source_inspection_id <> CAST(? AS uuid))
           AND embedding IS NOT NULL
         ORDER BY embedding <=> CAST(? AS vector)
@@ -444,11 +444,11 @@ public class HistoricalCaseService {
   private List<CaseRow> queryCandidates(UUID organizationId, UUID excludedInspectionId) {
     return jdbcTemplate.query(
         """
-        SELECT id, asset_id, organization_id, asset_category_code, asset_label, defect_label,
+        SELECT id, asset_id, owner_customer_id, asset_category_code, asset_label, defect_label,
                severity, technical_notes, report_outcome, is_anonymized_benchmark, published_at,
                NULL::double precision AS similarity
         FROM historical_finding_cases
-        WHERE (organization_id = CAST(? AS uuid) OR is_anonymized_benchmark = TRUE)
+        WHERE (owner_customer_id = CAST(? AS uuid) OR is_anonymized_benchmark = TRUE)
           AND (source_inspection_id IS NULL OR source_inspection_id <> CAST(? AS uuid))
         """,
         this::mapCaseRow,
@@ -522,7 +522,7 @@ public class HistoricalCaseService {
       jdbcTemplate.update(
           """
           INSERT INTO historical_finding_cases
-            (source_finding_id, source_inspection_id, organization_id, asset_id,
+            (source_finding_id, source_inspection_id, owner_customer_id, asset_id,
              asset_category_code, asset_label, defect_label, severity, technical_notes,
              report_outcome, is_anonymized_benchmark, embedding, published_at)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'PUBLISHED', FALSE, CAST(? AS vector), ?)
@@ -777,7 +777,7 @@ public class HistoricalCaseService {
     return new CaseRow(
         rs.getObject("id", UUID.class),
         rs.getObject("asset_id", UUID.class),
-        rs.getObject("organization_id", UUID.class),
+        rs.getObject("owner_customer_id", UUID.class),
         rs.getString("asset_category_code"),
         rs.getString("asset_label"),
         rs.getString("defect_label"),

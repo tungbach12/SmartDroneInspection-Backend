@@ -141,14 +141,6 @@ public class Notification {
     return status;
   }
 
-  public int getAttemptCount() {
-    return 0;
-  }
-
-  public String getLastErrorCode() {
-    return null;
-  }
-
   public Instant getSentAt() {
     return sentAt;
   }

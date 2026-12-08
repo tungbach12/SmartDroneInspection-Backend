@@ -55,8 +55,7 @@ public class Asset {
   @Column(length = 2000)
   private String description;
 
-  @Column(name = "location", nullable = false, columnDefinition = "jsonb")
-  @org.hibernate.annotations.JdbcTypeCode(org.hibernate.type.SqlTypes.JSON)
+  @Column(name = "location_label", nullable = false, length = 500)
   private String locationText;
 
   @Column(precision = 9, scale = 6)
@@ -157,7 +156,7 @@ public class Asset {
     this.code = normalizeCode(code);
     this.name = name;
     this.description = description;
-    this.locationText = toLocationJson(locationText, latitude, longitude);
+    this.locationText = normalizeLocationLabel(locationText);
     this.latitude = latitude;
     this.longitude = longitude;
     this.ownershipInformation = ownershipInformation;
@@ -194,35 +193,12 @@ public class Asset {
         createdByUserId);
   }
 
-  private static String toLocationJson(
-      String locationText, BigDecimal latitude, BigDecimal longitude) {
-    StringBuilder location = new StringBuilder("{");
-    boolean hasValue = false;
-    if (locationText != null) {
-      location.append("\"label\":\"").append(escapeJson(locationText)).append('"');
-      hasValue = true;
+  private static String normalizeLocationLabel(String value) {
+    if (value == null) {
+      return "";
     }
-    if (latitude != null && longitude != null) {
-      if (hasValue) location.append(',');
-      location.append("\"latitude\":").append(latitude);
-      location.append(",\"longitude\":").append(longitude);
-    }
-    return location.append('}').toString();
-  }
-
-  private String getLocationLabel() {
-    if (locationText == null || locationText.isBlank()) return null;
-    try {
-      var node = JSON_MAPPER.readTree(locationText);
-      var label = node.get("label");
-      return label == null || label.isNull() ? null : label.asText();
-    } catch (Exception ignored) {
-      return locationText;
-    }
-  }
-
-  private static String escapeJson(String value) {
-    return value.replace("\\", "\\\\").replace("\"", "\\\"");
+    String trimmed = value.trim();
+    return trimmed.length() > 500 ? trimmed.substring(0, 500) : trimmed;
   }
 
   public void removeDocument(AssetDocument document) {
@@ -300,12 +276,8 @@ public class Asset {
       if (latitude != null) this.latitude = latitude;
       if (longitude != null) this.longitude = longitude;
     }
-    if (locationText != null || clearCoordinates) {
-      this.locationText =
-          toLocationJson(
-              locationText != null ? locationText : getLocationLabel(),
-              clearCoordinates ? null : (latitude != null ? latitude : this.latitude),
-              clearCoordinates ? null : (longitude != null ? longitude : this.longitude));
+    if (locationText != null) {
+      this.locationText = normalizeLocationLabel(locationText);
     }
     if (ownershipInformation != null) this.ownershipInformation = ownershipInformation;
     if (clearStructureHeight) this.structureHeightMeters = null;

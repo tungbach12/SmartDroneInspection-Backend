@@ -173,13 +173,13 @@ public interface ServiceRequestOccurrenceRepository
       @Param("inspectionId") UUID inspectionId);
 
   @Query(
-      "select occurrence from ServiceRequestOccurrence occurrence join occurrence.payment payment where payment.payosOrderCode = :payosOrderCode")
+      "select occurrence from ServiceRequestOccurrence occurrence join occurrence.payment payment where payment.gatewayOrderCode = :payosOrderCode")
   Optional<ServiceRequestOccurrence> findByGatewayOrderCode(
       @Param("payosOrderCode") Long payosOrderCode);
 
   @Lock(LockModeType.PESSIMISTIC_WRITE)
   @Query(
-      "select occurrence from ServiceRequestOccurrence occurrence join occurrence.payment payment where payment.payosOrderCode = :orderCode")
+      "select occurrence from ServiceRequestOccurrence occurrence join occurrence.payment payment where payment.gatewayOrderCode = :orderCode")
   Optional<ServiceRequestOccurrence> findWithLockByGatewayOrderCode(
       @Param("orderCode") Long orderCode);
 

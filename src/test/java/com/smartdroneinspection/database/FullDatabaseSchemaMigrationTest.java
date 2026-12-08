@@ -31,7 +31,6 @@ class FullDatabaseSchemaMigrationTest {
         Set.of(
             "users",
             "auth_sessions",
-            "prospective_customer_registrations",
             "drone_registration_applications",
             "drone_document_configs",
             "drone_feature_configs",
@@ -46,7 +45,6 @@ class FullDatabaseSchemaMigrationTest {
             "reinspection_defect_verifications",
             "field_sessions",
             "field_session_flights",
-            "field_session_telemetry",
             "evidence",
             "evidence_upload_sessions",
             "findings",
@@ -56,6 +54,7 @@ class FullDatabaseSchemaMigrationTest {
             "audit_events",
             "notifications",
             "service_requests",
+            "service_request_deposits",
             "service_request_assets",
             "service_request_messages",
             "service_request_message_attachments",
@@ -90,7 +89,7 @@ class FullDatabaseSchemaMigrationTest {
             "event_publication",
             "flyway_schema_history");
 
-    assertThat(expected).hasSize(60);
+    assertThat(expected).hasSize(59);
     assertThat(actual).containsExactlyInAnyOrderElementsOf(expected);
     assertThat(actual)
         .doesNotContain(
@@ -113,7 +112,9 @@ class FullDatabaseSchemaMigrationTest {
             "maintenance_work_logs",
             "maintenance_reports",
             "maintenance_acceptance_decisions",
-            "repair_knowledge_chunks");
+            "repair_knowledge_chunks",
+            "prospective_customer_registrations",
+            "field_session_telemetry");
     assertThat(actual).contains("inspector_flight_logs", "reinspection_defect_verifications");
   }
 
@@ -159,7 +160,6 @@ class FullDatabaseSchemaMigrationTest {
             "uq_assets_owner_customer_asset_code",
             "ix_notifications_recipient_status",
             "ix_assets_owner_customer",
-            "ix_drones_owner_customer",
             "idx_evidence_inspection_item");
     assertThat(constraints).contains("assets_owner_customer_id_fkey");
   }
@@ -174,7 +174,7 @@ class FullDatabaseSchemaMigrationTest {
             "1", "2", "3", "4", "60", "61", "62", "63", "64", "65", "66", "67", "68", "69", "70",
             "71", "72", "73", "74", "75", "76", "77", "78", "79", "80", "81", "82", "83", "84",
             "85", "86", "87", "88", "89", "90", "91", "92", "93", "94", "95", "96", "97", "98",
-            "99", "100", "101");
+            "99", "100", "101", "102", "103", "104");
     assertColumns("evidence", "inspection_item");
     assertColumns("evidence_upload_sessions", "inspection_item");
     assertColumns("inspection_items", "default_unit_price_vnd");
@@ -188,10 +188,17 @@ class FullDatabaseSchemaMigrationTest {
     assertNoColumn("inspection_finance_settings", "tncn_rate");
     assertNoColumn("inspection_finance_settings", "tncn_threshold_amount");
     assertColumns(
-        "service_requests",
+        "service_request_deposits",
+        "request_id",
+        "deposit_rate",
         "deposit_status",
-        "deposit_remittance_status",
-        "deposit_remittance_reference");
+        "deposit_amount",
+        "deposit_order_code",
+        "deposit_confirmed_at");
+    assertNoColumn("service_requests", "deposit_status");
+    assertNoColumn("service_requests", "deposit_remittance_status");
+    assertNoColumn("service_requests", "deposit_remittance_reference");
+    assertNoColumn("service_requests", "created_by_user_id");
     assertColumns("service_invoices", "commission_rate");
     assertNoColumn("service_invoices", "vat_rate");
     assertNoColumn("service_invoices", "tncn_rate");
@@ -248,7 +255,7 @@ class FullDatabaseSchemaMigrationTest {
     assertNoColumn("inspections", "flight_permit_file_key");
     assertNoColumn("inspections", "flight_permit_verification_status");
     assertColumns(
-        "field_session_telemetry",
+        "field_session_flights",
         "field_session_id",
         "telemetry_source",
         "flight_duration_seconds",
@@ -377,7 +384,7 @@ class FullDatabaseSchemaMigrationTest {
             WHERE table_schema = current_schema()
               AND column_name IN (
                 'structure_height_meters', 'footprint_area_square_meters', 'max_altitude_meters')
-              AND table_name IN ('assets', 'drones', 'drone_registration_applications', 'prospective_customer_registrations')
+              AND table_name IN ('assets', 'drones', 'drone_registration_applications')
             """,
             String.class);
     assertThat(dimensionColumns)
@@ -385,9 +392,7 @@ class FullDatabaseSchemaMigrationTest {
             "assets.structure_height_meters",
             "assets.footprint_area_square_meters",
             "drones.max_altitude_meters",
-            "drone_registration_applications.max_altitude_meters",
-            "prospective_customer_registrations.structure_height_meters",
-            "prospective_customer_registrations.footprint_area_square_meters");
+            "drone_registration_applications.max_altitude_meters");
 
     String recurrenceConstraint =
         jdbcTemplate.queryForObject(
@@ -419,7 +424,12 @@ class FullDatabaseSchemaMigrationTest {
     assertThat(occurrenceColumns)
         .contains("request_id", "inspector_id", "drone_id", "inspection_id")
         .doesNotContain(
-            "total_price", "payment_status", "payos_order_code", "payment_method", "payout_status");
+            "total_price",
+            "payment_status",
+            "payos_order_code",
+            "gateway_order_code",
+            "payment_method",
+            "payout_status");
 
     assertColumns(
         "service_request_messages",
@@ -455,7 +465,7 @@ class FullDatabaseSchemaMigrationTest {
         "service_payments",
         "occurrence_id",
         "payment_status",
-        "payos_order_code",
+        "gateway_order_code",
         "payment_method",
         "refunded_amount",
         "refund_status");
@@ -642,5 +652,24 @@ class FullDatabaseSchemaMigrationTest {
             String.class);
     assertThat(acceptanceConstraint).contains("CANCELLED");
     assertThat(acceptanceConstraint).contains("accepted_terms_snapshot IS NOT NULL");
+
+    assertColumns("users", "role");
+    assertNoColumn("users", "roles");
+    assertColumns("assets", "location_label");
+    assertNoColumn("assets", "location");
+    assertNoColumn("assets", "technical_profile");
+    assertNoColumn("drones", "registration_file_key");
+    assertNoColumn("drone_registration_applications", "registration_file_key");
+    assertNoColumn("checklist_templates", "details");
+    assertNoColumn("checklist_templates", "details_vi");
+    assertNoColumn("checklist_templates", "reference_threshold");
+    assertNoColumn("inspection_messages", "has_attachments");
+    assertNoColumn("service_request_partner_messages", "has_attachments");
+    assertNoColumn("service_request_quotes", "inspector_id");
+    assertNoColumn("service_request_quotes", "drone_id");
+    assertColumns("platform_ai_settings", "updated_by_user_id");
+    assertNoColumn("platform_ai_settings", "updated_by");
+    assertColumns("historical_finding_cases", "owner_customer_id");
+    assertNoColumn("historical_finding_cases", "organization_id");
   }
 }
