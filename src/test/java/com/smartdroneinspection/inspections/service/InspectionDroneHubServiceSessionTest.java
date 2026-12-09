@@ -6,16 +6,19 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.smartdroneinspection.assets.domain.Asset;
 import com.smartdroneinspection.assets.repository.AssetRepository;
 import com.smartdroneinspection.inspections.api.dto.response.EvidenceResponse;
 import com.smartdroneinspection.inspections.domain.FieldSession;
+import com.smartdroneinspection.inspections.domain.FieldSessionFlight;
 import com.smartdroneinspection.inspections.domain.Inspection;
 import com.smartdroneinspection.inspections.domain.enums.FlightPermitVerificationStatus;
 import com.smartdroneinspection.inspections.domain.enums.InspectionStatus;
 import com.smartdroneinspection.inspections.render.ReportHtmlTemplate;
+import com.smartdroneinspection.inspections.repository.FieldSessionFlightRepository;
 import com.smartdroneinspection.inspections.repository.FieldSessionRepository;
 import com.smartdroneinspection.inspections.repository.InspectionRepository;
 import com.smartdroneinspection.inspections.spi.SmartDroneHubPort;
@@ -310,6 +313,33 @@ class InspectionDroneHubServiceSessionTest {
     assertBusinessCode(
         () -> service.issueBridgeTicket(actorId, inspectionId, sessionId),
         "FIELD_SESSION_NOT_IN_PROGRESS");
+  }
+
+  @Test
+  void flightReportByFlightIdRejectsOpenSessionWithoutPersistedReport() {
+    UUID flightId = UUID.randomUUID();
+    FieldSessionFlightRepository flightRepo = mock(FieldSessionFlightRepository.class);
+    FieldSessionFlight openFlight = mock(FieldSessionFlight.class);
+    when(openFlight.hasPersistedReport()).thenReturn(false);
+    when(flightRepo.findByIdAndFieldSessionIdAndInspectionId(flightId, sessionId, inspectionId))
+        .thenReturn(Optional.of(openFlight));
+
+    InspectionDroneHubService withFlightRepo =
+        new InspectionDroneHubService(
+            inspections,
+            sessions,
+            assets,
+            userAccess,
+            hub,
+            evidenceService,
+            new FlightLogParser(),
+            flightRepo,
+            null);
+
+    assertBusinessCode(
+        () -> withFlightRepo.flightReport(actorId, inspectionId, sessionId, flightId),
+        "FIELD_SESSION_NOT_COMPLETED");
+    verifyNoInteractions(hub);
   }
 
   private static void assertBusinessCode(
