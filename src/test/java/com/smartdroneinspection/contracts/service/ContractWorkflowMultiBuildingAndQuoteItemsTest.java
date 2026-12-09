@@ -48,9 +48,12 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.text.PDFTextStripper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.data.domain.Page;
 import org.springframework.test.util.ReflectionTestUtils;
 
 class ContractWorkflowMultiBuildingAndQuoteItemsTest {
@@ -616,5 +619,427 @@ class ContractWorkflowMultiBuildingAndQuoteItemsTest {
 
     ServiceRequestResponse created = service.create(customerId, blankDesc);
     assertThat(created.description()).isEqualTo("3 buildings · Inspection");
+  }
+
+  @Test
+  void perAssetMultiBuildingQuoteAllocatesSharedFeesAndMaterializesDistinctOccurrenceTotals() {
+    LocalDate requestedFrom = LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")).plusDays(25);
+    LocalDate requestedUntil = requestedFrom.plusDays(3);
+
+    CreateServiceRequest createDto =
+        new CreateServiceRequest(
+            b1Id,
+            "Campus three-building custom scope",
+            requestedFrom,
+            requestedUntil,
+            "Asia/Ho_Chi_Minh",
+            LocalTime.of(8, 0),
+            LocalTime.of(17, 0),
+            RequestType.ONE_TIME,
+            null,
+            null,
+            null,
+            null,
+            null,
+            List.of(b1Id, b2Id, b3Id));
+
+    ServiceRequestResponse created = service.create(customerId, createDto);
+    ReflectionTestUtils.setField(storedRequest, "assignedManagerId", managerId);
+    Instant firstStart =
+        requestedFrom.atTime(9, 0).atZone(ZoneId.of("Asia/Ho_Chi_Minh")).toInstant();
+    Instant firstEnd =
+        requestedFrom.atTime(11, 0).atZone(ZoneId.of("Asia/Ho_Chi_Minh")).toInstant();
+
+    IssueServiceQuoteRequest quoteInput =
+        new IssueServiceQuoteRequest(
+            "3 buildings distinct sizing",
+            firstStart,
+            firstEnd,
+            null,
+            null,
+            List.of(),
+            null,
+            List.of(
+                new IssueServiceQuoteRequest.QuoteLineItemInput(
+                    b1Id, "Curtain wall scan", "m²", new BigDecimal("10000"), 1200),
+                new IssueServiceQuoteRequest.QuoteLineItemInput(
+                    b2Id, "Roof sheet scan", "m²", new BigDecimal("8750"), 400),
+                new IssueServiceQuoteRequest.QuoteLineItemInput(
+                    b3Id, "Cooling tower audit", "cụm", new BigDecimal("2500000"), 1),
+                new IssueServiceQuoteRequest.QuoteLineItemInput(
+                    null, "Shared mobilization", "gói", new BigDecimal("500000"), 1)));
+
+    ServiceRequestResponse quoted = service.saveQuote(managerId, created.id(), quoteInput);
+    assertThat(quoted.currentQuote().perAssetPricing()).isTrue();
+    assertThat(quoted.currentQuote().cycleTotalVnd()).isEqualByComparingTo("18500000.00");
+    assertThat(quoted.currentQuote().assetBreakdowns()).hasSize(3);
+    assertThat(quoted.currentQuote().assetBreakdowns())
+        .extracting(
+            b -> b.assetId(),
+            b -> b.itemsSubtotalVnd(),
+            b -> b.sharedAllocatedVnd(),
+            b -> b.totalVnd())
+        .containsExactly(
+            org.assertj.core.groups.Tuple.tuple(
+                b1Id,
+                new BigDecimal("12000000.00"),
+                new BigDecimal("333333.00"),
+                new BigDecimal("12333333.00")),
+            org.assertj.core.groups.Tuple.tuple(
+                b2Id,
+                new BigDecimal("3500000.00"),
+                new BigDecimal("97222.00"),
+                new BigDecimal("3597222.00")),
+            org.assertj.core.groups.Tuple.tuple(
+                b3Id,
+                new BigDecimal("2500000.00"),
+                new BigDecimal("69445.00"),
+                new BigDecimal("2569445.00")));
+    assertThat(quoted.currentQuote().lineItems().getFirst().unitLabel()).isEqualTo("m²");
+
+    ServiceRequestResponse accepted =
+        service.acceptQuote(
+            customerId,
+            created.id(),
+            new AcceptServiceQuoteRequest(quoted.currentQuote().rowVersion()));
+    assertThat(accepted.occurrences()).hasSize(3);
+    assertThat(accepted.occurrences())
+        .extracting(occ -> occ.assetId(), occ -> occ.totalPrice())
+        .containsExactly(
+            org.assertj.core.groups.Tuple.tuple(b1Id, new BigDecimal("12333333.00")),
+            org.assertj.core.groups.Tuple.tuple(b2Id, new BigDecimal("3597222.00")),
+            org.assertj.core.groups.Tuple.tuple(b3Id, new BigDecimal("2569445.00")));
+    // 30% of 18,500,000 = 5,550,000
+    assertThat(accepted.depositAmount()).isEqualByComparingTo("5550000.00");
+  }
+
+  @Test
+  void perAssetQuoteRejectsUnrelatedAssetOrMissingBuildingCoverage() {
+    LocalDate requestedFrom = LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")).plusDays(25);
+    CreateServiceRequest createDto =
+        new CreateServiceRequest(
+            b1Id,
+            "Two-building validation",
+            requestedFrom,
+            requestedFrom.plusDays(2),
+            "Asia/Ho_Chi_Minh",
+            LocalTime.of(8, 0),
+            LocalTime.of(17, 0),
+            RequestType.ONE_TIME,
+            null,
+            null,
+            null,
+            null,
+            null,
+            List.of(b1Id, b2Id));
+    ServiceRequestResponse created = service.create(customerId, createDto);
+    ReflectionTestUtils.setField(storedRequest, "assignedManagerId", managerId);
+    Instant firstStart =
+        requestedFrom.atTime(9, 0).atZone(ZoneId.of("Asia/Ho_Chi_Minh")).toInstant();
+    Instant firstEnd =
+        requestedFrom.atTime(11, 0).atZone(ZoneId.of("Asia/Ho_Chi_Minh")).toInstant();
+
+    IssueServiceQuoteRequest foreignAssetQuote =
+        new IssueServiceQuoteRequest(
+            "Invalid asset",
+            firstStart,
+            firstEnd,
+            null,
+            null,
+            List.of(),
+            null,
+            List.of(
+                new IssueServiceQuoteRequest.QuoteLineItemInput(
+                    b3Id, "Foreign roof", "m²", new BigDecimal("1000000"), 1)));
+    org.assertj.core.api.Assertions.assertThatThrownBy(
+            () -> service.saveQuote(managerId, created.id(), foreignAssetQuote))
+        .isInstanceOf(com.smartdroneinspection.shared.exception.BusinessException.class)
+        .hasMessageContaining("does not belong");
+
+    IssueServiceQuoteRequest missingSecondBuildingQuote =
+        new IssueServiceQuoteRequest(
+            "Missing building 2",
+            firstStart,
+            firstEnd,
+            null,
+            null,
+            List.of(),
+            null,
+            List.of(
+                new IssueServiceQuoteRequest.QuoteLineItemInput(
+                    b1Id, "Block A roof", "m²", new BigDecimal("2000000"), 1)));
+    org.assertj.core.api.Assertions.assertThatThrownBy(
+            () -> service.saveQuote(managerId, created.id(), missingSecondBuildingQuote))
+        .isInstanceOf(com.smartdroneinspection.shared.exception.BusinessException.class)
+        .hasMessageContaining("positive quoted amount");
+  }
+
+  @Test
+  void perAssetMultiBuildingIsolatesInspectionItemsAndExcludesSharedFeesFromDispatch() {
+    LocalDate requestedFrom = LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")).plusDays(30);
+    LocalDate requestedUntil = requestedFrom.plusDays(4);
+
+    CreateServiceRequest createDto =
+        new CreateServiceRequest(
+            b1Id,
+            "Campus isolated inspection items",
+            requestedFrom,
+            requestedUntil,
+            "Asia/Ho_Chi_Minh",
+            LocalTime.of(8, 0),
+            LocalTime.of(17, 0),
+            RequestType.ONE_TIME,
+            null,
+            null,
+            null,
+            null,
+            null,
+            List.of(b1Id, b2Id, b3Id));
+
+    ServiceRequestResponse created = service.create(customerId, createDto);
+    storedRequest.setInspectionItems(List.of("General structural baseline"));
+    ReflectionTestUtils.setField(storedRequest, "assignedManagerId", managerId);
+    Instant firstStart =
+        requestedFrom.atTime(9, 0).atZone(ZoneId.of("Asia/Ho_Chi_Minh")).toInstant();
+    Instant firstEnd =
+        requestedFrom.atTime(11, 0).atZone(ZoneId.of("Asia/Ho_Chi_Minh")).toInstant();
+
+    IssueServiceQuoteRequest quoteInput =
+        new IssueServiceQuoteRequest(
+            "3 buildings isolated checkpoints",
+            firstStart,
+            firstEnd,
+            null,
+            null,
+            List.of(),
+            null,
+            List.of(
+                new IssueServiceQuoteRequest.QuoteLineItemInput(
+                    b1Id, "Curtain wall scan", "m²", new BigDecimal("10000"), 1200),
+                new IssueServiceQuoteRequest.QuoteLineItemInput(
+                    b2Id, "Roof sheet scan", "100m²", new BigDecimal("500000"), 4),
+                new IssueServiceQuoteRequest.QuoteLineItemInput(
+                    b3Id, "Cooling tower audit", "H", new BigDecimal("100000"), 20),
+                new IssueServiceQuoteRequest.QuoteLineItemInput(
+                    null, "Shared mobilization", "gói", new BigDecimal("500000"), 1)));
+
+    // Shared fee (assetId == null) is excluded from resolvedInspectionItems().
+    assertThat(quoteInput.resolvedInspectionItems())
+        .containsExactly("Curtain wall scan", "Roof sheet scan", "Cooling tower audit");
+
+    ServiceRequestResponse quoted = service.saveQuote(managerId, created.id(), quoteInput);
+    // Multi-building per-asset quote preserves the customer's original request checklist instead
+    // of merging cross-building checkpoints & shared fees into request.inspectionItems.
+    assertThat(quoted.inspectionItems()).containsExactly("General structural baseline");
+
+    ServiceRequestResponse accepted =
+        service.acceptQuote(
+            customerId,
+            created.id(),
+            new AcceptServiceQuoteRequest(quoted.currentQuote().rowVersion()));
+    storedRequest.recordSignedContract("contracts/signed.pdf");
+    storedRequest.confirmOnlineDeposit("SEPAY-DEP-ISO", accepted.depositAmount(), "SEPAY");
+    for (ServiceRequestOccurrence occ : storedOccurrences) {
+      occ.confirmDeposit("SEPAY-DEP-ISO", "SEPAY", Instant.now());
+    }
+
+    Drone lockedDrone = mock(Drone.class);
+    when(lockedDrone.getId()).thenReturn(droneId);
+    when(lockedDrone.getInspectorOwnerId()).thenReturn(inspectorId);
+    when(lockedDrone.getSerialNumber()).thenReturn("DRONE-ISO");
+    when(lockedDrone.getModel()).thenReturn("Mavic 3T");
+    when(lockedDrone.isEligibleForAssignment()).thenReturn(true);
+    when(lockedDrone.isEligibleForAssignment(any())).thenReturn(true);
+    when(lockedDrone.getRegistrationExpiresAt()).thenReturn(Instant.parse("2030-01-01T00:00:00Z"));
+    when(lockedDrone.getRegistrationNumber()).thenReturn("REG-ISO");
+    when(lockedDrone.getRegistrationFileKey()).thenReturn("reg.pdf");
+    when(lockedDrone.getFeatures()).thenReturn(List.of());
+    when(lockedDrone.resolveMtowKg()).thenReturn(1.0);
+    when(lockedDrone.hasKnownMtow()).thenReturn(true);
+    when(lockedDrone.requiresClassBLicense()).thenReturn(false);
+    when(lockedDrone.requiresClassBForSafety()).thenReturn(false);
+    when(partners.lockEligibleDrone(eq(droneId), eq(inspectorId), any(Instant.class)))
+        .thenReturn(lockedDrone);
+    when(partners.evaluateCandidate(
+            eq(managerId),
+            eq(inspectorId),
+            eq(droneId),
+            any(Instant.class),
+            any(Instant.class),
+            any(Asset.class),
+            any(),
+            eq(false),
+            eq(false)))
+        .thenReturn(
+            new PartnerCandidateEvaluation.Result(
+                inspectorId,
+                droneId,
+                "Inspector",
+                null,
+                "DRONE-ISO",
+                "Mavic 3T",
+                false,
+                List.of(),
+                PartnerCandidateEvaluation.Status.PASS,
+                PartnerCandidateEvaluation.Status.MATCH,
+                null,
+                null,
+                null,
+                List.of(),
+                List.of(),
+                "Advisory"));
+    when(assignment.assign(
+            eq(customerId),
+            any(UUID.class),
+            eq(inspectorId),
+            eq(droneId),
+            any(Instant.class),
+            any(Instant.class),
+            eq(managerId),
+            isNull(),
+            any()))
+        .thenAnswer(inv -> UUID.randomUUID());
+
+    for (ServiceRequestOccurrence occ : storedOccurrences) {
+      service.assignOccurrence(
+          managerId,
+          created.id(),
+          occ.getId(),
+          new AssignOccurrenceRequest(
+              occ.getPlannedStartAt(), occ.getPlannedEndAt(), inspectorId, droneId));
+    }
+
+    verify(assignment)
+        .assign(
+            eq(customerId),
+            eq(b1Id),
+            eq(inspectorId),
+            eq(droneId),
+            any(),
+            any(),
+            eq(managerId),
+            isNull(),
+            eq(List.of("Curtain wall scan")));
+    verify(assignment)
+        .assign(
+            eq(customerId),
+            eq(b2Id),
+            eq(inspectorId),
+            eq(droneId),
+            any(),
+            any(),
+            eq(managerId),
+            isNull(),
+            eq(List.of("Roof sheet scan")));
+    verify(assignment)
+        .assign(
+            eq(customerId),
+            eq(b3Id),
+            eq(inspectorId),
+            eq(droneId),
+            any(),
+            any(),
+            eq(managerId),
+            isNull(),
+            eq(List.of("Cooling tower audit")));
+  }
+
+  @Test
+  void openDepositReceiptAndFinanceHistoryIncludeAllBuildingsAndOneTimeScope() throws Exception {
+    LocalDate requestedFrom = LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")).plusDays(25);
+    LocalDate requestedUntil = requestedFrom.plusDays(3);
+
+    CreateServiceRequest createDto =
+        new CreateServiceRequest(
+            b1Id,
+            "3 buildings · Inspection",
+            requestedFrom,
+            requestedUntil,
+            "Asia/Ho_Chi_Minh",
+            LocalTime.of(8, 0),
+            LocalTime.of(17, 0),
+            RequestType.ONE_TIME,
+            null,
+            null,
+            null,
+            null,
+            null,
+            List.of(b1Id, b2Id, b3Id));
+
+    ServiceRequestResponse created = service.create(customerId, createDto);
+    ReflectionTestUtils.setField(storedRequest, "assignedManagerId", managerId);
+
+    Instant firstStart =
+        requestedFrom.atTime(9, 0).atZone(ZoneId.of("Asia/Ho_Chi_Minh")).toInstant();
+    Instant firstEnd =
+        requestedFrom.atTime(11, 0).atZone(ZoneId.of("Asia/Ho_Chi_Minh")).toInstant();
+
+    ServiceRequestResponse quoted =
+        service.saveQuote(
+            managerId,
+            created.id(),
+            new IssueServiceQuoteRequest(
+                "3 buildings · Inspection",
+                firstStart,
+                firstEnd,
+                null,
+                null,
+                List.of(),
+                null,
+                List.of(
+                    new IssueServiceQuoteRequest.QuoteLineItemInput(
+                        b1Id, "Scan A", "cụm", new BigDecimal("1000000"), 1),
+                    new IssueServiceQuoteRequest.QuoteLineItemInput(
+                        b2Id, "Scan B", "cụm", new BigDecimal("2000000"), 1),
+                    new IssueServiceQuoteRequest.QuoteLineItemInput(
+                        b3Id, "Scan C", "cụm", new BigDecimal("3000000"), 1))));
+
+    when(users.findActiveUser(customerId))
+        .thenReturn(
+            Optional.of(
+                new UserAccess.ActiveUser(
+                    customerId,
+                    Set.of(Roles.CUSTOMER),
+                    "Công ty TNHH Hạ Tầng Demo",
+                    "cust@test.com")));
+
+    service.acceptQuote(
+        customerId,
+        created.id(),
+        new AcceptServiceQuoteRequest(quoted.currentQuote().rowVersion()));
+    storedRequest.recordSignedContract("contracts/requests/" + created.id() + "/signed.pdf");
+    storedRequest.initializeDepositTerms(new BigDecimal("30.00"), new BigDecimal("6000000"));
+    storedRequest.assignDepositSepayOrder(1659140205L);
+    storedRequest.confirmOnlineDeposit(
+        "SEPAY-MOCK-1659140205", new BigDecimal("1800000.00"), "SEPAY");
+
+    when(requests.findByIdAndOwnerCustomerId(created.id(), customerId))
+        .thenReturn(Optional.of(storedRequest));
+
+    var receipt = service.openDepositReceipt(customerId, created.id());
+    byte[] pdfBytes = receipt.stream().readAllBytes();
+    try (PDDocument pdf = PDDocument.load(pdfBytes)) {
+      String text = new PDFTextStripper().getText(pdf);
+      assertThat(text)
+          .contains(
+              "Assets (3)",
+              "Block A (BLD-A)",
+              "Block B (BLD-B)",
+              "Block C (BLD-C)",
+              "Công ty TNHH Hạ Tầng Demo",
+              "One-time (3 flights across 3 assets)")
+          .doesNotContain("Recurring", "H# T#ng");
+    }
+
+    when(occurrences.pagePaidByCustomer(eq(customerId), any())).thenReturn(Page.empty());
+    when(occurrences.findPendingOrDueByCustomer(customerId)).thenReturn(List.of());
+    when(requests.findByOwnerCustomerIdAndDepositStatusOrderByDepositConfirmedAtDesc(
+            customerId, ServiceRequest.DepositStatus.PAID))
+        .thenReturn(List.of(storedRequest));
+
+    var history = service.customerFinanceHistory(customerId, 0, 20);
+    assertThat(history.contractDeposits()).hasSize(1);
+    assertThat(history.contractDeposits().getFirst().assetName())
+        .isEqualTo("Block A, Block B, Block C");
   }
 }

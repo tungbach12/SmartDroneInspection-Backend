@@ -75,7 +75,24 @@ public record ServiceRequestResponse(
     List<ServiceRequestAssetSummary> requestAssets) {
 
   public record ServiceRequestAssetSummary(
-      UUID assetId, String assetName, String assetCode, String assetLocationText) {}
+      UUID assetId,
+      String assetName,
+      String assetCode,
+      String assetLocationText,
+      UUID categoryId,
+      BigDecimal structureHeightMeters,
+      BigDecimal footprintAreaSquareMeters,
+      List<String> inspectionItems) {
+
+    public ServiceRequestAssetSummary {
+      inspectionItems = inspectionItems == null ? List.of() : List.copyOf(inspectionItems);
+    }
+
+    public ServiceRequestAssetSummary(
+        UUID assetId, String assetName, String assetCode, String assetLocationText) {
+      this(assetId, assetName, assetCode, assetLocationText, null, null, null, List.of());
+    }
+  }
 
   public ServiceRequestResponse(
       UUID id,

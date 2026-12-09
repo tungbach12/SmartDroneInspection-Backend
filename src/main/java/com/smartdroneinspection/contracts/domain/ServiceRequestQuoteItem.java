@@ -19,8 +19,14 @@ public class ServiceRequestQuoteItem {
   @Column(name = "quote_id", nullable = false)
   private UUID quoteId;
 
+  @Column(name = "asset_id")
+  private UUID assetId;
+
   @Column(name = "item_label", nullable = false, length = 200)
   private String itemLabel;
+
+  @Column(name = "unit_label", length = 40)
+  private String unitLabel;
 
   @Column(name = "unit_price_vnd", nullable = false, precision = 15, scale = 2)
   private BigDecimal unitPriceVnd;
@@ -35,6 +41,17 @@ public class ServiceRequestQuoteItem {
 
   public ServiceRequestQuoteItem(
       UUID quoteId, String itemLabel, BigDecimal unitPriceVnd, int quantity, int sortOrder) {
+    this(quoteId, null, itemLabel, null, unitPriceVnd, quantity, sortOrder);
+  }
+
+  public ServiceRequestQuoteItem(
+      UUID quoteId,
+      UUID assetId,
+      String itemLabel,
+      String unitLabel,
+      BigDecimal unitPriceVnd,
+      int quantity,
+      int sortOrder) {
     if (quoteId == null || itemLabel == null || itemLabel.isBlank()) {
       throw new IllegalArgumentException("Quote item label and quote ID are required");
     }
@@ -42,10 +59,20 @@ public class ServiceRequestQuoteItem {
       throw new IllegalArgumentException("Quote item unit price and quantity must be positive");
     }
     this.quoteId = quoteId;
+    this.assetId = assetId;
     this.itemLabel = itemLabel.trim();
+    this.unitLabel = normalizeUnitLabel(unitLabel);
     this.unitPriceVnd = unitPriceVnd.setScale(2, RoundingMode.HALF_UP);
     this.quantity = quantity;
     this.sortOrder = sortOrder;
+  }
+
+  private static String normalizeUnitLabel(String raw) {
+    if (raw == null || raw.isBlank()) {
+      return null;
+    }
+    String trimmed = raw.trim();
+    return trimmed.length() > 40 ? trimmed.substring(0, 40) : trimmed;
   }
 
   public BigDecimal getLineTotalVnd() {
@@ -60,8 +87,16 @@ public class ServiceRequestQuoteItem {
     return quoteId;
   }
 
+  public UUID getAssetId() {
+    return assetId;
+  }
+
   public String getItemLabel() {
     return itemLabel;
+  }
+
+  public String getUnitLabel() {
+    return unitLabel;
   }
 
   public BigDecimal getUnitPriceVnd() {
