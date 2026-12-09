@@ -6,4 +6,11 @@ import jakarta.validation.constraints.Size;
 public record UpdateCategoryRequest(
     @NotBlank @Size(max = 64) String code,
     @NotBlank @Size(max = 160) String name,
-    @Size(max = 2000) String description) {}
+    @Size(max = 160) String nameVi,
+    @Size(max = 2000) String description,
+    @Size(max = 2000) String descriptionVi) {
+
+  public UpdateCategoryRequest(String code, String name, String description) {
+    this(code, name, null, description, null);
+  }
+}
