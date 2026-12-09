@@ -64,6 +64,15 @@ public class PlatformOperationsSettingsService implements PlatformOperationsPoli
         .orElse(DEFAULT_GEOFENCE_PROXIMITY_BUFFER_METERS);
   }
 
+  @Override
+  @Transactional(readOnly = true)
+  public int getPreFlightValidityHours() {
+    return repository
+        .findFirstByOrderByUpdatedAtDesc()
+        .map(PlatformOperationsSettings::getPreFlightValidityHours)
+        .orElse(DEFAULT_PRE_FLIGHT_VALIDITY_HOURS);
+  }
+
   @Transactional(readOnly = true)
   public PlatformOperationsSettingsResponse getSettings(UUID actorId) {
     requireAdmin(actorId);
@@ -106,6 +115,23 @@ public class PlatformOperationsSettingsService implements PlatformOperationsPoli
       Integer serviceRequestLeadDays,
       Integer apiRequestTimeoutSeconds,
       Integer geofenceProximityBufferMeters) {
+    return updateSettings(
+        actorId,
+        assignmentAcceptanceTimeoutHours,
+        serviceRequestLeadDays,
+        apiRequestTimeoutSeconds,
+        geofenceProximityBufferMeters,
+        null);
+  }
+
+  @Transactional
+  public PlatformOperationsSettingsResponse updateSettings(
+      UUID actorId,
+      int assignmentAcceptanceTimeoutHours,
+      Integer serviceRequestLeadDays,
+      Integer apiRequestTimeoutSeconds,
+      Integer geofenceProximityBufferMeters,
+      Integer preFlightValidityHours) {
     requireAdmin(actorId);
     PlatformOperationsSettings settings = repository.findFirstByOrderByUpdatedAtDesc().orElse(null);
     int resolvedLeadDays =
@@ -126,6 +152,12 @@ public class PlatformOperationsSettingsService implements PlatformOperationsPoli
             : settings != null
                 ? settings.getGeofenceProximityBufferMeters()
                 : DEFAULT_GEOFENCE_PROXIMITY_BUFFER_METERS;
+    int resolvedPreFlightHours =
+        preFlightValidityHours != null
+            ? preFlightValidityHours
+            : settings != null
+                ? settings.getPreFlightValidityHours()
+                : DEFAULT_PRE_FLIGHT_VALIDITY_HOURS;
     if (settings == null) {
       settings =
           new PlatformOperationsSettings(
@@ -133,6 +165,7 @@ public class PlatformOperationsSettingsService implements PlatformOperationsPoli
               resolvedLeadDays,
               resolvedTimeoutSeconds,
               resolvedBufferMeters,
+              resolvedPreFlightHours,
               actorId);
     } else {
       settings.updateSettings(
@@ -140,6 +173,7 @@ public class PlatformOperationsSettingsService implements PlatformOperationsPoli
           resolvedLeadDays,
           resolvedTimeoutSeconds,
           resolvedBufferMeters,
+          resolvedPreFlightHours,
           actorId);
     }
     return PlatformOperationsSettingsResponse.from(repository.saveAndFlush(settings));
