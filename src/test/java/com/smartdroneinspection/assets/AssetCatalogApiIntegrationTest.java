@@ -173,10 +173,11 @@ class AssetCatalogApiIntegrationTest {
                     .content(
                         "{\"templateType\":\"CATEGORY_INSPECTION_ITEM\",\"categoryId\":\""
                             + fixture.categoryId()
-                            + "\",\"label\":\"Curtain wall silicone sealant\",\"sortOrder\":1,\"defaultUnitPriceVnd\":2500000}"))
+                            + "\",\"label\":\"Curtain wall silicone sealant\",\"sortOrder\":1,\"defaultUnitPriceVnd\":250000,\"defaultUnitBasis\":\"AREA_BLOCK_100\"}"))
             .andExpect(status().isCreated())
             .andExpect(jsonPath("$.data.label").value("Curtain wall silicone sealant"))
-            .andExpect(jsonPath("$.data.defaultUnitPriceVnd").value(2500000))
+            .andExpect(jsonPath("$.data.defaultUnitPriceVnd").value(250000))
+            .andExpect(jsonPath("$.data.defaultUnitBasis").value("AREA_BLOCK_100"))
             .andReturn()
             .getResponse()
             .getContentAsString();
@@ -189,10 +190,21 @@ class AssetCatalogApiIntegrationTest {
                 .with(admin(fixture.adminId()))
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(
-                    "{\"label\":\"Curtain wall & structural glazing\",\"sortOrder\":2,\"active\":true,\"defaultUnitPriceVnd\":3000000}"))
+                    "{\"label\":\"Curtain wall & structural glazing\",\"sortOrder\":2,\"active\":true,\"defaultUnitPriceVnd\":30000,\"defaultUnitBasis\":\"AREA_M2\"}"))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.data.label").value("Curtain wall & structural glazing"))
-        .andExpect(jsonPath("$.data.defaultUnitPriceVnd").value(3000000));
+        .andExpect(jsonPath("$.data.defaultUnitPriceVnd").value(30000))
+        .andExpect(jsonPath("$.data.defaultUnitBasis").value("AREA_M2"));
+
+    mockMvc
+        .perform(
+            put("/api/v1/asset-categories/checklist-templates/{templateId}", templateId)
+                .with(admin(fixture.adminId()))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    "{\"label\":\"Curtain wall & structural glazing\",\"sortOrder\":2,\"active\":true,\"defaultUnitBasis\":\"INVALID_UNIT\"}"))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
 
     mockMvc
         .perform(

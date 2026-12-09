@@ -17,10 +17,40 @@ public record UpdateChecklistTemplateRequest(
     Boolean active,
     Boolean required,
     @DecimalMin("0") BigDecimal defaultUnitPriceVnd,
-    Boolean clearDefaultUnitPrice) {
+    Boolean clearDefaultUnitPrice,
+    @Size(max = 32) String defaultUnitBasis) {
 
   public UpdateChecklistTemplateRequest(
       String label, Integer sortOrder, Boolean active, Boolean required) {
-    this(null, label, null, null, null, null, null, sortOrder, active, required, null, null);
+    this(null, label, null, null, null, null, null, sortOrder, active, required, null, null, null);
+  }
+
+  public UpdateChecklistTemplateRequest(
+      String category,
+      String label,
+      String labelVi,
+      String details,
+      String detailsVi,
+      String referenceThreshold,
+      Boolean safetyCritical,
+      Integer sortOrder,
+      Boolean active,
+      Boolean required,
+      BigDecimal defaultUnitPriceVnd,
+      Boolean clearDefaultUnitPrice) {
+    this(
+        category,
+        label,
+        labelVi,
+        details,
+        detailsVi,
+        referenceThreshold,
+        safetyCritical,
+        sortOrder,
+        active,
+        required,
+        defaultUnitPriceVnd,
+        clearDefaultUnitPrice,
+        null);
   }
 }
