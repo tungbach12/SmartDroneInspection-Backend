@@ -22,6 +22,8 @@ public class PlatformOperationsSettings {
   public static final int MAX_API_TIMEOUT_SECONDS = 600;
   public static final int MIN_GEOFENCE_PROXIMITY_BUFFER_METERS = 10;
   public static final int MAX_GEOFENCE_PROXIMITY_BUFFER_METERS = 5000;
+  public static final int MIN_PRE_FLIGHT_VALIDITY_HOURS = 0;
+  public static final int MAX_PRE_FLIGHT_VALIDITY_HOURS = 24;
 
   @Id @GeneratedValue private UUID id;
 
@@ -40,6 +42,10 @@ public class PlatformOperationsSettings {
   @Column(name = "geofence_proximity_buffer_meters", nullable = false)
   private int geofenceProximityBufferMeters =
       PlatformOperationsPolicyPort.DEFAULT_GEOFENCE_PROXIMITY_BUFFER_METERS;
+
+  @Column(name = "pre_flight_validity_hours", nullable = false)
+  private int preFlightValidityHours =
+      PlatformOperationsPolicyPort.DEFAULT_PRE_FLIGHT_VALIDITY_HOURS;
 
   @Column(name = "updated_by_user_id")
   private UUID updatedByUserId;
@@ -84,11 +90,28 @@ public class PlatformOperationsSettings {
       int apiRequestTimeoutSeconds,
       int geofenceProximityBufferMeters,
       UUID updatedByUserId) {
+    this(
+        assignmentAcceptanceTimeoutHours,
+        serviceRequestLeadDays,
+        apiRequestTimeoutSeconds,
+        geofenceProximityBufferMeters,
+        PlatformOperationsPolicyPort.DEFAULT_PRE_FLIGHT_VALIDITY_HOURS,
+        updatedByUserId);
+  }
+
+  public PlatformOperationsSettings(
+      int assignmentAcceptanceTimeoutHours,
+      int serviceRequestLeadDays,
+      int apiRequestTimeoutSeconds,
+      int geofenceProximityBufferMeters,
+      int preFlightValidityHours,
+      UUID updatedByUserId) {
     updateSettings(
         assignmentAcceptanceTimeoutHours,
         serviceRequestLeadDays,
         apiRequestTimeoutSeconds,
         geofenceProximityBufferMeters,
+        preFlightValidityHours,
         updatedByUserId);
   }
 
@@ -128,6 +151,22 @@ public class PlatformOperationsSettings {
       int apiRequestTimeoutSeconds,
       int geofenceProximityBufferMeters,
       UUID updatedByUserId) {
+    updateSettings(
+        assignmentAcceptanceTimeoutHours,
+        serviceRequestLeadDays,
+        apiRequestTimeoutSeconds,
+        geofenceProximityBufferMeters,
+        this.preFlightValidityHours,
+        updatedByUserId);
+  }
+
+  public void updateSettings(
+      int assignmentAcceptanceTimeoutHours,
+      int serviceRequestLeadDays,
+      int apiRequestTimeoutSeconds,
+      int geofenceProximityBufferMeters,
+      int preFlightValidityHours,
+      UUID updatedByUserId) {
     if (assignmentAcceptanceTimeoutHours < MIN_TIMEOUT_HOURS
         || assignmentAcceptanceTimeoutHours > MAX_TIMEOUT_HOURS) {
       throw new IllegalArgumentException(
@@ -164,10 +203,20 @@ public class PlatformOperationsSettings {
               + MAX_GEOFENCE_PROXIMITY_BUFFER_METERS
               + " meters");
     }
+    if (preFlightValidityHours < MIN_PRE_FLIGHT_VALIDITY_HOURS
+        || preFlightValidityHours > MAX_PRE_FLIGHT_VALIDITY_HOURS) {
+      throw new IllegalArgumentException(
+          "Pre-flight validity window must be between "
+              + MIN_PRE_FLIGHT_VALIDITY_HOURS
+              + " and "
+              + MAX_PRE_FLIGHT_VALIDITY_HOURS
+              + " hours");
+    }
     this.assignmentAcceptanceTimeoutHours = assignmentAcceptanceTimeoutHours;
     this.serviceRequestLeadDays = serviceRequestLeadDays;
     this.apiRequestTimeoutSeconds = apiRequestTimeoutSeconds;
     this.geofenceProximityBufferMeters = geofenceProximityBufferMeters;
+    this.preFlightValidityHours = preFlightValidityHours;
     this.updatedByUserId = updatedByUserId;
     this.updatedAt = Instant.now();
   }
@@ -190,6 +239,10 @@ public class PlatformOperationsSettings {
 
   public int getGeofenceProximityBufferMeters() {
     return geofenceProximityBufferMeters;
+  }
+
+  public int getPreFlightValidityHours() {
+    return preFlightValidityHours;
   }
 
   public UUID getUpdatedByUserId() {

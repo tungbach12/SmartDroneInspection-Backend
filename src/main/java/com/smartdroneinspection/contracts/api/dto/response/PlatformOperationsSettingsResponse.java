@@ -10,6 +10,7 @@ public record PlatformOperationsSettingsResponse(
     int serviceRequestLeadDays,
     int apiRequestTimeoutSeconds,
     int geofenceProximityBufferMeters,
+    int preFlightValidityHours,
     UUID updatedByUserId,
     Instant updatedAt) {
 
@@ -19,6 +20,7 @@ public record PlatformOperationsSettingsResponse(
         settings.getServiceRequestLeadDays(),
         settings.getApiRequestTimeoutSeconds(),
         settings.getGeofenceProximityBufferMeters(),
+        settings.getPreFlightValidityHours(),
         settings.getUpdatedByUserId(),
         settings.getUpdatedAt());
   }
@@ -29,6 +31,7 @@ public record PlatformOperationsSettingsResponse(
         PlatformOperationsPolicyPort.DEFAULT_SERVICE_REQUEST_LEAD_DAYS,
         PlatformOperationsPolicyPort.DEFAULT_API_REQUEST_TIMEOUT_SECONDS,
         PlatformOperationsPolicyPort.DEFAULT_GEOFENCE_PROXIMITY_BUFFER_METERS,
+        PlatformOperationsPolicyPort.DEFAULT_PRE_FLIGHT_VALIDITY_HOURS,
         null,
         null);
   }

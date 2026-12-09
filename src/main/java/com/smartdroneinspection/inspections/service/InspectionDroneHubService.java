@@ -664,6 +664,12 @@ public class InspectionDroneHubService {
                   && !"[]".equals(flight.getFlightTraceJson())))) {
         return toPersistedFlightReport(session, flight);
       }
+      if (session.isOpen() && !flight.hasPersistedReport()) {
+        throw failure(
+            HttpStatus.CONFLICT,
+            "FIELD_SESSION_NOT_COMPLETED",
+            "Flight report is available after the active field session is completed or aborted.");
+      }
       return fetchAndPersistHubFlightReport(
           inspectionId,
           sessionId,

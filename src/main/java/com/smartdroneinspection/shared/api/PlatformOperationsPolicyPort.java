@@ -7,6 +7,7 @@ public interface PlatformOperationsPolicyPort {
   int DEFAULT_SERVICE_REQUEST_LEAD_DAYS = 20;
   int DEFAULT_API_REQUEST_TIMEOUT_SECONDS = 120;
   int DEFAULT_GEOFENCE_PROXIMITY_BUFFER_METERS = 50;
+  int DEFAULT_PRE_FLIGHT_VALIDITY_HOURS = 2;
 
   int getAssignmentAcceptanceTimeoutHours();
 
@@ -16,5 +17,9 @@ public interface PlatformOperationsPolicyPort {
 
   default int getGeofenceProximityBufferMeters() {
     return DEFAULT_GEOFENCE_PROXIMITY_BUFFER_METERS;
+  }
+
+  default int getPreFlightValidityHours() {
+    return DEFAULT_PRE_FLIGHT_VALIDITY_HOURS;
   }
 }

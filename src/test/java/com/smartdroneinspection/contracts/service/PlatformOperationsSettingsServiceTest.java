@@ -39,6 +39,7 @@ class PlatformOperationsSettingsServiceTest {
     assertThat(service.getServiceRequestLeadDays()).isEqualTo(20);
     assertThat(service.getApiRequestTimeoutSeconds()).isEqualTo(120);
     assertThat(service.getGeofenceProximityBufferMeters()).isEqualTo(50);
+    assertThat(service.getPreFlightValidityHours()).isEqualTo(2);
   }
 
   @Test
@@ -62,11 +63,13 @@ class PlatformOperationsSettingsServiceTest {
     when(repository.saveAndFlush(any(PlatformOperationsSettings.class)))
         .thenAnswer(inv -> inv.getArgument(0));
 
-    PlatformOperationsSettingsResponse updated = service.updateSettings(adminId, 48, 10, 240, 125);
+    PlatformOperationsSettingsResponse updated =
+        service.updateSettings(adminId, 48, 10, 240, 125, 4);
     assertThat(updated.assignmentAcceptanceTimeoutHours()).isEqualTo(48);
     assertThat(updated.serviceRequestLeadDays()).isEqualTo(10);
     assertThat(updated.apiRequestTimeoutSeconds()).isEqualTo(240);
     assertThat(updated.geofenceProximityBufferMeters()).isEqualTo(125);
+    assertThat(updated.preFlightValidityHours()).isEqualTo(4);
     assertThat(updated.updatedByUserId()).isEqualTo(adminId);
   }
 
@@ -134,6 +137,10 @@ class PlatformOperationsSettingsServiceTest {
     assertThatThrownBy(() -> new PlatformOperationsSettings(24, 20, 9, UUID.randomUUID()))
         .isInstanceOf(IllegalArgumentException.class);
     assertThatThrownBy(() -> new PlatformOperationsSettings(24, 20, 601, UUID.randomUUID()))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() -> new PlatformOperationsSettings(24, 20, 120, 50, -1, UUID.randomUUID()))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() -> new PlatformOperationsSettings(24, 20, 120, 50, 25, UUID.randomUUID()))
         .isInstanceOf(IllegalArgumentException.class);
   }
 }

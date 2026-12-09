@@ -28,11 +28,19 @@ public class PlatformOperationsSettingsController {
   }
 
   public record ClientTimeoutResponse(
-      int apiRequestTimeoutSeconds, int geofenceProximityBufferMeters) {
+      int apiRequestTimeoutSeconds, int geofenceProximityBufferMeters, int preFlightValidityHours) {
     public ClientTimeoutResponse(int apiRequestTimeoutSeconds) {
       this(
           apiRequestTimeoutSeconds,
-          PlatformOperationsPolicyPort.DEFAULT_GEOFENCE_PROXIMITY_BUFFER_METERS);
+          PlatformOperationsPolicyPort.DEFAULT_GEOFENCE_PROXIMITY_BUFFER_METERS,
+          PlatformOperationsPolicyPort.DEFAULT_PRE_FLIGHT_VALIDITY_HOURS);
+    }
+
+    public ClientTimeoutResponse(int apiRequestTimeoutSeconds, int geofenceProximityBufferMeters) {
+      this(
+          apiRequestTimeoutSeconds,
+          geofenceProximityBufferMeters,
+          PlatformOperationsPolicyPort.DEFAULT_PRE_FLIGHT_VALIDITY_HOURS);
     }
   }
 
@@ -42,7 +50,8 @@ public class PlatformOperationsSettingsController {
     return ApiResponse.success(
         new ClientTimeoutResponse(
             operationsSettings.getApiRequestTimeoutSeconds(),
-            operationsSettings.getGeofenceProximityBufferMeters()));
+            operationsSettings.getGeofenceProximityBufferMeters(),
+            operationsSettings.getPreFlightValidityHours()));
   }
 
   @GetMapping
@@ -63,7 +72,8 @@ public class PlatformOperationsSettingsController {
             request.assignmentAcceptanceTimeoutHours(),
             request.serviceRequestLeadDays(),
             request.apiRequestTimeoutSeconds(),
-            request.geofenceProximityBufferMeters()));
+            request.geofenceProximityBufferMeters(),
+            request.preFlightValidityHours()));
   }
 
   private static UUID actorId(Jwt jwt) {
