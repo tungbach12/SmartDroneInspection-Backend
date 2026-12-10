@@ -32,12 +32,41 @@ class RemoteTelemetrySessionStore {
   static final long STALE_SECONDS = 5L;
   static final long DISCONNECT_SECONDS = 15L;
   private static final int MAX_TRACE_POINTS = 5000;
+  private static final int MAX_DEBUG_EVENTS = 200;
+  private static final int MAX_DEBUG_SAMPLES = 300;
+  private static final long DEBUG_SAMPLE_INTERVAL_MS = 1_000L;
   private static final int SEND_TIME_LIMIT_MS = 5_000;
   private static final int BUFFER_SIZE_LIMIT_BYTES = 128 * 1024;
   private static final Duration ABANDONED_TTL = Duration.ofHours(12);
   private static final Logger log = LoggerFactory.getLogger(RemoteTelemetrySessionStore.class);
 
   record SessionKey(UUID inspectionId, UUID fieldSessionId) {}
+
+  record DebugEventFrame(Instant recordedAt, String category, String severity, String message) {}
+
+  record DebugTelemetryFrame(
+      String mavlinkSource,
+      Double batteryVoltageV,
+      Double batteryCurrentA,
+      Double hdop,
+      Double vdop,
+      Double rollDeg,
+      Double pitchDeg,
+      Double yawDeg,
+      List<Integer> rcChannels,
+      Integer rcRssi,
+      List<Integer> servoOutputs,
+      Double vibrationX,
+      Double vibrationY,
+      Double vibrationZ,
+      Long clipping0,
+      Long clipping1,
+      Long clipping2,
+      Integer ekfFlags,
+      Double ekfCompassVariance,
+      Double ekfPosHorizVariance,
+      Double ekfPosVertVariance,
+      Double ekfVelocityVariance) {}
 
   record TelemetryFrame(
       boolean connected,
@@ -52,7 +81,41 @@ class RemoteTelemetrySessionStore {
       Integer satellitesVisible,
       String flightMode,
       Boolean armed,
-      Integer currentWaypoint) {
+      Integer currentWaypoint,
+      DebugTelemetryFrame debug,
+      List<DebugEventFrame> debugEvents) {
+
+    TelemetryFrame(
+        boolean connected,
+        String signalState,
+        Double latitude,
+        Double longitude,
+        Double altitudeMeters,
+        Double groundSpeedMps,
+        Double headingDeg,
+        Integer batteryPercent,
+        Integer gpsFixType,
+        Integer satellitesVisible,
+        String flightMode,
+        Boolean armed,
+        Integer currentWaypoint) {
+      this(
+          connected,
+          signalState,
+          latitude,
+          longitude,
+          altitudeMeters,
+          groundSpeedMps,
+          headingDeg,
+          batteryPercent,
+          gpsFixType,
+          satellitesVisible,
+          flightMode,
+          armed,
+          currentWaypoint,
+          null,
+          List.of());
+    }
 
     TelemetryFrame(
         boolean connected,
@@ -78,7 +141,9 @@ class RemoteTelemetrySessionStore {
           null,
           flightMode,
           armed,
-          currentWaypoint);
+          currentWaypoint,
+          null,
+          List.of());
     }
   }
 
@@ -260,6 +325,32 @@ class RemoteTelemetrySessionStore {
     private Instant closedAt;
     private SmartDroneHubPort.FlightReport frozenReport;
 
+    private final List<SmartDroneHubPort.FlightDebugEvent> debugEvents = new ArrayList<>();
+    private final List<SmartDroneHubPort.FlightDebugSample> debugSamples = new ArrayList<>();
+    private String bridgeSource;
+    private int framesIngested;
+    private boolean hasRichDebugPayload;
+    private Instant lastDebugSampleAt;
+    private String lastLoggedMode;
+    private Boolean lastLoggedArmed;
+    private String lastLoggedSignal;
+    private Instant lastVibeWarnAt;
+    private Instant lastEkfWarnAt;
+    private Double minVoltageV;
+    private Double maxCurrentA;
+    private Double minHdop;
+    private Double maxHdop;
+    private Double maxVibrationX;
+    private Double maxVibrationY;
+    private Double maxVibrationZ;
+    private Long maxClippingTotal;
+    private Double maxCompassVariance;
+    private Double maxPosHorizVariance;
+    private Integer ch1Min;
+    private Integer ch1Max;
+    private Integer ch2Min;
+    private Integer ch2Max;
+
     private RemoteMission(UUID inspectionId, UUID fieldSessionId, String resumeToken) {
       this.inspectionId = inspectionId;
       this.fieldSessionId = fieldSessionId;
@@ -301,17 +392,50 @@ class RemoteTelemetrySessionStore {
       if (frozenReport != null || closedAt != null) {
         return null;
       }
+      framesIngested++;
+      appendIncomingDebugEvents(frame.debugEvents(), now);
+      if (frame.debug() != null) {
+        hasRichDebugPayload = true;
+        if (frame.debug().mavlinkSource() != null && !frame.debug().mavlinkSource().isBlank()) {
+          bridgeSource = frame.debug().mavlinkSource().trim();
+        }
+      }
       linkConnected = frame.connected();
       if (!frame.connected()) {
+        if (!"DISCONNECTED".equals(lastSignalState)) {
+          recordSignalTransition("DISCONNECTED", now);
+        }
         lastSignalState = "DISCONNECTED";
         return null;
       }
-      lastSignalState = "DEGRADED".equalsIgnoreCase(frame.signalState()) ? "DEGRADED" : "CONNECTED";
+      String nextSignal =
+          "DEGRADED".equalsIgnoreCase(frame.signalState()) ? "DEGRADED" : "CONNECTED";
+      if (!nextSignal.equals(lastLoggedSignal)) {
+        recordSignalTransition(nextSignal, now);
+      }
+      lastSignalState = nextSignal;
       lastHeartbeatAt = now;
+      boolean modeChanged = false;
+      boolean armedChanged = false;
       if (frame.flightMode() != null && !frame.flightMode().isBlank()) {
-        flightMode = frame.flightMode().trim();
+        String nextMode = frame.flightMode().trim();
+        if (!nextMode.equals(lastLoggedMode)) {
+          modeChanged = true;
+          lastLoggedMode = nextMode;
+          appendDebugEvent(now, "MODE_CHANGE", "INFO", "Flight mode -> " + nextMode);
+        }
+        flightMode = nextMode;
       }
       if (frame.armed() != null) {
+        if (!frame.armed().equals(lastLoggedArmed)) {
+          armedChanged = true;
+          lastLoggedArmed = frame.armed();
+          appendDebugEvent(
+              now,
+              "ARM_CHANGE",
+              Boolean.TRUE.equals(frame.armed()) ? "NOTICE" : "INFO",
+              Boolean.TRUE.equals(frame.armed()) ? "Motors ARMED" : "Motors DISARMED");
+        }
         armed = frame.armed();
         if (Boolean.TRUE.equals(frame.armed())) {
           hasBeenArmed = true;
@@ -346,6 +470,7 @@ class RemoteTelemetrySessionStore {
       if (frame.satellitesVisible() != null) {
         satellitesVisible = frame.satellitesVisible();
       }
+      recordDebugTelemetry(frame.debug(), modeChanged || armedChanged, now);
       if (isValidGps(frame.latitude(), frame.longitude())) {
         double lat = frame.latitude();
         double lon = frame.longitude();
@@ -470,8 +595,237 @@ class RemoteTelemetrySessionStore {
               finalState,
               "Telemetry is live MAVLink data.",
               List.copyOf(flightTrace),
-              null);
+              null,
+              buildDebugLog());
       return frozenReport;
+    }
+
+    private void appendIncomingDebugEvents(List<DebugEventFrame> incoming, Instant fallbackTime) {
+      if (incoming == null || incoming.isEmpty()) {
+        return;
+      }
+      for (DebugEventFrame ev : incoming) {
+        if (ev == null || ev.message() == null || ev.message().isBlank()) {
+          continue;
+        }
+        appendDebugEvent(
+            ev.recordedAt() != null ? ev.recordedAt() : fallbackTime,
+            ev.category() != null && !ev.category().isBlank() ? ev.category().trim() : "STATUSTEXT",
+            ev.severity() != null && !ev.severity().isBlank() ? ev.severity().trim() : "INFO",
+            ev.message().trim());
+      }
+    }
+
+    private void recordSignalTransition(String nextSignal, Instant now) {
+      lastLoggedSignal = nextSignal;
+      String severity = "CONNECTED".equals(nextSignal) ? "INFO" : "WARNING";
+      appendDebugEvent(now, "LINK_EVENT", severity, "Telemetry signal -> " + nextSignal);
+    }
+
+    private void appendDebugEvent(
+        Instant recordedAt, String category, String severity, String message) {
+      if (debugEvents.size() >= MAX_DEBUG_EVENTS) {
+        return;
+      }
+      debugEvents.add(
+          new SmartDroneHubPort.FlightDebugEvent(recordedAt, category, severity, message));
+    }
+
+    private void recordDebugTelemetry(DebugTelemetryFrame dbg, boolean forceSample, Instant now) {
+      if (dbg == null && !forceSample) {
+        return;
+      }
+      Long clipTotal = null;
+      Integer ch1 = null;
+      Integer ch2 = null;
+      Integer ch3 = null;
+      Integer ch4 = null;
+      Integer ch5 = null;
+      Integer ch8 = null;
+      Integer s3 = null;
+      Integer s4 = null;
+      Integer s5 = null;
+      Integer s6 = null;
+      if (dbg != null) {
+        if (dbg.batteryVoltageV() != null && Double.isFinite(dbg.batteryVoltageV())) {
+          minVoltageV =
+              minVoltageV == null
+                  ? dbg.batteryVoltageV()
+                  : Math.min(minVoltageV, dbg.batteryVoltageV());
+        }
+        if (dbg.batteryCurrentA() != null && Double.isFinite(dbg.batteryCurrentA())) {
+          maxCurrentA =
+              maxCurrentA == null
+                  ? dbg.batteryCurrentA()
+                  : Math.max(maxCurrentA, dbg.batteryCurrentA());
+        }
+        if (dbg.hdop() != null && Double.isFinite(dbg.hdop())) {
+          minHdop = minHdop == null ? dbg.hdop() : Math.min(minHdop, dbg.hdop());
+          maxHdop = maxHdop == null ? dbg.hdop() : Math.max(maxHdop, dbg.hdop());
+        }
+        if (dbg.vibrationX() != null && Double.isFinite(dbg.vibrationX())) {
+          maxVibrationX =
+              maxVibrationX == null ? dbg.vibrationX() : Math.max(maxVibrationX, dbg.vibrationX());
+        }
+        if (dbg.vibrationY() != null && Double.isFinite(dbg.vibrationY())) {
+          maxVibrationY =
+              maxVibrationY == null ? dbg.vibrationY() : Math.max(maxVibrationY, dbg.vibrationY());
+        }
+        if (dbg.vibrationZ() != null && Double.isFinite(dbg.vibrationZ())) {
+          maxVibrationZ =
+              maxVibrationZ == null ? dbg.vibrationZ() : Math.max(maxVibrationZ, dbg.vibrationZ());
+        }
+        if (dbg.clipping0() != null || dbg.clipping1() != null || dbg.clipping2() != null) {
+          long sum =
+              (dbg.clipping0() != null ? dbg.clipping0() : 0L)
+                  + (dbg.clipping1() != null ? dbg.clipping1() : 0L)
+                  + (dbg.clipping2() != null ? dbg.clipping2() : 0L);
+          clipTotal = sum;
+          long prevMax = maxClippingTotal != null ? maxClippingTotal : 0L;
+          if (sum > prevMax) {
+            appendDebugEvent(
+                now,
+                "SENSOR_WARN",
+                "WARNING",
+                "IMU accelerometer clipping detected (total=" + sum + ")");
+          }
+          maxClippingTotal = Math.max(prevMax, sum);
+        }
+        double peakVibe =
+            Math.max(
+                dbg.vibrationX() != null ? dbg.vibrationX() : 0.0,
+                Math.max(
+                    dbg.vibrationY() != null ? dbg.vibrationY() : 0.0,
+                    dbg.vibrationZ() != null ? dbg.vibrationZ() : 0.0));
+        if (peakVibe >= 30.0
+            && (lastVibeWarnAt == null
+                || Duration.between(lastVibeWarnAt, now).getSeconds() >= 5)) {
+          lastVibeWarnAt = now;
+          appendDebugEvent(
+              now,
+              "SENSOR_WARN",
+              peakVibe >= 60.0 ? "ERROR" : "WARNING",
+              String.format(
+                  java.util.Locale.ROOT,
+                  "High vibration detected (X=%.1f, Y=%.1f, Z=%.1f m/s^2)",
+                  dbg.vibrationX() != null ? dbg.vibrationX() : 0.0,
+                  dbg.vibrationY() != null ? dbg.vibrationY() : 0.0,
+                  dbg.vibrationZ() != null ? dbg.vibrationZ() : 0.0));
+        }
+        if (dbg.ekfCompassVariance() != null && Double.isFinite(dbg.ekfCompassVariance())) {
+          maxCompassVariance =
+              maxCompassVariance == null
+                  ? dbg.ekfCompassVariance()
+                  : Math.max(maxCompassVariance, dbg.ekfCompassVariance());
+          if (dbg.ekfCompassVariance() >= 0.5
+              && (lastEkfWarnAt == null
+                  || Duration.between(lastEkfWarnAt, now).getSeconds() >= 5)) {
+            lastEkfWarnAt = now;
+            appendDebugEvent(
+                now,
+                "EKF_WARN",
+                "WARNING",
+                String.format(
+                    java.util.Locale.ROOT,
+                    "High EKF compass variance (%.3f)",
+                    dbg.ekfCompassVariance()));
+          }
+        }
+        if (dbg.ekfPosHorizVariance() != null && Double.isFinite(dbg.ekfPosHorizVariance())) {
+          maxPosHorizVariance =
+              maxPosHorizVariance == null
+                  ? dbg.ekfPosHorizVariance()
+                  : Math.max(maxPosHorizVariance, dbg.ekfPosHorizVariance());
+        }
+        ch1 = channelAt(dbg.rcChannels(), 0);
+        ch2 = channelAt(dbg.rcChannels(), 1);
+        ch3 = channelAt(dbg.rcChannels(), 2);
+        ch4 = channelAt(dbg.rcChannels(), 3);
+        ch5 = channelAt(dbg.rcChannels(), 4);
+        ch8 = channelAt(dbg.rcChannels(), 7);
+        if (ch1 != null && ch1 > 0) {
+          ch1Min = ch1Min == null ? ch1 : Math.min(ch1Min, ch1);
+          ch1Max = ch1Max == null ? ch1 : Math.max(ch1Max, ch1);
+        }
+        if (ch2 != null && ch2 > 0) {
+          ch2Min = ch2Min == null ? ch2 : Math.min(ch2Min, ch2);
+          ch2Max = ch2Max == null ? ch2 : Math.max(ch2Max, ch2);
+        }
+        s3 = channelAt(dbg.servoOutputs(), 2);
+        s4 = channelAt(dbg.servoOutputs(), 3);
+        s5 = channelAt(dbg.servoOutputs(), 4);
+        s6 = channelAt(dbg.servoOutputs(), 5);
+      }
+
+      boolean intervalElapsed =
+          lastDebugSampleAt == null
+              || Duration.between(lastDebugSampleAt, now).toMillis() >= DEBUG_SAMPLE_INTERVAL_MS;
+      if ((forceSample || intervalElapsed) && debugSamples.size() < MAX_DEBUG_SAMPLES) {
+        lastDebugSampleAt = now;
+        debugSamples.add(
+            new SmartDroneHubPort.FlightDebugSample(
+                now,
+                flightMode,
+                armed,
+                dbg != null ? dbg.batteryVoltageV() : null,
+                dbg != null ? dbg.batteryCurrentA() : null,
+                batteryPercent,
+                gpsFixType,
+                satellitesVisible,
+                dbg != null ? dbg.hdop() : null,
+                dbg != null ? dbg.rollDeg() : null,
+                dbg != null ? dbg.pitchDeg() : null,
+                dbg != null ? dbg.yawDeg() : null,
+                ch1,
+                ch2,
+                ch3,
+                ch4,
+                ch5,
+                ch8,
+                dbg != null ? dbg.rcRssi() : null,
+                s3,
+                s4,
+                s5,
+                s6,
+                dbg != null ? dbg.vibrationX() : null,
+                dbg != null ? dbg.vibrationY() : null,
+                dbg != null ? dbg.vibrationZ() : null,
+                clipTotal,
+                dbg != null ? dbg.ekfCompassVariance() : null,
+                dbg != null ? dbg.ekfPosHorizVariance() : null,
+                dbg != null ? dbg.ekfPosVertVariance() : null));
+      }
+    }
+
+    private SmartDroneHubPort.FlightDebugLog buildDebugLog() {
+      if (!hasRichDebugPayload && debugEvents.isEmpty() && debugSamples.isEmpty()) {
+        return null;
+      }
+      SmartDroneHubPort.FlightDebugSummary summary =
+          new SmartDroneHubPort.FlightDebugSummary(
+              minVoltageV,
+              maxCurrentA,
+              minHdop,
+              maxHdop,
+              maxVibrationX,
+              maxVibrationY,
+              maxVibrationZ,
+              maxClippingTotal,
+              maxCompassVariance,
+              maxPosHorizVariance,
+              ch1Min,
+              ch1Max,
+              ch2Min,
+              ch2Max);
+      return new SmartDroneHubPort.FlightDebugLog(
+          bridgeSource, framesIngested, summary, debugEvents, debugSamples);
+    }
+
+    private static Integer channelAt(List<Integer> values, int index) {
+      if (values == null || index < 0 || index >= values.size()) {
+        return null;
+      }
+      return values.get(index);
     }
 
     private boolean isLiveConnected(Instant now) {

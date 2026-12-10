@@ -67,6 +67,9 @@ public class FieldSessionFlight {
   @Column(name = "flight_trace_json", columnDefinition = "TEXT")
   private String flightTraceJson;
 
+  @Column(name = "debug_log_json", columnDefinition = "TEXT")
+  private String debugLogJson;
+
   @Column(name = "flight_video_evidence_id")
   private UUID flightVideoEvidenceId;
 
@@ -129,6 +132,34 @@ public class FieldSessionFlight {
       String finalState,
       String note,
       String flightTraceJson) {
+    recordReport(
+        telemetrySource,
+        startedAt,
+        endedAt,
+        durationSeconds,
+        distanceFlownMeters,
+        maxAltitudeMeters,
+        startBatteryPercent,
+        endBatteryPercent,
+        finalState,
+        note,
+        flightTraceJson,
+        null);
+  }
+
+  public void recordReport(
+      String telemetrySource,
+      Instant startedAt,
+      Instant endedAt,
+      Integer durationSeconds,
+      Double distanceFlownMeters,
+      Double maxAltitudeMeters,
+      Integer startBatteryPercent,
+      Integer endBatteryPercent,
+      String finalState,
+      String note,
+      String flightTraceJson,
+      String debugLogJson) {
     this.telemetrySource = telemetrySource;
     if (startedAt != null) {
       this.startedAt = startedAt;
@@ -153,6 +184,9 @@ public class FieldSessionFlight {
     this.flightReportNote = note != null && note.length() > 1000 ? note.substring(0, 1000) : note;
     if (flightTraceJson != null && !flightTraceJson.isBlank()) {
       this.flightTraceJson = flightTraceJson;
+    }
+    if (debugLogJson != null && !debugLogJson.isBlank()) {
+      this.debugLogJson = debugLogJson;
     }
     this.updatedAt = Instant.now();
   }
@@ -240,6 +274,10 @@ public class FieldSessionFlight {
 
   public String getFlightTraceJson() {
     return flightTraceJson;
+  }
+
+  public String getDebugLogJson() {
+    return debugLogJson;
   }
 
   public UUID getFlightVideoEvidenceId() {

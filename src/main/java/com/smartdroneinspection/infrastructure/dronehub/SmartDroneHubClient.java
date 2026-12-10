@@ -127,7 +127,8 @@ public class SmartDroneHubClient implements SmartDroneHubPort {
           report.finalState(),
           report.note(),
           report.flightTrace() != null ? report.flightTrace() : java.util.List.of(),
-          report.flightVideoEvidenceId());
+          report.flightVideoEvidenceId(),
+          report.debugLog());
     } catch (RestClientResponseException exception) {
       throw mapped(exception);
     } catch (SmartDroneHubUnavailableException exception) {
