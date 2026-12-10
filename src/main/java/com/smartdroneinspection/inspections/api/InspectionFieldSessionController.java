@@ -458,7 +458,8 @@ public class InspectionFieldSessionController {
         value.finalState(),
         value.note(),
         value.flightTrace() != null ? value.flightTrace() : List.of(),
-        value.flightVideoEvidenceId());
+        value.flightVideoEvidenceId(),
+        value.debugLog());
   }
 
   @PostMapping("/{sessionId}/abort")

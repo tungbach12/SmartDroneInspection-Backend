@@ -7,6 +7,7 @@ using System.IO;
 using System.IO.Pipes;
 using System.IO.Ports;
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Reflection;
@@ -524,6 +525,179 @@ namespace SmartDroneHubBridge
         }
     }
 
+    internal static class UdpTargetHelper
+    {
+        public const int DefaultExternalUdpPort = 14550;
+
+        private static string ConfigPath()
+        {
+            return Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "SmartDroneHubBridge",
+                "udp_target.txt");
+        }
+
+        public static string LoadTargetSpec()
+        {
+            try
+            {
+                string path = ConfigPath();
+                if (File.Exists(path))
+                {
+                    string raw = File.ReadAllText(path, Encoding.UTF8).Trim();
+                    string normalized;
+                    if (TryNormalizeTargetSpec(raw, out normalized))
+                    {
+                        return normalized;
+                    }
+                }
+            }
+            catch
+            {
+            }
+            return null;
+        }
+
+        public static void SaveTargetSpec(string normalizedSpec)
+        {
+            try
+            {
+                string path = ConfigPath();
+                string dir = Path.GetDirectoryName(path);
+                if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
+                {
+                    Directory.CreateDirectory(dir);
+                }
+                if (string.IsNullOrEmpty(normalizedSpec))
+                {
+                    if (File.Exists(path)) File.Delete(path);
+                }
+                else
+                {
+                    File.WriteAllText(path, normalizedSpec, Encoding.UTF8);
+                }
+            }
+            catch
+            {
+            }
+        }
+
+        public static bool TryNormalizeTargetSpec(string raw, out string normalized)
+        {
+            normalized = null;
+            if (string.IsNullOrEmpty(raw))
+            {
+                return true;
+            }
+            string trimmed = raw.Trim();
+            if (trimmed.Length == 0 || string.Equals(trimmed, "AUTO", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+            int port = DefaultExternalUdpPort;
+            string host = trimmed;
+            int colon = trimmed.LastIndexOf(':');
+            if (colon > 0 && trimmed.IndexOf(':') == colon)
+            {
+                host = trimmed.Substring(0, colon).Trim();
+                int parsedPort;
+                if (!int.TryParse(trimmed.Substring(colon + 1).Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out parsedPort)
+                    || parsedPort < 1 || parsedPort > 65535)
+                {
+                    return false;
+                }
+                port = parsedPort;
+            }
+            if (!Regex.IsMatch(host, "^[A-Za-z0-9.-]{1,128}$", RegexOptions.CultureInvariant))
+            {
+                return false;
+            }
+            normalized = host + ":" + port.ToString(CultureInfo.InvariantCulture);
+            return true;
+        }
+
+        public static IPEndPoint ResolveEndpoint(string targetSpec)
+        {
+            if (string.IsNullOrEmpty(targetSpec))
+            {
+                return null;
+            }
+            int port = DefaultExternalUdpPort;
+            string host = targetSpec;
+            int colon = targetSpec.LastIndexOf(':');
+            if (colon > 0)
+            {
+                host = targetSpec.Substring(0, colon);
+                int parsedPort;
+                if (int.TryParse(targetSpec.Substring(colon + 1), NumberStyles.Integer, CultureInfo.InvariantCulture, out parsedPort))
+                {
+                    port = parsedPort;
+                }
+            }
+            IPAddress ip;
+            if (IPAddress.TryParse(host, out ip) && ip.AddressFamily == AddressFamily.InterNetwork)
+            {
+                return new IPEndPoint(ip, port);
+            }
+            try
+            {
+                IPAddress[] addrs = Dns.GetHostAddresses(host);
+                for (int i = 0; i < addrs.Length; i++)
+                {
+                    if (addrs[i].AddressFamily == AddressFamily.InterNetwork)
+                    {
+                        return new IPEndPoint(addrs[i], port);
+                    }
+                }
+            }
+            catch
+            {
+            }
+            return null;
+        }
+
+        public static bool IsOnElrsApSubnet()
+        {
+            try
+            {
+                NetworkInterface[] nics = NetworkInterface.GetAllNetworkInterfaces();
+                for (int i = 0; i < nics.Length; i++)
+                {
+                    if (nics[i].OperationalStatus != OperationalStatus.Up)
+                    {
+                        continue;
+                    }
+                    IPInterfaceProperties props = nics[i].GetIPProperties();
+                    UnicastIPAddressInformationCollection unicasts = props.UnicastAddresses;
+                    for (int j = 0; j < unicasts.Count; j++)
+                    {
+                        IPAddress addr = unicasts[j].Address;
+                        if (addr.AddressFamily == AddressFamily.InterNetwork)
+                        {
+                            byte[] bytes = addr.GetAddressBytes();
+                            if (bytes[0] == 10 && bytes[1] == 0 && bytes[2] == 0 && bytes[3] != 1)
+                            {
+                                return true;
+                            }
+                        }
+                    }
+                }
+            }
+            catch
+            {
+            }
+            return false;
+        }
+    }
+
+    internal sealed class DebugStatusEvent
+    {
+        public DateTime RecordedAtUtc;
+        public string Category;
+        public string Severity;
+        public string Text;
+    }
+
     internal sealed class TelemetrySnapshot
     {
         public bool Connected;
@@ -541,6 +715,27 @@ namespace SmartDroneHubBridge
         public bool? Armed;
         public int? CurrentWaypoint;
         public DateTime LastHeartbeatUtc;
+        public double? BatteryVoltageV;
+        public double? BatteryCurrentA;
+        public double? Hdop;
+        public double? Vdop;
+        public double? RollDeg;
+        public double? PitchDeg;
+        public double? YawDeg;
+        public int[] RcChannels;
+        public int? RcRssi;
+        public int[] ServoOutputs;
+        public double? VibrationX;
+        public double? VibrationY;
+        public double? VibrationZ;
+        public uint? Clipping0;
+        public uint? Clipping1;
+        public uint? Clipping2;
+        public int? EkfFlags;
+        public double? EkfCompassVariance;
+        public double? EkfPosHorizVariance;
+        public double? EkfPosVertVariance;
+        public double? EkfVelocityVariance;
     }
 
     internal sealed class MavlinkParser
@@ -644,15 +839,42 @@ namespace SmartDroneHubBridge
             packet[10] = 0; // MAV_DATA_STREAM_ALL
             packet[11] = 1; // start
 
-            ushort crc = 0xFFFF;
-            for (int i = 1; i <= 11; i++)
-            {
-                crc = CrcAccumulate(packet[i], crc);
-            }
-            crc = CrcAccumulate(148, crc);
+            ushort crc = ComputeCrc(packet, 1, 11, 148);
             packet[12] = (byte)(crc & 0xFF);
             packet[13] = (byte)((crc >> 8) & 0xFF);
             return packet;
+        }
+
+        public static byte[] BuildGcsHeartbeatV1(byte seq)
+        {
+            // MAVLink v1 message 0 (HEARTBEAT), payload 9 bytes, CRC_EXTRA = 50
+            byte[] packet = new byte[17];
+            packet[0] = 0xFE;
+            packet[1] = 9;
+            packet[2] = seq;
+            packet[3] = 255;
+            packet[4] = 190;
+            packet[5] = 0;
+            packet[6 + 4] = 6; // MAV_TYPE_GCS
+            packet[6 + 5] = 8; // MAV_AUTOPILOT_INVALID
+            packet[6 + 6] = 0;
+            packet[6 + 7] = 3; // MAV_STATE_STANDBY
+            packet[6 + 8] = 3; // mavlink_version
+
+            ushort crc = ComputeCrc(packet, 1, 14, 50);
+            packet[15] = (byte)(crc & 0xFF);
+            packet[16] = (byte)((crc >> 8) & 0xFF);
+            return packet;
+        }
+
+        private static ushort ComputeCrc(byte[] packet, int start, int endInclusive, byte crcExtra)
+        {
+            ushort crc = 0xFFFF;
+            for (int i = start; i <= endInclusive; i++)
+            {
+                crc = CrcAccumulate(packet[i], crc);
+            }
+            return CrcAccumulate(crcExtra, crc);
         }
 
         private static ushort CrcAccumulate(byte data, ushort crc)
@@ -743,6 +965,30 @@ namespace SmartDroneHubBridge
         private bool _hasVehicleHeartbeat;
         private byte _lastTargetSys = 1;
         private byte _lastTargetComp = 1;
+        private double? _batteryVoltageV;
+        private double? _batteryCurrentA;
+        private double? _hdop;
+        private double? _vdop;
+        private double? _rollDeg;
+        private double? _pitchDeg;
+        private double? _yawDeg;
+        private int[] _rcChannels;
+        private int? _rcRssi;
+        private int[] _servoOutputs;
+        private double? _vibrationX;
+        private double? _vibrationY;
+        private double? _vibrationZ;
+        private uint? _clipping0;
+        private uint? _clipping1;
+        private uint? _clipping2;
+        private int? _ekfFlags;
+        private double? _ekfCompassVariance;
+        private double? _ekfPosHorizVariance;
+        private double? _ekfPosVertVariance;
+        private double? _ekfVelocityVariance;
+        private readonly List<DebugStatusEvent> _pendingEvents = new List<DebugStatusEvent>();
+        private string _lastStatusText;
+        private DateTime _lastStatusUtc = DateTime.MinValue;
 
         public void Apply(MavlinkMessage msg, string sourceLabel)
         {
@@ -789,10 +1035,38 @@ namespace SmartDroneHubBridge
                     return;
                 }
 
+                if (msg.MsgId == 253) // STATUSTEXT
+                {
+                    byte sev = msg.ReadByte(0);
+                    string txt = ReadAsciiZ(msg.Payload, 1, 50);
+                    if (!string.IsNullOrEmpty(txt))
+                    {
+                        DateTime nowUtc = DateTime.UtcNow;
+                        if (!string.Equals(txt, _lastStatusText, StringComparison.Ordinal)
+                            || (nowUtc - _lastStatusUtc).TotalSeconds >= 4.0)
+                        {
+                            _lastStatusText = txt;
+                            _lastStatusUtc = nowUtc;
+                            AppendPendingEvent("STATUSTEXT", ResolveSeverityName(sev), txt, nowUtc);
+                        }
+                    }
+                    return;
+                }
+
                 bool fromAutopilotComp = !_hasVehicleHeartbeat || msg.CompId == _lastTargetComp || msg.CompId == 0;
 
                 if (msg.MsgId == 24) // GPS_RAW_INT
                 {
+                    if (msg.Payload.Length >= 22)
+                    {
+                        ushort eph = msg.ReadUInt16(20);
+                        _hdop = (eph != 0xFFFF && eph > 0) ? Math.Round(eph / 100.0, 2) : (double?)null;
+                        if (msg.Payload.Length >= 24)
+                        {
+                            ushort epv = msg.ReadUInt16(22);
+                            _vdop = (epv != 0xFFFF && epv > 0) ? Math.Round(epv / 100.0, 2) : (double?)null;
+                        }
+                    }
                     if (msg.Payload.Length >= 29)
                     {
                         byte fixType = msg.ReadByte(28);
@@ -814,6 +1088,25 @@ namespace SmartDroneHubBridge
                         }
                     }
                 }
+                else if (msg.MsgId == 30 && fromAutopilotComp) // ATTITUDE
+                {
+                    float rollRad = msg.ReadSingle(4);
+                    float pitchRad = msg.ReadSingle(8);
+                    float yawRad = msg.ReadSingle(12);
+                    const double radToDeg = 180.0 / Math.PI;
+                    if (!float.IsNaN(rollRad) && !float.IsInfinity(rollRad))
+                    {
+                        _rollDeg = Math.Round(rollRad * radToDeg, 1);
+                    }
+                    if (!float.IsNaN(pitchRad) && !float.IsInfinity(pitchRad))
+                    {
+                        _pitchDeg = Math.Round(pitchRad * radToDeg, 1);
+                    }
+                    if (!float.IsNaN(yawRad) && !float.IsInfinity(yawRad))
+                    {
+                        _yawDeg = Math.Round(yawRad * radToDeg, 1);
+                    }
+                }
                 else if (msg.MsgId == 33 && fromAutopilotComp) // GLOBAL_POSITION_INT
                 {
                     double lat = msg.ReadInt32(4) / 1e7;
@@ -830,6 +1123,41 @@ namespace SmartDroneHubBridge
                     _speed = Math.Round(Math.Sqrt((double)vx * vx + (double)vy * vy) / 100.0, 2);
                     ushort hdg = msg.ReadUInt16(26);
                     _heading = hdg == 65535 ? (double?)null : Math.Round(hdg / 100.0, 1);
+                }
+                else if (msg.MsgId == 36) // SERVO_OUTPUT_RAW
+                {
+                    int[] servos = new int[8];
+                    bool hasAny = false;
+                    for (int i = 0; i < 8; i++)
+                    {
+                        ushort val = msg.ReadUInt16(4 + i * 2);
+                        servos[i] = val == 0xFFFF ? 0 : (int)val;
+                        if (servos[i] > 0) hasAny = true;
+                    }
+                    if (hasAny)
+                    {
+                        _servoOutputs = servos;
+                    }
+                }
+                else if (msg.MsgId == 65) // RC_CHANNELS
+                {
+                    int[] chans = new int[8];
+                    bool hasAny = false;
+                    for (int i = 0; i < 8; i++)
+                    {
+                        ushort val = msg.ReadUInt16(4 + i * 2);
+                        chans[i] = val == 0xFFFF ? 0 : (int)val;
+                        if (chans[i] > 0) hasAny = true;
+                    }
+                    if (hasAny)
+                    {
+                        _rcChannels = chans;
+                    }
+                    if (msg.Payload.Length >= 42)
+                    {
+                        byte rssi = msg.ReadByte(41);
+                        _rcRssi = rssi == 255 ? (int?)null : (int)rssi;
+                    }
                 }
                 else if (msg.MsgId == 74 && fromAutopilotComp) // VFR_HUD
                 {
@@ -848,6 +1176,16 @@ namespace SmartDroneHubBridge
                 }
                 else if (msg.MsgId == 1) // SYS_STATUS
                 {
+                    if (msg.Payload.Length >= 16)
+                    {
+                        ushort mv = msg.ReadUInt16(14);
+                        _batteryVoltageV = (mv != 0xFFFF && mv > 0) ? Math.Round(mv / 1000.0, 2) : (double?)null;
+                    }
+                    if (msg.Payload.Length >= 18)
+                    {
+                        short ca = msg.ReadInt16(16);
+                        _batteryCurrentA = ca >= 0 ? Math.Round(ca / 100.0, 2) : (double?)null;
+                    }
                     int rem = msg.ReadSByte(30);
                     DateTime now = DateTime.UtcNow;
                     if (rem >= 0 && rem <= 100)
@@ -876,10 +1214,106 @@ namespace SmartDroneHubBridge
                         }
                     }
                 }
+                else if (msg.MsgId == 193 && fromAutopilotComp) // EKF_STATUS_REPORT
+                {
+                    float vv = msg.ReadSingle(0);
+                    float phv = msg.ReadSingle(4);
+                    float pvv = msg.ReadSingle(8);
+                    float cv = msg.ReadSingle(12);
+                    ushort flags = msg.ReadUInt16(20);
+                    if (!float.IsNaN(vv) && !float.IsInfinity(vv)) _ekfVelocityVariance = Math.Round(vv, 3);
+                    if (!float.IsNaN(phv) && !float.IsInfinity(phv)) _ekfPosHorizVariance = Math.Round(phv, 3);
+                    if (!float.IsNaN(pvv) && !float.IsInfinity(pvv)) _ekfPosVertVariance = Math.Round(pvv, 3);
+                    if (!float.IsNaN(cv) && !float.IsInfinity(cv)) _ekfCompassVariance = Math.Round(cv, 3);
+                    _ekfFlags = (int)flags;
+                }
+                else if (msg.MsgId == 241 && fromAutopilotComp) // VIBRATION
+                {
+                    float vx = msg.ReadSingle(8);
+                    float vy = msg.ReadSingle(12);
+                    float vz = msg.ReadSingle(16);
+                    if (!float.IsNaN(vx) && !float.IsInfinity(vx)) _vibrationX = Math.Round(vx, 2);
+                    if (!float.IsNaN(vy) && !float.IsInfinity(vy)) _vibrationY = Math.Round(vy, 2);
+                    if (!float.IsNaN(vz) && !float.IsInfinity(vz)) _vibrationZ = Math.Round(vz, 2);
+                    _clipping0 = msg.ReadUInt32(20);
+                    _clipping1 = msg.ReadUInt32(24);
+                    _clipping2 = msg.ReadUInt32(28);
+                }
                 else if (msg.MsgId == 42 && fromAutopilotComp) // MISSION_CURRENT
                 {
                     _waypoint = msg.ReadUInt16(0);
                 }
+            }
+        }
+
+        public List<DebugStatusEvent> PeekPendingEvents(int maxCount)
+        {
+            lock (_lock)
+            {
+                int take = Math.Min(maxCount, _pendingEvents.Count);
+                List<DebugStatusEvent> copy = new List<DebugStatusEvent>(take);
+                for (int i = 0; i < take; i++)
+                {
+                    copy.Add(_pendingEvents[i]);
+                }
+                return copy;
+            }
+        }
+
+        public void AckPendingEvents(int count)
+        {
+            if (count <= 0) return;
+            lock (_lock)
+            {
+                int removeCount = Math.Min(count, _pendingEvents.Count);
+                if (removeCount > 0)
+                {
+                    _pendingEvents.RemoveRange(0, removeCount);
+                }
+            }
+        }
+
+        private void AppendPendingEvent(string category, string severity, string text, DateTime utcNow)
+        {
+            if (_pendingEvents.Count >= 120)
+            {
+                _pendingEvents.RemoveAt(0);
+            }
+            _pendingEvents.Add(new DebugStatusEvent
+            {
+                RecordedAtUtc = utcNow,
+                Category = category,
+                Severity = severity,
+                Text = text
+            });
+        }
+
+        private static string ReadAsciiZ(byte[] payload, int offset, int maxLen)
+        {
+            if (payload == null || offset >= payload.Length) return "";
+            int end = Math.Min(payload.Length, offset + maxLen);
+            int len = 0;
+            for (int i = offset; i < end; i++)
+            {
+                if (payload[i] == 0) break;
+                len++;
+            }
+            if (len == 0) return "";
+            return Encoding.ASCII.GetString(payload, offset, len).Trim();
+        }
+
+        private static string ResolveSeverityName(byte sev)
+        {
+            switch (sev)
+            {
+                case 0: return "EMERGENCY";
+                case 1: return "ALERT";
+                case 2: return "CRITICAL";
+                case 3: return "ERROR";
+                case 4: return "WARNING";
+                case 5: return "NOTICE";
+                case 6: return "INFO";
+                default: return "DEBUG";
             }
         }
 
@@ -914,7 +1348,28 @@ namespace SmartDroneHubBridge
                     FlightMode = connected ? _flightMode : null,
                     Armed = connected ? _armed : null,
                     CurrentWaypoint = connected ? _waypoint : null,
-                    LastHeartbeatUtc = _lastHeartbeatUtc
+                    LastHeartbeatUtc = _lastHeartbeatUtc,
+                    BatteryVoltageV = connected ? _batteryVoltageV : null,
+                    BatteryCurrentA = connected ? _batteryCurrentA : null,
+                    Hdop = connected ? _hdop : null,
+                    Vdop = connected ? _vdop : null,
+                    RollDeg = connected ? _rollDeg : null,
+                    PitchDeg = connected ? _pitchDeg : null,
+                    YawDeg = connected ? _yawDeg : null,
+                    RcChannels = connected && _rcChannels != null ? (int[])_rcChannels.Clone() : null,
+                    RcRssi = connected ? _rcRssi : null,
+                    ServoOutputs = connected && _servoOutputs != null ? (int[])_servoOutputs.Clone() : null,
+                    VibrationX = connected ? _vibrationX : null,
+                    VibrationY = connected ? _vibrationY : null,
+                    VibrationZ = connected ? _vibrationZ : null,
+                    Clipping0 = connected ? _clipping0 : null,
+                    Clipping1 = connected ? _clipping1 : null,
+                    Clipping2 = connected ? _clipping2 : null,
+                    EkfFlags = connected ? _ekfFlags : null,
+                    EkfCompassVariance = connected ? _ekfCompassVariance : null,
+                    EkfPosHorizVariance = connected ? _ekfPosHorizVariance : null,
+                    EkfPosVertVariance = connected ? _ekfPosVertVariance : null,
+                    EkfVelocityVariance = connected ? _ekfVelocityVariance : null
                 };
             }
         }
@@ -1062,9 +1517,14 @@ namespace SmartDroneHubBridge
 
         public static string BuildStatusJson(TelemetrySnapshot snap, bool streaming, string preferredSerial, string lastError)
         {
+            return BuildStatusJson(snap, streaming, preferredSerial, null, lastError);
+        }
+
+        public static string BuildStatusJson(TelemetrySnapshot snap, bool streaming, string preferredSerial, string udpTarget, string lastError)
+        {
             return "{"
                 + "\"installed\":true,"
-                + "\"version\":\"1.0.2\","
+                + "\"version\":\"1.0.3\","
                 + "\"mavlinkConnected\":" + (snap.Connected ? "true" : "false") + ","
                 + "\"signalState\":" + Escape(snap.SignalState) + ","
                 + "\"mavlinkSource\":" + Escape(snap.SourceLabel) + ","
@@ -1078,28 +1538,95 @@ namespace SmartDroneHubBridge
                 + "\"longitude\":" + FormatNullableDouble(snap.Longitude, 6) + ","
                 + "\"altitudeMeters\":" + FormatNullableDouble(snap.AltitudeMeters, 2) + ","
                 + "\"serialPort\":" + Escape(preferredSerial) + ","
+                + "\"udpTarget\":" + Escape(udpTarget) + ","
                 + "\"lastError\":" + Escape(lastError)
                 + "}";
         }
 
+        private static string FormatNullableUInt(uint? v)
+        {
+            return v.HasValue ? v.Value.ToString(CultureInfo.InvariantCulture) : "null";
+        }
+
+        private static string FormatIntArray(int[] arr)
+        {
+            if (arr == null || arr.Length == 0) return "null";
+            StringBuilder sb = new StringBuilder(arr.Length * 6);
+            sb.Append('[');
+            for (int i = 0; i < arr.Length; i++)
+            {
+                if (i > 0) sb.Append(',');
+                sb.Append(arr[i].ToString(CultureInfo.InvariantCulture));
+            }
+            sb.Append(']');
+            return sb.ToString();
+        }
+
         public static string BuildTelemetryFrameJson(TelemetrySnapshot snap)
         {
-            return "{"
-                + "\"type\":\"TELEMETRY\","
-                + "\"connected\":" + (snap.Connected ? "true" : "false") + ","
-                + "\"signalState\":" + Escape(snap.SignalState) + ","
-                + "\"latitude\":" + FormatNullableDouble(snap.Latitude, 6) + ","
-                + "\"longitude\":" + FormatNullableDouble(snap.Longitude, 6) + ","
-                + "\"altitudeMeters\":" + FormatNullableDouble(snap.AltitudeMeters, 2) + ","
-                + "\"groundSpeedMps\":" + FormatNullableDouble(snap.GroundSpeedMps, 2) + ","
-                + "\"headingDeg\":" + FormatNullableDouble(snap.HeadingDeg, 1) + ","
-                + "\"batteryPercent\":" + FormatNullableInt(snap.BatteryPercent) + ","
-                + "\"gpsFixType\":" + FormatNullableInt(snap.GpsFixType) + ","
-                + "\"satellitesVisible\":" + FormatNullableInt(snap.SatellitesVisible) + ","
-                + "\"flightMode\":" + Escape(snap.FlightMode) + ","
-                + "\"armed\":" + FormatNullableBool(snap.Armed) + ","
-                + "\"currentWaypoint\":" + FormatNullableInt(snap.CurrentWaypoint)
-                + "}";
+            return BuildTelemetryFrameJson(snap, null);
+        }
+
+        public static string BuildTelemetryFrameJson(TelemetrySnapshot snap, List<DebugStatusEvent> events)
+        {
+            StringBuilder sb = new StringBuilder(768);
+            sb.Append('{');
+            sb.Append("\"type\":\"TELEMETRY\",");
+            sb.Append("\"connected\":").Append(snap.Connected ? "true" : "false").Append(',');
+            sb.Append("\"signalState\":").Append(Escape(snap.SignalState)).Append(',');
+            sb.Append("\"latitude\":").Append(FormatNullableDouble(snap.Latitude, 6)).Append(',');
+            sb.Append("\"longitude\":").Append(FormatNullableDouble(snap.Longitude, 6)).Append(',');
+            sb.Append("\"altitudeMeters\":").Append(FormatNullableDouble(snap.AltitudeMeters, 2)).Append(',');
+            sb.Append("\"groundSpeedMps\":").Append(FormatNullableDouble(snap.GroundSpeedMps, 2)).Append(',');
+            sb.Append("\"headingDeg\":").Append(FormatNullableDouble(snap.HeadingDeg, 1)).Append(',');
+            sb.Append("\"batteryPercent\":").Append(FormatNullableInt(snap.BatteryPercent)).Append(',');
+            sb.Append("\"gpsFixType\":").Append(FormatNullableInt(snap.GpsFixType)).Append(',');
+            sb.Append("\"satellitesVisible\":").Append(FormatNullableInt(snap.SatellitesVisible)).Append(',');
+            sb.Append("\"flightMode\":").Append(Escape(snap.FlightMode)).Append(',');
+            sb.Append("\"armed\":").Append(FormatNullableBool(snap.Armed)).Append(',');
+            sb.Append("\"currentWaypoint\":").Append(FormatNullableInt(snap.CurrentWaypoint)).Append(',');
+            sb.Append("\"debug\":{");
+            sb.Append("\"mavlinkSource\":").Append(Escape(snap.SourceLabel)).Append(',');
+            sb.Append("\"batteryVoltageV\":").Append(FormatNullableDouble(snap.BatteryVoltageV, 2)).Append(',');
+            sb.Append("\"batteryCurrentA\":").Append(FormatNullableDouble(snap.BatteryCurrentA, 2)).Append(',');
+            sb.Append("\"hdop\":").Append(FormatNullableDouble(snap.Hdop, 2)).Append(',');
+            sb.Append("\"vdop\":").Append(FormatNullableDouble(snap.Vdop, 2)).Append(',');
+            sb.Append("\"rollDeg\":").Append(FormatNullableDouble(snap.RollDeg, 1)).Append(',');
+            sb.Append("\"pitchDeg\":").Append(FormatNullableDouble(snap.PitchDeg, 1)).Append(',');
+            sb.Append("\"yawDeg\":").Append(FormatNullableDouble(snap.YawDeg, 1)).Append(',');
+            sb.Append("\"rcChannels\":").Append(FormatIntArray(snap.RcChannels)).Append(',');
+            sb.Append("\"rcRssi\":").Append(FormatNullableInt(snap.RcRssi)).Append(',');
+            sb.Append("\"servoOutputs\":").Append(FormatIntArray(snap.ServoOutputs)).Append(',');
+            sb.Append("\"vibrationX\":").Append(FormatNullableDouble(snap.VibrationX, 2)).Append(',');
+            sb.Append("\"vibrationY\":").Append(FormatNullableDouble(snap.VibrationY, 2)).Append(',');
+            sb.Append("\"vibrationZ\":").Append(FormatNullableDouble(snap.VibrationZ, 2)).Append(',');
+            sb.Append("\"clipping0\":").Append(FormatNullableUInt(snap.Clipping0)).Append(',');
+            sb.Append("\"clipping1\":").Append(FormatNullableUInt(snap.Clipping1)).Append(',');
+            sb.Append("\"clipping2\":").Append(FormatNullableUInt(snap.Clipping2)).Append(',');
+            sb.Append("\"ekfFlags\":").Append(FormatNullableInt(snap.EkfFlags)).Append(',');
+            sb.Append("\"ekfCompassVariance\":").Append(FormatNullableDouble(snap.EkfCompassVariance, 3)).Append(',');
+            sb.Append("\"ekfPosHorizVariance\":").Append(FormatNullableDouble(snap.EkfPosHorizVariance, 3)).Append(',');
+            sb.Append("\"ekfPosVertVariance\":").Append(FormatNullableDouble(snap.EkfPosVertVariance, 3)).Append(',');
+            sb.Append("\"ekfVelocityVariance\":").Append(FormatNullableDouble(snap.EkfVelocityVariance, 3));
+            sb.Append('}');
+            if (events != null && events.Count > 0)
+            {
+                sb.Append(",\"debugEvents\":[");
+                for (int i = 0; i < events.Count; i++)
+                {
+                    if (i > 0) sb.Append(',');
+                    DebugStatusEvent ev = events[i];
+                    sb.Append('{');
+                    sb.Append("\"recordedAt\":").Append(Escape(ev.RecordedAtUtc.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture))).Append(',');
+                    sb.Append("\"category\":").Append(Escape(ev.Category)).Append(',');
+                    sb.Append("\"severity\":").Append(Escape(ev.Severity)).Append(',');
+                    sb.Append("\"message\":").Append(Escape(ev.Text));
+                    sb.Append('}');
+                }
+                sb.Append(']');
+            }
+            sb.Append('}');
+            return sb.ToString();
         }
 
         public static string ExtractJsonString(string json, string key)
@@ -1117,6 +1644,7 @@ namespace SmartDroneHubBridge
         private readonly ToolStripMenuItem _statusItem;
         private readonly ToolStripMenuItem _telemetryItem;
         private readonly ToolStripMenuItem _serialMenuItem;
+        private readonly ToolStripMenuItem _udpTargetMenuItem;
         private readonly ToolStripMenuItem _autoStartItem;
         private readonly System.Windows.Forms.Timer _uiTimer;
         private readonly TelemetryState _telemetry = new TelemetryState();
@@ -1128,8 +1656,10 @@ namespace SmartDroneHubBridge
         private volatile bool _isStreaming;
         private volatile bool _shutdownRequested;
         private volatile string _selectedSerialPort;
+        private volatile string _configuredUdpTarget;
         private volatile string _lastConnectionError;
         private volatile string _lastSerialError;
+        private volatile string _lastUdpError;
         private Icon _iconGray;
         private Icon _iconAmber;
         private Icon _iconGreen;
@@ -1146,8 +1676,13 @@ namespace SmartDroneHubBridge
             _telemetryItem = new ToolStripMenuItem("Telemetry: —");
             _telemetryItem.Enabled = false;
 
+            _configuredUdpTarget = UdpTargetHelper.LoadTargetSpec();
+
             _serialMenuItem = new ToolStripMenuItem("USB / Serial Port");
             RefreshSerialMenu();
+
+            _udpTargetMenuItem = new ToolStripMenuItem("ELRS / Wi-Fi Target (UDP 14550)");
+            RefreshUdpTargetMenu();
 
             _autoStartItem = new ToolStripMenuItem("Start automatically with Windows");
             _autoStartItem.Checked = InstallHelper.IsAutoStartEnabled();
@@ -1170,12 +1705,17 @@ namespace SmartDroneHubBridge
             menu.Items.Add(_telemetryItem);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(_serialMenuItem);
+            menu.Items.Add(_udpTargetMenuItem);
             menu.Items.Add(_autoStartItem);
             menu.Items.Add(disconnectItem);
             menu.Items.Add(openPortalItem);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(exitItem);
-            menu.Opening += delegate { RefreshSerialMenu(); };
+            menu.Opening += delegate
+            {
+                RefreshSerialMenu();
+                RefreshUdpTargetMenu();
+            };
 
             _trayIcon = new NotifyIcon();
             _trayIcon.Icon = _iconGray;
@@ -1204,17 +1744,143 @@ namespace SmartDroneHubBridge
             }
             else
             {
-                ShowBalloon("SmartDroneHub Bridge is running", "Listening for Mission Planner (UDP 127.0.0.1:14551) and local SITL (TCP 5762).");
+                ShowBalloon("SmartDroneHub Bridge is running", "Listening on UDP 0.0.0.0:14550 (ELRS/GX12), UDP 127.0.0.1:14551 (MP), and SITL TCP 5762.");
             }
         }
 
         private void StartBackgroundWorkers()
         {
             Task.Run(delegate { RunUdpListener(_shutdownCts.Token); });
+            Task.Run(delegate { RunUdpExternalListener(_shutdownCts.Token); });
             Task.Run(delegate { RunTcpSitlProbeLoop(_shutdownCts.Token); });
             Task.Run(delegate { RunSerialWorkerLoop(_shutdownCts.Token); });
             Task.Run(delegate { RunLocalHttpServer(_shutdownCts.Token); });
             Task.Run(delegate { RunNamedPipeServer(_shutdownCts.Token); });
+        }
+
+        private void RunUdpExternalListener(CancellationToken token)
+        {
+            byte seq = 0;
+            while (!token.IsCancellationRequested)
+            {
+                UdpClient udp = null;
+                try
+                {
+                    udp = new UdpClient(new IPEndPoint(IPAddress.Any, UdpTargetHelper.DefaultExternalUdpPort));
+                    udp.Client.ReceiveTimeout = 500;
+                    _lastUdpError = null;
+                    MavlinkParser parser = new MavlinkParser();
+                    IPEndPoint remote = new IPEndPoint(IPAddress.Any, 0);
+                    IPEndPoint lastRemote = null;
+                    DateTime lastRemoteUtc = DateTime.MinValue;
+                    DateTime lastHandshakeUtc = DateTime.MinValue;
+                    string lastTargetResolvedFor = null;
+                    IPEndPoint cachedCustomTarget = null;
+
+                    while (!token.IsCancellationRequested)
+                    {
+                        bool gotNewRemote = false;
+                        try
+                        {
+                            byte[] data = udp.Receive(ref remote);
+                            if (remote != null && remote.Address != null && !IPAddress.IsLoopback(remote.Address))
+                            {
+                                bool changed = lastRemote == null || !lastRemote.Equals(remote);
+                                lastRemote = new IPEndPoint(remote.Address, remote.Port);
+                                lastRemoteUtc = DateTime.UtcNow;
+                                if (changed) gotNewRemote = true;
+                            }
+                            string label = (remote != null && remote.Address != null)
+                                ? ("UDP:14550 (" + remote.Address.ToString() + ")")
+                                : "UDP:14550";
+                            parser.Feed(data, data.Length, delegate(MavlinkMessage msg)
+                            {
+                                _telemetry.Apply(msg, label);
+                            });
+                        }
+                        catch (SocketException ex)
+                        {
+                            if (ex.SocketErrorCode != SocketError.TimedOut)
+                            {
+                                throw;
+                            }
+                        }
+
+                        DateTime now = DateTime.UtcNow;
+                        if (gotNewRemote || (now - lastHandshakeUtc).TotalSeconds >= 2.5)
+                        {
+                            lastHandshakeUtc = now;
+                            string targetSpec = _configuredUdpTarget;
+                            if (!string.Equals(lastTargetResolvedFor, targetSpec, StringComparison.Ordinal))
+                            {
+                                lastTargetResolvedFor = targetSpec;
+                                cachedCustomTarget = UdpTargetHelper.ResolveEndpoint(targetSpec);
+                            }
+
+                            IPEndPoint autoAp = null;
+                            if (string.IsNullOrEmpty(targetSpec) && UdpTargetHelper.IsOnElrsApSubnet())
+                            {
+                                autoAp = new IPEndPoint(IPAddress.Parse("10.0.0.1"), UdpTargetHelper.DefaultExternalUdpPort);
+                            }
+
+                            IPEndPoint activeRemote = (lastRemote != null && (now - lastRemoteUtc).TotalSeconds <= 30.0)
+                                ? lastRemote
+                                : null;
+
+                            if (activeRemote != null || cachedCustomTarget != null || autoAp != null)
+                            {
+                                byte sysId, compId;
+                                _telemetry.GetTargetIds(out sysId, out compId);
+                                byte[] hb = MavlinkParser.BuildGcsHeartbeatV1(seq++);
+                                byte[] req = MavlinkParser.BuildRequestDataStreamV1(seq++, sysId, compId, 4);
+                                SendUdpProbe(udp, activeRemote, hb, req);
+                                if (cachedCustomTarget != null && (activeRemote == null || !cachedCustomTarget.Equals(activeRemote)))
+                                {
+                                    SendUdpProbe(udp, cachedCustomTarget, hb, req);
+                                }
+                                if (autoAp != null && (activeRemote == null || !autoAp.Equals(activeRemote)))
+                                {
+                                    SendUdpProbe(udp, autoAp, hb, req);
+                                }
+                            }
+                        }
+                    }
+                }
+                catch (SocketException ex)
+                {
+                    if (ex.SocketErrorCode == SocketError.AddressAlreadyInUse)
+                    {
+                        _lastUdpError = "UDP 14550 busy (close Mission Planner UDP 14550 or forward to 14551)";
+                    }
+                    else
+                    {
+                        _lastUdpError = "UDP 14550 error: " + ex.Message;
+                    }
+                    Thread.Sleep(3000);
+                }
+                catch (Exception ex)
+                {
+                    _lastUdpError = "UDP 14550 error: " + ex.Message;
+                    Thread.Sleep(3000);
+                }
+                finally
+                {
+                    if (udp != null) { try { udp.Close(); } catch { } }
+                }
+            }
+        }
+
+        private static void SendUdpProbe(UdpClient udp, IPEndPoint target, byte[] hb, byte[] req)
+        {
+            if (udp == null || target == null) return;
+            try
+            {
+                udp.Send(hb, hb.Length, target);
+                udp.Send(req, req.Length, target);
+            }
+            catch
+            {
+            }
         }
 
         private void RunUdpListener(CancellationToken token)
@@ -1503,7 +2169,7 @@ namespace SmartDroneHubBridge
                 if (string.Equals(req.HttpMethod, "GET", StringComparison.OrdinalIgnoreCase)
                     && string.Equals(path, "/status", StringComparison.OrdinalIgnoreCase))
                 {
-                    string body = JsonHelper.BuildStatusJson(_telemetry.Snapshot(), _isStreaming, _selectedSerialPort, ResolveStatusError());
+                    string body = JsonHelper.BuildStatusJson(_telemetry.Snapshot(), _isStreaming, _selectedSerialPort, _configuredUdpTarget, ResolveStatusError());
                     WriteJson(resp, 200, body);
                     return;
                 }
@@ -1529,7 +2195,7 @@ namespace SmartDroneHubBridge
                         return;
                     }
                     SelectSerialPort(normalizedPort);
-                    string statusBody = JsonHelper.BuildStatusJson(_telemetry.Snapshot(), _isStreaming, _selectedSerialPort, ResolveStatusError());
+                    string statusBody = JsonHelper.BuildStatusJson(_telemetry.Snapshot(), _isStreaming, _selectedSerialPort, _configuredUdpTarget, ResolveStatusError());
                     WriteJson(resp, 200, statusBody);
                     return;
                 }
@@ -1765,9 +2431,14 @@ namespace SmartDroneHubBridge
                     while (ws.State == WebSocketState.Open && !token.IsCancellationRequested && !sessionEnded && !receiveTask.IsCompleted)
                     {
                         TelemetrySnapshot snap = _telemetry.Snapshot();
-                        string frameJson = JsonHelper.BuildTelemetryFrameJson(snap);
+                        List<DebugStatusEvent> pendingEvents = _telemetry.PeekPendingEvents(25);
+                        string frameJson = JsonHelper.BuildTelemetryFrameJson(snap, pendingEvents);
                         byte[] payload = Encoding.UTF8.GetBytes(frameJson);
                         ws.SendAsync(new ArraySegment<byte>(payload), WebSocketMessageType.Text, true, token).GetAwaiter().GetResult();
+                        if (pendingEvents.Count > 0)
+                        {
+                            _telemetry.AckPendingEvents(pendingEvents.Count);
+                        }
 
                         if ((DateTime.UtcNow - lastPing).TotalSeconds >= 20.0)
                         {
@@ -1821,7 +2492,114 @@ namespace SmartDroneHubBridge
         private string ResolveStatusError()
         {
             if (!string.IsNullOrEmpty(_lastConnectionError)) return _lastConnectionError;
-            return _lastSerialError;
+            if (!string.IsNullOrEmpty(_lastSerialError)) return _lastSerialError;
+            return _lastUdpError;
+        }
+
+        private void SelectUdpTarget(string rawTarget)
+        {
+            string normalized;
+            if (UdpTargetHelper.TryNormalizeTargetSpec(rawTarget, out normalized))
+            {
+                _configuredUdpTarget = normalized;
+                UdpTargetHelper.SaveTargetSpec(normalized);
+            }
+        }
+
+        private void RefreshUdpTargetMenu()
+        {
+            _udpTargetMenuItem.DropDownItems.Clear();
+
+            ToolStripMenuItem autoItem = new ToolStripMenuItem("Auto (Listen 0.0.0.0:14550 + 10.0.0.1 on ELRS AP)");
+            autoItem.Checked = string.IsNullOrEmpty(_configuredUdpTarget);
+            autoItem.Click += delegate { SelectUdpTarget(null); };
+            _udpTargetMenuItem.DropDownItems.Add(autoItem);
+
+            if (!string.IsNullOrEmpty(_configuredUdpTarget))
+            {
+                ToolStripMenuItem curItem = new ToolStripMenuItem("Current Target: " + _configuredUdpTarget);
+                curItem.Checked = true;
+                curItem.Enabled = false;
+                _udpTargetMenuItem.DropDownItems.Add(curItem);
+            }
+
+            ToolStripMenuItem customItem = new ToolStripMenuItem("Set Backpack IP (Hotspot / STA)...");
+            customItem.Click += delegate
+            {
+                string promptVal = ShowInputDialog(
+                    "ELRS / Backpack UDP Target",
+                    "Enter Backpack IP or host[:port] (default port 14550; leave empty for Auto):",
+                    _configuredUdpTarget ?? "");
+                if (promptVal != null)
+                {
+                    string normalized;
+                    if (UdpTargetHelper.TryNormalizeTargetSpec(promptVal, out normalized))
+                    {
+                        _configuredUdpTarget = normalized;
+                        UdpTargetHelper.SaveTargetSpec(normalized);
+                    }
+                    else
+                    {
+                        MessageBox.Show(
+                            "Invalid host/IP. Examples: 10.0.0.1 or 192.168.43.15 or elrs_txb.local:14550",
+                            "SmartDroneHub Bridge",
+                            MessageBoxButtons.OK,
+                            MessageBoxIcon.Warning);
+                    }
+                }
+            };
+            _udpTargetMenuItem.DropDownItems.Add(customItem);
+        }
+
+        private static string ShowInputDialog(string title, string prompt, string defaultValue)
+        {
+            Form form = new Form();
+            form.Width = 420;
+            form.Height = 165;
+            form.FormBorderStyle = FormBorderStyle.FixedDialog;
+            form.Text = title;
+            form.StartPosition = FormStartPosition.CenterScreen;
+            form.MaximizeBox = false;
+            form.MinimizeBox = false;
+
+            Label lbl = new Label();
+            lbl.Left = 14;
+            lbl.Top = 14;
+            lbl.Width = 376;
+            lbl.Height = 34;
+            lbl.Text = prompt;
+
+            TextBox txt = new TextBox();
+            txt.Left = 14;
+            txt.Top = 52;
+            txt.Width = 376;
+            txt.Text = defaultValue ?? "";
+
+            Button ok = new Button();
+            ok.Text = "Save";
+            ok.Left = 230;
+            ok.Width = 75;
+            ok.Top = 86;
+            ok.DialogResult = DialogResult.OK;
+
+            Button cancel = new Button();
+            cancel.Text = "Cancel";
+            cancel.Left = 315;
+            cancel.Width = 75;
+            cancel.Top = 86;
+            cancel.DialogResult = DialogResult.Cancel;
+
+            form.Controls.Add(lbl);
+            form.Controls.Add(txt);
+            form.Controls.Add(ok);
+            form.Controls.Add(cancel);
+            form.AcceptButton = ok;
+            form.CancelButton = cancel;
+
+            DialogResult result = form.ShowDialog();
+            string value = result == DialogResult.OK ? txt.Text : null;
+            form.Dispose();
+            return value;
         }
 
         private void RefreshSerialMenu()
@@ -1876,7 +2654,7 @@ namespace SmartDroneHubBridge
             }
             else
             {
-                _statusItem.Text = "Status: Waiting for Mission Planner (UDP 14551) / SITL";
+                _statusItem.Text = "Status: Waiting for ELRS (UDP 14550) / MP (14551) / SITL";
             }
 
             if (snap.Connected)
@@ -2021,9 +2799,97 @@ namespace SmartDroneHubBridge
             if (Math.Abs(s2.HeadingDeg.Value - 90.0) > 0.1) return 26;
             if (s2.BatteryPercent != 87) return 27;
 
-            // Verify REQUEST_DATA_STREAM packet length & header
+            // Verify REQUEST_DATA_STREAM & GCS HEARTBEAT packet length & headers + parser ignore
             byte[] req = MavlinkParser.BuildRequestDataStreamV1(0, 1, 1, 4);
             if (req.Length != 14 || req[0] != 0xFE || req[5] != 66) return 30;
+            byte[] builtGcsHb = MavlinkParser.BuildGcsHeartbeatV1(1);
+            if (builtGcsHb.Length != 17 || builtGcsHb[0] != 0xFE || builtGcsHb[5] != 0) return 45;
+            TelemetryState gcsIgnoreState = new TelemetryState();
+            parser.Feed(builtGcsHb, builtGcsHb.Length, delegate(MavlinkMessage m) { gcsIgnoreState.Apply(m, "UDP:14550"); });
+            if (gcsIgnoreState.Snapshot().Connected) return 46;
+
+            // Validate UDP target spec parsing
+            string normTarget;
+            if (!UdpTargetHelper.TryNormalizeTargetSpec("192.168.43.15", out normTarget) || normTarget != "192.168.43.15:14550") return 47;
+            if (!UdpTargetHelper.TryNormalizeTargetSpec("elrs_txb.local:14551", out normTarget) || normTarget != "elrs_txb.local:14551") return 48;
+            if (UdpTargetHelper.TryNormalizeTargetSpec("bad host!", out normTarget)) return 49;
+
+            // Validate extended debug MAVLink messages (SYS_STATUS V/A, GPS HDOP, ATTITUDE, RC_CHANNELS, SERVO_OUTPUT_RAW, EKF_STATUS_REPORT, VIBRATION, STATUSTEXT)
+            TelemetryState dbgState = new TelemetryState();
+            byte[] dbgHb = new byte[] { 0xFE, 9, 0, 1, 1, 0, 5, 0, 0, 0, 2, 3, 209, 4, 3, 0, 0 }; // LOITER armed
+            parser.Feed(dbgHb, dbgHb.Length, delegate(MavlinkMessage m) { dbgState.Apply(m, "UDP:14550 (10.0.0.1)"); });
+
+            byte[] dbgSys = new byte[31];
+            Array.Copy(BitConverter.GetBytes((ushort)24150), 0, dbgSys, 14, 2); // 24.15V
+            Array.Copy(BitConverter.GetBytes((short)1820), 0, dbgSys, 16, 2);  // 18.20A
+            dbgSys[30] = 85;
+            dbgState.Apply(new MavlinkMessage(1, 1, 1, dbgSys), "UDP:14550");
+
+            byte[] dbgGps = new byte[30];
+            Array.Copy(BitConverter.GetBytes((ushort)65), 0, dbgGps, 20, 2); // 0.65 HDOP
+            Array.Copy(BitConverter.GetBytes((ushort)95), 0, dbgGps, 22, 2); // 0.95 VDOP
+            dbgGps[28] = 3;
+            dbgGps[29] = 24;
+            dbgState.Apply(new MavlinkMessage(1, 1, 24, dbgGps), "UDP:14550");
+
+            byte[] dbgAtt = new byte[28];
+            Array.Copy(BitConverter.GetBytes(-0.08726646f), 0, dbgAtt, 4, 4);  // -5.0 deg roll
+            Array.Copy(BitConverter.GetBytes(0.034906585f), 0, dbgAtt, 8, 4);  // +2.0 deg pitch
+            Array.Copy(BitConverter.GetBytes(1.5707964f), 0, dbgAtt, 12, 4);   // +90.0 deg yaw
+            dbgState.Apply(new MavlinkMessage(1, 1, 30, dbgAtt), "UDP:14550");
+
+            byte[] dbgRc = new byte[42];
+            Array.Copy(BitConverter.GetBytes((ushort)1482), 0, dbgRc, 4, 2);
+            Array.Copy(BitConverter.GetBytes((ushort)1504), 0, dbgRc, 6, 2);
+            Array.Copy(BitConverter.GetBytes((ushort)1520), 0, dbgRc, 8, 2);
+            Array.Copy(BitConverter.GetBytes((ushort)1496), 0, dbgRc, 10, 2);
+            Array.Copy(BitConverter.GetBytes((ushort)2000), 0, dbgRc, 12, 2);
+            Array.Copy(BitConverter.GetBytes((ushort)999), 0, dbgRc, 18, 2);
+            dbgRc[41] = 98;
+            dbgState.Apply(new MavlinkMessage(1, 1, 65, dbgRc), "UDP:14550");
+
+            byte[] dbgServo = new byte[21];
+            Array.Copy(BitConverter.GetBytes((ushort)1320), 0, dbgServo, 8, 2);  // servo3
+            Array.Copy(BitConverter.GetBytes((ushort)1345), 0, dbgServo, 10, 2); // servo4
+            Array.Copy(BitConverter.GetBytes((ushort)1280), 0, dbgServo, 12, 2); // servo5
+            Array.Copy(BitConverter.GetBytes((ushort)1295), 0, dbgServo, 14, 2); // servo6
+            dbgState.Apply(new MavlinkMessage(1, 1, 36, dbgServo), "UDP:14550");
+
+            byte[] dbgEkf = new byte[22];
+            Array.Copy(BitConverter.GetBytes(0.04f), 0, dbgEkf, 0, 4);
+            Array.Copy(BitConverter.GetBytes(0.12f), 0, dbgEkf, 4, 4);
+            Array.Copy(BitConverter.GetBytes(0.05f), 0, dbgEkf, 8, 4);
+            Array.Copy(BitConverter.GetBytes(0.62f), 0, dbgEkf, 12, 4);
+            Array.Copy(BitConverter.GetBytes((ushort)831), 0, dbgEkf, 20, 2);
+            dbgState.Apply(new MavlinkMessage(1, 1, 193, dbgEkf), "UDP:14550");
+
+            byte[] dbgVibe = new byte[32];
+            Array.Copy(BitConverter.GetBytes(12.5f), 0, dbgVibe, 8, 4);
+            Array.Copy(BitConverter.GetBytes(15.2f), 0, dbgVibe, 12, 4);
+            Array.Copy(BitConverter.GetBytes(38.4f), 0, dbgVibe, 16, 4);
+            Array.Copy(BitConverter.GetBytes((uint)3), 0, dbgVibe, 24, 4); // clip1=3
+            dbgState.Apply(new MavlinkMessage(1, 1, 241, dbgVibe), "UDP:14550");
+
+            byte[] msgBytes = Encoding.ASCII.GetBytes("PreArm: Compass not calibrated");
+            byte[] dbgStatus = new byte[1 + msgBytes.Length];
+            dbgStatus[0] = 4; // WARNING
+            Array.Copy(msgBytes, 0, dbgStatus, 1, msgBytes.Length);
+            dbgState.Apply(new MavlinkMessage(1, 1, 253, dbgStatus), "UDP:14550");
+
+            TelemetrySnapshot dbgSnap = dbgState.Snapshot();
+            if (!dbgSnap.BatteryVoltageV.HasValue || Math.Abs(dbgSnap.BatteryVoltageV.Value - 24.15) > 0.01) return 50;
+            if (!dbgSnap.Hdop.HasValue || Math.Abs(dbgSnap.Hdop.Value - 0.65) > 0.01) return 51;
+            if (!dbgSnap.RollDeg.HasValue || Math.Abs(dbgSnap.RollDeg.Value + 5.0) > 0.2) return 52;
+            if (dbgSnap.RcChannels == null || dbgSnap.RcChannels[0] != 1482 || dbgSnap.RcRssi != 98) return 53;
+            if (dbgSnap.ServoOutputs == null || dbgSnap.ServoOutputs[2] != 1320) return 54;
+            if (!dbgSnap.VibrationZ.HasValue || Math.Abs(dbgSnap.VibrationZ.Value - 38.4) > 0.1 || dbgSnap.Clipping1 != 3) return 55;
+            if (!dbgSnap.EkfCompassVariance.HasValue || Math.Abs(dbgSnap.EkfCompassVariance.Value - 0.62) > 0.01 || dbgSnap.EkfFlags != 831) return 56;
+            List<DebugStatusEvent> evs = dbgState.PeekPendingEvents(10);
+            if (evs.Count != 1 || evs[0].Text != "PreArm: Compass not calibrated" || evs[0].Severity != "WARNING") return 57;
+            string dbgJson = JsonHelper.BuildTelemetryFrameJson(dbgSnap, evs);
+            if (!dbgJson.Contains("\"debug\":{") || !dbgJson.Contains("\"PreArm: Compass not calibrated\"")) return 58;
+            dbgState.AckPendingEvents(evs.Count);
+            if (dbgState.PeekPendingEvents(10).Count != 0) return 59;
 
             // 3. Validate PX4 mode decoding + non-autopilot CompId filtering
             TelemetryState px4State = new TelemetryState();

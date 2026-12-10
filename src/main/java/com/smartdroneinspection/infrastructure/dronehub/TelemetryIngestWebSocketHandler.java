@@ -1,7 +1,12 @@
 package com.smartdroneinspection.infrastructure.dronehub;
 
+import com.smartdroneinspection.infrastructure.dronehub.RemoteTelemetrySessionStore.DebugEventFrame;
+import com.smartdroneinspection.infrastructure.dronehub.RemoteTelemetrySessionStore.DebugTelemetryFrame;
 import com.smartdroneinspection.infrastructure.dronehub.RemoteTelemetrySessionStore.TelemetryFrame;
 import java.io.IOException;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.slf4j.Logger;
@@ -112,7 +117,94 @@ class TelemetryIngestWebSocketHandler extends TextWebSocketHandler {
         nullableInt(node, "satellitesVisible"),
         nullableText(node, "flightMode"),
         nullableBoolean(node, "armed"),
-        nullableInt(node, "currentWaypoint"));
+        nullableInt(node, "currentWaypoint"),
+        parseDebugFrame(node.get("debug")),
+        parseDebugEvents(node.get("debugEvents")));
+  }
+
+  private static DebugTelemetryFrame parseDebugFrame(JsonNode dbg) {
+    if (dbg == null || dbg.isNull() || !dbg.isObject()) {
+      return null;
+    }
+    return new DebugTelemetryFrame(
+        nullableText(dbg, "mavlinkSource"),
+        nullableDouble(dbg, "batteryVoltageV"),
+        nullableDouble(dbg, "batteryCurrentA"),
+        nullableDouble(dbg, "hdop"),
+        nullableDouble(dbg, "vdop"),
+        nullableDouble(dbg, "rollDeg"),
+        nullableDouble(dbg, "pitchDeg"),
+        nullableDouble(dbg, "yawDeg"),
+        nullableIntList(dbg.get("rcChannels"), 8),
+        nullableInt(dbg, "rcRssi"),
+        nullableIntList(dbg.get("servoOutputs"), 8),
+        nullableDouble(dbg, "vibrationX"),
+        nullableDouble(dbg, "vibrationY"),
+        nullableDouble(dbg, "vibrationZ"),
+        nullableLong(dbg, "clipping0"),
+        nullableLong(dbg, "clipping1"),
+        nullableLong(dbg, "clipping2"),
+        nullableInt(dbg, "ekfFlags"),
+        nullableDouble(dbg, "ekfCompassVariance"),
+        nullableDouble(dbg, "ekfPosHorizVariance"),
+        nullableDouble(dbg, "ekfPosVertVariance"),
+        nullableDouble(dbg, "ekfVelocityVariance"));
+  }
+
+  private static List<DebugEventFrame> parseDebugEvents(JsonNode arr) {
+    if (arr == null || arr.isNull() || !arr.isArray() || arr.isEmpty()) {
+      return List.of();
+    }
+    List<DebugEventFrame> events = new ArrayList<>();
+    for (JsonNode item : arr) {
+      if (item == null || !item.isObject()) {
+        continue;
+      }
+      String msg = nullableText(item, "message");
+      if (msg == null || msg.isBlank()) {
+        continue;
+      }
+      events.add(
+          new DebugEventFrame(
+              parseInstant(nullableText(item, "recordedAt")),
+              nullableText(item, "category"),
+              nullableText(item, "severity"),
+              msg.trim()));
+      if (events.size() >= 50) {
+        break;
+      }
+    }
+    return events;
+  }
+
+  private static List<Integer> nullableIntList(JsonNode arr, int maxItems) {
+    if (arr == null || arr.isNull() || !arr.isArray() || arr.isEmpty()) {
+      return null;
+    }
+    List<Integer> values = new ArrayList<>();
+    for (JsonNode item : arr) {
+      values.add(item != null && item.isNumber() ? item.asInt() : null);
+      if (values.size() >= maxItems) {
+        break;
+      }
+    }
+    return values;
+  }
+
+  private static Long nullableLong(JsonNode node, String field) {
+    JsonNode value = node.get(field);
+    return value == null || value.isNull() || !value.isNumber() ? null : value.asLong();
+  }
+
+  private static Instant parseInstant(String raw) {
+    if (raw == null || raw.isBlank()) {
+      return null;
+    }
+    try {
+      return Instant.parse(raw.trim());
+    } catch (RuntimeException ex) {
+      return null;
+    }
   }
 
   private static Double nullableDouble(JsonNode node, String field) {

@@ -242,6 +242,70 @@ public interface SmartDroneHubPort {
     }
   }
 
+  record FlightDebugSummary(
+      Double minVoltageV,
+      Double maxCurrentA,
+      Double minHdop,
+      Double maxHdop,
+      Double maxVibrationX,
+      Double maxVibrationY,
+      Double maxVibrationZ,
+      Long totalClipping,
+      Double maxCompassVariance,
+      Double maxPosHorizVariance,
+      Integer ch1Min,
+      Integer ch1Max,
+      Integer ch2Min,
+      Integer ch2Max) {}
+
+  record FlightDebugEvent(
+      java.time.Instant recordedAt, String category, String severity, String message) {}
+
+  record FlightDebugSample(
+      java.time.Instant recordedAt,
+      String flightMode,
+      Boolean armed,
+      Double batteryVoltageV,
+      Double batteryCurrentA,
+      Integer batteryPercent,
+      Integer gpsFixType,
+      Integer satellitesVisible,
+      Double hdop,
+      Double rollDeg,
+      Double pitchDeg,
+      Double yawDeg,
+      Integer rcCh1,
+      Integer rcCh2,
+      Integer rcCh3,
+      Integer rcCh4,
+      Integer rcCh5,
+      Integer rcCh8,
+      Integer rcRssi,
+      Integer servo3,
+      Integer servo4,
+      Integer servo5,
+      Integer servo6,
+      Double vibrationX,
+      Double vibrationY,
+      Double vibrationZ,
+      Long clippingTotal,
+      Double ekfCompassVariance,
+      Double ekfPosHorizVariance,
+      Double ekfPosVertVariance) {}
+
+  record FlightDebugLog(
+      String bridgeSource,
+      Integer framesIngested,
+      FlightDebugSummary summary,
+      List<FlightDebugEvent> events,
+      List<FlightDebugSample> samples) {
+
+    public FlightDebugLog {
+      events = events == null ? List.of() : List.copyOf(events);
+      samples = samples == null ? List.of() : List.copyOf(samples);
+    }
+  }
+
   record FlightReport(
       UUID inspectionId,
       UUID fieldSessionId,
@@ -256,7 +320,41 @@ public interface SmartDroneHubPort {
       String finalState,
       String note,
       List<FlightTracePoint> flightTrace,
-      UUID flightVideoEvidenceId) {
+      UUID flightVideoEvidenceId,
+      FlightDebugLog debugLog) {
+
+    public FlightReport(
+        UUID inspectionId,
+        UUID fieldSessionId,
+        String telemetrySource,
+        java.time.Instant startedAt,
+        java.time.Instant endedAt,
+        Integer durationSeconds,
+        Double distanceFlownMeters,
+        Double maxAltitudeMeters,
+        Integer startBatteryPercent,
+        Integer endBatteryPercent,
+        String finalState,
+        String note,
+        List<FlightTracePoint> flightTrace,
+        UUID flightVideoEvidenceId) {
+      this(
+          inspectionId,
+          fieldSessionId,
+          telemetrySource,
+          startedAt,
+          endedAt,
+          durationSeconds,
+          distanceFlownMeters,
+          maxAltitudeMeters,
+          startBatteryPercent,
+          endBatteryPercent,
+          finalState,
+          note,
+          flightTrace,
+          flightVideoEvidenceId,
+          null);
+    }
 
     public FlightReport(
         UUID inspectionId,
@@ -285,6 +383,7 @@ public interface SmartDroneHubPort {
           finalState,
           note,
           List.of(),
+          null,
           null);
     }
   }
