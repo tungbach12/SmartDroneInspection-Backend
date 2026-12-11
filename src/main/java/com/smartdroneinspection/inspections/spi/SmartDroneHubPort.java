@@ -256,7 +256,10 @@ public interface SmartDroneHubPort {
       Integer ch1Min,
       Integer ch1Max,
       Integer ch2Min,
-      Integer ch2Max) {}
+      Integer ch2Max,
+      Double minBoardVoltageV,
+      Integer minRadioTxBuf,
+      Integer maxRadioRxErrors) {}
 
   record FlightDebugEvent(
       java.time.Instant recordedAt, String category, String severity, String message) {}
@@ -291,7 +294,15 @@ public interface SmartDroneHubPort {
       Long clippingTotal,
       Double ekfCompassVariance,
       Double ekfPosHorizVariance,
-      Double ekfPosVertVariance) {}
+      Double ekfPosVertVariance,
+      Double boardVoltageV,
+      Integer servo1,
+      Integer servo2,
+      Integer radioRssi,
+      Integer radioRemRssi,
+      Integer radioTxBuf,
+      Integer radioRxErrors,
+      Double ekfVelocityVariance) {}
 
   record FlightDebugLog(
       String bridgeSource,

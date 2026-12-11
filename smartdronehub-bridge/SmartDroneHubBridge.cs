@@ -528,6 +528,7 @@ namespace SmartDroneHubBridge
     internal static class UdpTargetHelper
     {
         public const int DefaultExternalUdpPort = 14550;
+        public const int DefaultBackpackListenPort = 14555;
 
         private static string ConfigPath()
         {
@@ -608,7 +609,7 @@ namespace SmartDroneHubBridge
                 }
                 port = parsedPort;
             }
-            if (!Regex.IsMatch(host, "^[A-Za-z0-9.-]{1,128}$", RegexOptions.CultureInvariant))
+            if (!Regex.IsMatch(host, "^[A-Za-z0-9._-]{1,128}$", RegexOptions.CultureInvariant))
             {
                 return false;
             }
@@ -688,6 +689,59 @@ namespace SmartDroneHubBridge
             }
             return false;
         }
+
+        /// <summary>
+        /// Builds the deduplicated list of UDP probe endpoints for ELRS TX Backpack discovery.
+        /// ExpressLRS TX Backpack >= 1.5.0 listens for GCS handshakes on UDP 14555 while sending downlink to UDP 14550.
+        /// </summary>
+        public static List<IPEndPoint> BuildProbeTargets(IPEndPoint activeRemote, IPEndPoint customTarget, bool onElrsApSubnet)
+        {
+            List<IPEndPoint> targets = new List<IPEndPoint>();
+            if (activeRemote != null)
+            {
+                AddUniqueEndpoint(targets, activeRemote);
+                if (customTarget != null &&
+                    (!customTarget.Address.Equals(activeRemote.Address) ||
+                     (customTarget.Port != DefaultExternalUdpPort && !customTarget.Equals(activeRemote))))
+                {
+                    AddTargetWithBackpackSibling(targets, customTarget);
+                }
+                return targets;
+            }
+
+            if (customTarget != null)
+            {
+                AddTargetWithBackpackSibling(targets, customTarget);
+            }
+            else if (onElrsApSubnet)
+            {
+                IPAddress apIp = IPAddress.Parse("10.0.0.1");
+                AddUniqueEndpoint(targets, new IPEndPoint(apIp, DefaultBackpackListenPort));
+                AddUniqueEndpoint(targets, new IPEndPoint(apIp, DefaultExternalUdpPort));
+            }
+
+            return targets;
+        }
+
+        private static void AddTargetWithBackpackSibling(List<IPEndPoint> targets, IPEndPoint target)
+        {
+            if (target == null) return;
+            if (target.Port == DefaultExternalUdpPort)
+            {
+                AddUniqueEndpoint(targets, new IPEndPoint(target.Address, DefaultBackpackListenPort));
+            }
+            AddUniqueEndpoint(targets, target);
+        }
+
+        private static void AddUniqueEndpoint(List<IPEndPoint> targets, IPEndPoint candidate)
+        {
+            if (candidate == null) return;
+            for (int i = 0; i < targets.Count; i++)
+            {
+                if (targets[i].Equals(candidate)) return;
+            }
+            targets.Add(candidate);
+        }
     }
 
     internal sealed class DebugStatusEvent
@@ -736,6 +790,11 @@ namespace SmartDroneHubBridge
         public double? EkfPosHorizVariance;
         public double? EkfPosVertVariance;
         public double? EkfVelocityVariance;
+        public double? BoardVoltageV;
+        public int? RadioRssi;
+        public int? RadioRemRssi;
+        public int? RadioTxBuf;
+        public int? RadioRxErrors;
     }
 
     internal sealed class MavlinkParser
@@ -986,6 +1045,11 @@ namespace SmartDroneHubBridge
         private double? _ekfPosHorizVariance;
         private double? _ekfPosVertVariance;
         private double? _ekfVelocityVariance;
+        private double? _boardVoltageV;
+        private int? _radioRssi;
+        private int? _radioRemRssi;
+        private int? _radioTxBuf;
+        private int? _radioRxErrors;
         private readonly List<DebugStatusEvent> _pendingEvents = new List<DebugStatusEvent>();
         private string _lastStatusText;
         private DateTime _lastStatusUtc = DateTime.MinValue;
@@ -994,6 +1058,26 @@ namespace SmartDroneHubBridge
         {
             lock (_lock)
             {
+                if (msg.MsgId == 109) // RADIO_STATUS (may arrive from SysId=255 / telemetry radio CompId=68)
+                {
+                    if (msg.Payload.Length >= 5)
+                    {
+                        _radioRxErrors = (int)msg.ReadUInt16(0);
+                        byte rssi = msg.ReadByte(4);
+                        _radioRssi = rssi == 255 ? (int?)null : (int)rssi;
+                        if (msg.Payload.Length >= 6)
+                        {
+                            byte remRssi = msg.ReadByte(5);
+                            _radioRemRssi = remRssi == 255 ? (int?)null : (int)remRssi;
+                        }
+                        if (msg.Payload.Length >= 7)
+                        {
+                            _radioTxBuf = (int)msg.ReadByte(6);
+                        }
+                    }
+                    return;
+                }
+
                 if (msg.SysId == 255)
                 {
                     return;
@@ -1239,6 +1323,14 @@ namespace SmartDroneHubBridge
                     _clipping1 = msg.ReadUInt32(24);
                     _clipping2 = msg.ReadUInt32(28);
                 }
+                else if (msg.MsgId == 125 && fromAutopilotComp) // POWER_STATUS (5V FC BEC rail)
+                {
+                    if (msg.Payload.Length >= 2)
+                    {
+                        ushort vccMv = msg.ReadUInt16(0);
+                        _boardVoltageV = (vccMv != 0xFFFF && vccMv > 0) ? Math.Round(vccMv / 1000.0, 2) : (double?)null;
+                    }
+                }
                 else if (msg.MsgId == 42 && fromAutopilotComp) // MISSION_CURRENT
                 {
                     _waypoint = msg.ReadUInt16(0);
@@ -1369,7 +1461,12 @@ namespace SmartDroneHubBridge
                     EkfCompassVariance = connected ? _ekfCompassVariance : null,
                     EkfPosHorizVariance = connected ? _ekfPosHorizVariance : null,
                     EkfPosVertVariance = connected ? _ekfPosVertVariance : null,
-                    EkfVelocityVariance = connected ? _ekfVelocityVariance : null
+                    EkfVelocityVariance = connected ? _ekfVelocityVariance : null,
+                    BoardVoltageV = connected ? _boardVoltageV : null,
+                    RadioRssi = connected ? _radioRssi : null,
+                    RadioRemRssi = connected ? _radioRemRssi : null,
+                    RadioTxBuf = connected ? _radioTxBuf : null,
+                    RadioRxErrors = connected ? _radioRxErrors : null
                 };
             }
         }
@@ -1524,7 +1621,7 @@ namespace SmartDroneHubBridge
         {
             return "{"
                 + "\"installed\":true,"
-                + "\"version\":\"1.0.3\","
+                + "\"version\":\"1.0.4\","
                 + "\"mavlinkConnected\":" + (snap.Connected ? "true" : "false") + ","
                 + "\"signalState\":" + Escape(snap.SignalState) + ","
                 + "\"mavlinkSource\":" + Escape(snap.SourceLabel) + ","
@@ -1607,7 +1704,12 @@ namespace SmartDroneHubBridge
             sb.Append("\"ekfCompassVariance\":").Append(FormatNullableDouble(snap.EkfCompassVariance, 3)).Append(',');
             sb.Append("\"ekfPosHorizVariance\":").Append(FormatNullableDouble(snap.EkfPosHorizVariance, 3)).Append(',');
             sb.Append("\"ekfPosVertVariance\":").Append(FormatNullableDouble(snap.EkfPosVertVariance, 3)).Append(',');
-            sb.Append("\"ekfVelocityVariance\":").Append(FormatNullableDouble(snap.EkfVelocityVariance, 3));
+            sb.Append("\"ekfVelocityVariance\":").Append(FormatNullableDouble(snap.EkfVelocityVariance, 3)).Append(',');
+            sb.Append("\"boardVoltageV\":").Append(FormatNullableDouble(snap.BoardVoltageV, 2)).Append(',');
+            sb.Append("\"radioRssi\":").Append(FormatNullableInt(snap.RadioRssi)).Append(',');
+            sb.Append("\"radioRemRssi\":").Append(FormatNullableInt(snap.RadioRemRssi)).Append(',');
+            sb.Append("\"radioTxBuf\":").Append(FormatNullableInt(snap.RadioTxBuf)).Append(',');
+            sb.Append("\"radioRxErrors\":").Append(FormatNullableInt(snap.RadioRxErrors));
             sb.Append('}');
             if (events != null && events.Count > 0)
             {
@@ -1817,30 +1919,23 @@ namespace SmartDroneHubBridge
                                 cachedCustomTarget = UdpTargetHelper.ResolveEndpoint(targetSpec);
                             }
 
-                            IPEndPoint autoAp = null;
-                            if (string.IsNullOrEmpty(targetSpec) && UdpTargetHelper.IsOnElrsApSubnet())
-                            {
-                                autoAp = new IPEndPoint(IPAddress.Parse("10.0.0.1"), UdpTargetHelper.DefaultExternalUdpPort);
-                            }
-
                             IPEndPoint activeRemote = (lastRemote != null && (now - lastRemoteUtc).TotalSeconds <= 30.0)
                                 ? lastRemote
                                 : null;
+                            List<IPEndPoint> probeTargets = UdpTargetHelper.BuildProbeTargets(
+                                activeRemote,
+                                cachedCustomTarget,
+                                string.IsNullOrEmpty(targetSpec) && UdpTargetHelper.IsOnElrsApSubnet());
 
-                            if (activeRemote != null || cachedCustomTarget != null || autoAp != null)
+                            if (probeTargets.Count > 0)
                             {
                                 byte sysId, compId;
                                 _telemetry.GetTargetIds(out sysId, out compId);
                                 byte[] hb = MavlinkParser.BuildGcsHeartbeatV1(seq++);
                                 byte[] req = MavlinkParser.BuildRequestDataStreamV1(seq++, sysId, compId, 4);
-                                SendUdpProbe(udp, activeRemote, hb, req);
-                                if (cachedCustomTarget != null && (activeRemote == null || !cachedCustomTarget.Equals(activeRemote)))
+                                for (int i = 0; i < probeTargets.Count; i++)
                                 {
-                                    SendUdpProbe(udp, cachedCustomTarget, hb, req);
-                                }
-                                if (autoAp != null && (activeRemote == null || !autoAp.Equals(activeRemote)))
-                                {
-                                    SendUdpProbe(udp, autoAp, hb, req);
+                                    SendUdpProbe(udp, probeTargets[i], hb, req);
                                 }
                             }
                         }
@@ -2528,7 +2623,7 @@ namespace SmartDroneHubBridge
             {
                 string promptVal = ShowInputDialog(
                     "ELRS / Backpack UDP Target",
-                    "Enter Backpack IP or host[:port] (default port 14550; leave empty for Auto):",
+                    "Enter Backpack IP or host[:port] (default probes 14555 & 14550; leave empty for Auto):",
                     _configuredUdpTarget ?? "");
                 if (promptVal != null)
                 {
@@ -2814,6 +2909,22 @@ namespace SmartDroneHubBridge
             if (!UdpTargetHelper.TryNormalizeTargetSpec("elrs_txb.local:14551", out normTarget) || normTarget != "elrs_txb.local:14551") return 48;
             if (UdpTargetHelper.TryNormalizeTargetSpec("bad host!", out normTarget)) return 49;
 
+            // Validate ELRS TX Backpack UDP 14555 probe target selection
+            List<IPEndPoint> coldElrs = UdpTargetHelper.BuildProbeTargets(null, null, true);
+            if (coldElrs.Count != 2 || coldElrs[0].Port != 14555 || coldElrs[1].Port != 14550 || coldElrs[0].Address.ToString() != "10.0.0.1") return 60;
+            if (UdpTargetHelper.BuildProbeTargets(null, null, false).Count != 0) return 61;
+            List<IPEndPoint> warmElrs = UdpTargetHelper.BuildProbeTargets(new IPEndPoint(IPAddress.Parse("10.0.0.1"), 14555), null, true);
+            if (warmElrs.Count != 1 || warmElrs[0].Port != 14555) return 62;
+            List<IPEndPoint> coldCustomDefault = UdpTargetHelper.BuildProbeTargets(null, new IPEndPoint(IPAddress.Parse("192.168.1.50"), 14550), false);
+            if (coldCustomDefault.Count != 2 || coldCustomDefault[0].Port != 14555 || coldCustomDefault[1].Port != 14550) return 63;
+            List<IPEndPoint> coldCustomExplicit = UdpTargetHelper.BuildProbeTargets(null, new IPEndPoint(IPAddress.Parse("192.168.1.50"), 14560), false);
+            if (coldCustomExplicit.Count != 1 || coldCustomExplicit[0].Port != 14560) return 64;
+            List<IPEndPoint> switchedTarget = UdpTargetHelper.BuildProbeTargets(
+                new IPEndPoint(IPAddress.Parse("10.0.0.1"), 14555),
+                new IPEndPoint(IPAddress.Parse("10.0.0.1"), 14560),
+                false);
+            if (switchedTarget.Count != 2 || switchedTarget[1].Port != 14560) return 65;
+
             // Validate extended debug MAVLink messages (SYS_STATUS V/A, GPS HDOP, ATTITUDE, RC_CHANNELS, SERVO_OUTPUT_RAW, EKF_STATUS_REPORT, VIBRATION, STATUSTEXT)
             TelemetryState dbgState = new TelemetryState();
             byte[] dbgHb = new byte[] { 0xFE, 9, 0, 1, 1, 0, 5, 0, 0, 0, 2, 3, 209, 4, 3, 0, 0 }; // LOITER armed
@@ -2876,6 +2987,17 @@ namespace SmartDroneHubBridge
             Array.Copy(msgBytes, 0, dbgStatus, 1, msgBytes.Length);
             dbgState.Apply(new MavlinkMessage(1, 1, 253, dbgStatus), "UDP:14550");
 
+            byte[] dbgRadio = new byte[9];
+            Array.Copy(BitConverter.GetBytes((ushort)3), 0, dbgRadio, 0, 2); // rxerrors=3
+            dbgRadio[4] = 192; // rssi=192
+            dbgRadio[5] = 185; // remrssi=185
+            dbgRadio[6] = 88;  // txbuf=88%
+            dbgState.Apply(new MavlinkMessage(255, 68, 109, dbgRadio), "UDP:14550");
+
+            byte[] dbgPower = new byte[6];
+            Array.Copy(BitConverter.GetBytes((ushort)4920), 0, dbgPower, 0, 2); // Vcc=4.92V
+            dbgState.Apply(new MavlinkMessage(1, 1, 125, dbgPower), "UDP:14550");
+
             TelemetrySnapshot dbgSnap = dbgState.Snapshot();
             if (!dbgSnap.BatteryVoltageV.HasValue || Math.Abs(dbgSnap.BatteryVoltageV.Value - 24.15) > 0.01) return 50;
             if (!dbgSnap.Hdop.HasValue || Math.Abs(dbgSnap.Hdop.Value - 0.65) > 0.01) return 51;
@@ -2884,10 +3006,12 @@ namespace SmartDroneHubBridge
             if (dbgSnap.ServoOutputs == null || dbgSnap.ServoOutputs[2] != 1320) return 54;
             if (!dbgSnap.VibrationZ.HasValue || Math.Abs(dbgSnap.VibrationZ.Value - 38.4) > 0.1 || dbgSnap.Clipping1 != 3) return 55;
             if (!dbgSnap.EkfCompassVariance.HasValue || Math.Abs(dbgSnap.EkfCompassVariance.Value - 0.62) > 0.01 || dbgSnap.EkfFlags != 831) return 56;
+            if (!dbgSnap.BoardVoltageV.HasValue || Math.Abs(dbgSnap.BoardVoltageV.Value - 4.92) > 0.01) return 66;
+            if (dbgSnap.RadioRssi != 192 || dbgSnap.RadioRemRssi != 185 || dbgSnap.RadioTxBuf != 88 || dbgSnap.RadioRxErrors != 3) return 67;
             List<DebugStatusEvent> evs = dbgState.PeekPendingEvents(10);
             if (evs.Count != 1 || evs[0].Text != "PreArm: Compass not calibrated" || evs[0].Severity != "WARNING") return 57;
             string dbgJson = JsonHelper.BuildTelemetryFrameJson(dbgSnap, evs);
-            if (!dbgJson.Contains("\"debug\":{") || !dbgJson.Contains("\"PreArm: Compass not calibrated\"")) return 58;
+            if (!dbgJson.Contains("\"debug\":{") || !dbgJson.Contains("\"PreArm: Compass not calibrated\"") || !dbgJson.Contains("\"boardVoltageV\":4.92") || !dbgJson.Contains("\"radioTxBuf\":88")) return 58;
             dbgState.AckPendingEvents(evs.Count);
             if (dbgState.PeekPendingEvents(10).Count != 0) return 59;
 

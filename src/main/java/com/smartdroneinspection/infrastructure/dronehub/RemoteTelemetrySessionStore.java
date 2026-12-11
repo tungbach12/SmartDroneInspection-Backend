@@ -32,8 +32,8 @@ class RemoteTelemetrySessionStore {
   static final long STALE_SECONDS = 5L;
   static final long DISCONNECT_SECONDS = 15L;
   private static final int MAX_TRACE_POINTS = 5000;
-  private static final int MAX_DEBUG_EVENTS = 200;
-  private static final int MAX_DEBUG_SAMPLES = 300;
+  private static final int MAX_DEBUG_EVENTS = 500;
+  private static final int MAX_DEBUG_SAMPLES = 1800;
   private static final long DEBUG_SAMPLE_INTERVAL_MS = 1_000L;
   private static final int SEND_TIME_LIMIT_MS = 5_000;
   private static final int BUFFER_SIZE_LIMIT_BYTES = 128 * 1024;
@@ -66,7 +66,66 @@ class RemoteTelemetrySessionStore {
       Double ekfCompassVariance,
       Double ekfPosHorizVariance,
       Double ekfPosVertVariance,
-      Double ekfVelocityVariance) {}
+      Double ekfVelocityVariance,
+      Double boardVoltageV,
+      Integer radioRssi,
+      Integer radioRemRssi,
+      Integer radioTxBuf,
+      Integer radioRxErrors) {
+
+    DebugTelemetryFrame(
+        String mavlinkSource,
+        Double batteryVoltageV,
+        Double batteryCurrentA,
+        Double hdop,
+        Double vdop,
+        Double rollDeg,
+        Double pitchDeg,
+        Double yawDeg,
+        List<Integer> rcChannels,
+        Integer rcRssi,
+        List<Integer> servoOutputs,
+        Double vibrationX,
+        Double vibrationY,
+        Double vibrationZ,
+        Long clipping0,
+        Long clipping1,
+        Long clipping2,
+        Integer ekfFlags,
+        Double ekfCompassVariance,
+        Double ekfPosHorizVariance,
+        Double ekfPosVertVariance,
+        Double ekfVelocityVariance) {
+      this(
+          mavlinkSource,
+          batteryVoltageV,
+          batteryCurrentA,
+          hdop,
+          vdop,
+          rollDeg,
+          pitchDeg,
+          yawDeg,
+          rcChannels,
+          rcRssi,
+          servoOutputs,
+          vibrationX,
+          vibrationY,
+          vibrationZ,
+          clipping0,
+          clipping1,
+          clipping2,
+          ekfFlags,
+          ekfCompassVariance,
+          ekfPosHorizVariance,
+          ekfPosVertVariance,
+          ekfVelocityVariance,
+          null,
+          null,
+          null,
+          null,
+          null);
+    }
+  }
 
   record TelemetryFrame(
       boolean connected,
@@ -336,7 +395,10 @@ class RemoteTelemetrySessionStore {
     private String lastLoggedSignal;
     private Instant lastVibeWarnAt;
     private Instant lastEkfWarnAt;
+    private Instant lastPowerWarnAt;
+    private Instant lastRadioWarnAt;
     private Double minVoltageV;
+    private Double minBoardVoltageV;
     private Double maxCurrentA;
     private Double minHdop;
     private Double maxHdop;
@@ -346,6 +408,8 @@ class RemoteTelemetrySessionStore {
     private Long maxClippingTotal;
     private Double maxCompassVariance;
     private Double maxPosHorizVariance;
+    private Integer minRadioTxBuf;
+    private Integer maxRadioRxErrors;
     private Integer ch1Min;
     private Integer ch1Max;
     private Integer ch2Min;
@@ -642,6 +706,8 @@ class RemoteTelemetrySessionStore {
       Integer ch4 = null;
       Integer ch5 = null;
       Integer ch8 = null;
+      Integer s1 = null;
+      Integer s2 = null;
       Integer s3 = null;
       Integer s4 = null;
       Integer s5 = null;
@@ -652,6 +718,57 @@ class RemoteTelemetrySessionStore {
               minVoltageV == null
                   ? dbg.batteryVoltageV()
                   : Math.min(minVoltageV, dbg.batteryVoltageV());
+        }
+        if (dbg.boardVoltageV() != null && Double.isFinite(dbg.boardVoltageV())) {
+          minBoardVoltageV =
+              minBoardVoltageV == null
+                  ? dbg.boardVoltageV()
+                  : Math.min(minBoardVoltageV, dbg.boardVoltageV());
+          if (dbg.boardVoltageV() < 4.65
+              && (lastPowerWarnAt == null
+                  || Duration.between(lastPowerWarnAt, now).getSeconds() >= 5)) {
+            lastPowerWarnAt = now;
+            appendDebugEvent(
+                now,
+                "POWER_WARN",
+                dbg.boardVoltageV() < 4.45 ? "ERROR" : "WARNING",
+                String.format(
+                    java.util.Locale.ROOT,
+                    "5V FC board rail voltage drop (%.2f V)",
+                    dbg.boardVoltageV()));
+          }
+        }
+        if (dbg.radioTxBuf() != null) {
+          minRadioTxBuf =
+              minRadioTxBuf == null ? dbg.radioTxBuf() : Math.min(minRadioTxBuf, dbg.radioTxBuf());
+        }
+        if (dbg.radioRxErrors() != null) {
+          int prevErr = maxRadioRxErrors != null ? maxRadioRxErrors : 0;
+          if (dbg.radioRxErrors() > prevErr
+              && (lastRadioWarnAt == null
+                  || Duration.between(lastRadioWarnAt, now).getSeconds() >= 5)) {
+            lastRadioWarnAt = now;
+            appendDebugEvent(
+                now,
+                "RADIO_WARN",
+                "WARNING",
+                "Radio packet errors increased (rxerrors=" + dbg.radioRxErrors() + ")");
+          }
+          maxRadioRxErrors =
+              maxRadioRxErrors == null
+                  ? dbg.radioRxErrors()
+                  : Math.max(maxRadioRxErrors, dbg.radioRxErrors());
+        }
+        if (dbg.radioTxBuf() != null
+            && dbg.radioTxBuf() < 30
+            && (lastRadioWarnAt == null
+                || Duration.between(lastRadioWarnAt, now).getSeconds() >= 5)) {
+          lastRadioWarnAt = now;
+          appendDebugEvent(
+              now,
+              "RADIO_WARN",
+              "WARNING",
+              "Low radio TX buffer remaining (" + dbg.radioTxBuf() + "%)");
         }
         if (dbg.batteryCurrentA() != null && Double.isFinite(dbg.batteryCurrentA())) {
           maxCurrentA =
@@ -751,6 +868,8 @@ class RemoteTelemetrySessionStore {
           ch2Min = ch2Min == null ? ch2 : Math.min(ch2Min, ch2);
           ch2Max = ch2Max == null ? ch2 : Math.max(ch2Max, ch2);
         }
+        s1 = channelAt(dbg.servoOutputs(), 0);
+        s2 = channelAt(dbg.servoOutputs(), 1);
         s3 = channelAt(dbg.servoOutputs(), 2);
         s4 = channelAt(dbg.servoOutputs(), 3);
         s5 = channelAt(dbg.servoOutputs(), 4);
@@ -793,7 +912,15 @@ class RemoteTelemetrySessionStore {
                 clipTotal,
                 dbg != null ? dbg.ekfCompassVariance() : null,
                 dbg != null ? dbg.ekfPosHorizVariance() : null,
-                dbg != null ? dbg.ekfPosVertVariance() : null));
+                dbg != null ? dbg.ekfPosVertVariance() : null,
+                dbg != null ? dbg.boardVoltageV() : null,
+                s1,
+                s2,
+                dbg != null ? dbg.radioRssi() : null,
+                dbg != null ? dbg.radioRemRssi() : null,
+                dbg != null ? dbg.radioTxBuf() : null,
+                dbg != null ? dbg.radioRxErrors() : null,
+                dbg != null ? dbg.ekfVelocityVariance() : null));
       }
     }
 
@@ -816,7 +943,10 @@ class RemoteTelemetrySessionStore {
               ch1Min,
               ch1Max,
               ch2Min,
-              ch2Max);
+              ch2Max,
+              minBoardVoltageV,
+              minRadioTxBuf,
+              maxRadioRxErrors);
       return new SmartDroneHubPort.FlightDebugLog(
           bridgeSource, framesIngested, summary, debugEvents, debugSamples);
     }
