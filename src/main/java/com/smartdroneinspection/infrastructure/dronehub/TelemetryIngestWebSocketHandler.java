@@ -148,7 +148,12 @@ class TelemetryIngestWebSocketHandler extends TextWebSocketHandler {
         nullableDouble(dbg, "ekfCompassVariance"),
         nullableDouble(dbg, "ekfPosHorizVariance"),
         nullableDouble(dbg, "ekfPosVertVariance"),
-        nullableDouble(dbg, "ekfVelocityVariance"));
+        nullableDouble(dbg, "ekfVelocityVariance"),
+        nullableDouble(dbg, "boardVoltageV"),
+        nullableInt(dbg, "radioRssi"),
+        nullableInt(dbg, "radioRemRssi"),
+        nullableInt(dbg, "radioTxBuf"),
+        nullableInt(dbg, "radioRxErrors"));
   }
 
   private static List<DebugEventFrame> parseDebugEvents(JsonNode arr) {
@@ -170,7 +175,7 @@ class TelemetryIngestWebSocketHandler extends TextWebSocketHandler {
               nullableText(item, "category"),
               nullableText(item, "severity"),
               msg.trim()));
-      if (events.size() >= 50) {
+      if (events.size() >= 100) {
         break;
       }
     }
