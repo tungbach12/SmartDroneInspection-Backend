@@ -18,7 +18,8 @@ public record CreateChecklistTemplateRequest(
     Boolean safetyCritical,
     Integer sortOrder,
     Boolean required,
-    @DecimalMin("0") BigDecimal defaultUnitPriceVnd) {
+    @DecimalMin("0") BigDecimal defaultUnitPriceVnd,
+    @Size(max = 32) String defaultUnitBasis) {
 
   public CreateChecklistTemplateRequest(
       String templateType, UUID categoryId, String label, Integer sortOrder, Boolean required) {
@@ -34,6 +35,36 @@ public record CreateChecklistTemplateRequest(
         null,
         sortOrder,
         required,
+        null,
+        null);
+  }
+
+  public CreateChecklistTemplateRequest(
+      String templateType,
+      UUID categoryId,
+      String category,
+      String label,
+      String labelVi,
+      String details,
+      String detailsVi,
+      String referenceThreshold,
+      Boolean safetyCritical,
+      Integer sortOrder,
+      Boolean required,
+      BigDecimal defaultUnitPriceVnd) {
+    this(
+        templateType,
+        categoryId,
+        category,
+        label,
+        labelVi,
+        details,
+        detailsVi,
+        referenceThreshold,
+        safetyCritical,
+        sortOrder,
+        required,
+        defaultUnitPriceVnd,
         null);
   }
 }

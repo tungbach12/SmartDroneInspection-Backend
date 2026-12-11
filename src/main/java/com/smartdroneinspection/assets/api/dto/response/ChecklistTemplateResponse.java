@@ -17,7 +17,8 @@ public record ChecklistTemplateResponse(
     int sortOrder,
     boolean active,
     boolean required,
-    BigDecimal defaultUnitPriceVnd) {
+    BigDecimal defaultUnitPriceVnd,
+    String defaultUnitBasis) {
 
   public ChecklistTemplateResponse(
       UUID id,
@@ -47,6 +48,40 @@ public record ChecklistTemplateResponse(
         sortOrder,
         active,
         required,
+        null,
+        null);
+  }
+
+  public ChecklistTemplateResponse(
+      UUID id,
+      String templateType,
+      UUID categoryId,
+      String category,
+      String label,
+      String labelVi,
+      String details,
+      String detailsVi,
+      String referenceThreshold,
+      boolean safetyCritical,
+      int sortOrder,
+      boolean active,
+      boolean required,
+      BigDecimal defaultUnitPriceVnd) {
+    this(
+        id,
+        templateType,
+        categoryId,
+        category,
+        label,
+        labelVi,
+        details,
+        detailsVi,
+        referenceThreshold,
+        safetyCritical,
+        sortOrder,
+        active,
+        required,
+        defaultUnitPriceVnd,
         null);
   }
 
@@ -63,6 +98,28 @@ public record ChecklistTemplateResponse(
         id,
         templateType,
         categoryId,
+        label,
+        sortOrder,
+        active,
+        required,
+        defaultUnitPriceVnd,
+        "FIXED");
+  }
+
+  public ChecklistTemplateResponse(
+      UUID id,
+      String templateType,
+      UUID categoryId,
+      String label,
+      int sortOrder,
+      boolean active,
+      boolean required,
+      BigDecimal defaultUnitPriceVnd,
+      String defaultUnitBasis) {
+    this(
+        id,
+        templateType,
+        categoryId,
         "GENERAL",
         label,
         null,
@@ -73,7 +130,8 @@ public record ChecklistTemplateResponse(
         sortOrder,
         active,
         required,
-        defaultUnitPriceVnd);
+        defaultUnitPriceVnd,
+        defaultUnitBasis);
   }
 
   public ChecklistTemplateResponse(
@@ -98,6 +156,7 @@ public record ChecklistTemplateResponse(
         sortOrder,
         active,
         required,
+        null,
         null);
   }
 }

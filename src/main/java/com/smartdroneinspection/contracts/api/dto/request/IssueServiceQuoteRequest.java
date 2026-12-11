@@ -12,10 +12,13 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Objects;
+import java.util.UUID;
 
 /**
- * Quote preparation input with optional itemized per-checkpoint pricing (`lineItems`) whose sum
- * becomes the authoritative per-occurrence price.
+ * Quote preparation input with optional itemized per-checkpoint pricing (`lineItems`). Items may
+ * target a specific asset (`assetId`) for per-asset multi-building pricing or omit `assetId` for
+ * uniform/shared items.
  */
 public record IssueServiceQuoteRequest(
     @NotBlank @Size(max = 4000) String scopeSnapshot,
@@ -25,12 +28,18 @@ public record IssueServiceQuoteRequest(
     @DecimalMin(value = "0.01") BigDecimal pricePerOccurrenceUsd,
     List<@NotBlank @Size(max = 64) String> requiredDroneFeatureCodes,
     @Size(max = 50) List<@NotBlank @Size(max = 200) String> inspectionItems,
-    @Size(max = 50) List<@Valid QuoteLineItemInput> lineItems) {
+    @Size(max = 100) List<@Valid QuoteLineItemInput> lineItems) {
 
   public record QuoteLineItemInput(
+      UUID assetId,
       @NotBlank @Size(max = 200) String itemLabel,
+      @Size(max = 40) String unitLabel,
       @NotNull @DecimalMin(value = "0.01") BigDecimal unitPriceVnd,
       @Min(1) Integer quantity) {
+
+    public QuoteLineItemInput(String itemLabel, BigDecimal unitPriceVnd, Integer quantity) {
+      this(null, itemLabel, null, unitPriceVnd, quantity);
+    }
 
     public int resolvedQuantity() {
       return quantity != null && quantity >= 1 ? quantity : 1;
@@ -45,9 +54,7 @@ public record IssueServiceQuoteRequest(
 
   public IssueServiceQuoteRequest {
     requiredDroneFeatureCodes =
-        requiredDroneFeatureCodes == null
-            ? List.of()
-            : Collections.unmodifiableList(new ArrayList<>(requiredDroneFeatureCodes));
+        requiredDroneFeatureCodes == null ? List.of() : List.copyOf(requiredDroneFeatureCodes);
     inspectionItems =
         inspectionItems == null
             ? null
@@ -61,14 +68,6 @@ public record IssueServiceQuoteRequest(
       throw new IllegalArgumentException(
           "A valid positive price per occurrence or quote line items must be provided");
     }
-  }
-
-  public IssueServiceQuoteRequest(
-      String scopeSnapshot,
-      Instant firstOccurrenceStartAt,
-      Instant firstOccurrenceEndAt,
-      BigDecimal pricePerOccurrenceUsd) {
-    this(scopeSnapshot, firstOccurrenceStartAt, firstOccurrenceEndAt, null, pricePerOccurrenceUsd);
   }
 
   public IssueServiceQuoteRequest(
@@ -125,6 +124,10 @@ public record IssueServiceQuoteRequest(
         null);
   }
 
+  public boolean hasPerAssetLineItems() {
+    return lineItems.stream().anyMatch(item -> item.assetId() != null);
+  }
+
   public String resolvedCurrency() {
     return !lineItems.isEmpty() || pricePerOccurrenceVnd != null ? "VND" : "USD";
   }
@@ -141,10 +144,22 @@ public record IssueServiceQuoteRequest(
 
   public List<String> resolvedInspectionItems() {
     if (inspectionItems != null) {
-      return inspectionItems;
+      return inspectionItems.stream()
+          .filter(Objects::nonNull)
+          .map(String::trim)
+          .filter(s -> !s.isEmpty())
+          .distinct()
+          .toList();
     }
     if (!lineItems.isEmpty()) {
-      return lineItems.stream().map(i -> i.itemLabel().trim()).toList();
+      if (hasPerAssetLineItems()) {
+        return lineItems.stream()
+            .filter(i -> i.assetId() != null)
+            .map(i -> i.itemLabel().trim())
+            .distinct()
+            .toList();
+      }
+      return lineItems.stream().map(i -> i.itemLabel().trim()).distinct().toList();
     }
     return null;
   }

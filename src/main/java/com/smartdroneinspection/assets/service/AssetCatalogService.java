@@ -146,7 +146,8 @@ public class AssetCatalogService {
               request.labelVi(),
               nextOrder,
               true,
-              request.defaultUnitPriceVnd());
+              request.defaultUnitPriceVnd(),
+              normalizeUnitBasis(request.defaultUnitBasis(), true));
       return toInspectionItemResponse(inspectionItems.saveAndFlush(createdItem));
     }
 
@@ -193,7 +194,8 @@ public class AssetCatalogService {
             request.sortOrder(),
             request.active(),
             request.defaultUnitPriceVnd(),
-            Boolean.TRUE.equals(request.clearDefaultUnitPrice()));
+            Boolean.TRUE.equals(request.clearDefaultUnitPrice()),
+            normalizeUnitBasis(request.defaultUnitBasis(), false));
         return toInspectionItemResponse(inspectionItems.saveAndFlush(item));
       }
     }
@@ -260,6 +262,18 @@ public class AssetCatalogService {
     return value.trim().toUpperCase(Locale.ROOT);
   }
 
+  private static String normalizeUnitBasis(String value, boolean fallbackToFixed) {
+    if (value == null || value.isBlank()) {
+      return fallbackToFixed ? "FIXED" : null;
+    }
+    String normalized = value.trim().toUpperCase(Locale.ROOT);
+    if (!InspectionItem.ALLOWED_UNIT_BASES.contains(normalized)) {
+      throw new BusinessException(
+          HttpStatus.BAD_REQUEST, "VALIDATION_FAILED", "Invalid defaultUnitBasis: " + value);
+    }
+    return normalized;
+  }
+
   private BusinessException notFound(UUID id) {
     return new BusinessException(
         HttpStatus.NOT_FOUND, "NOT_FOUND", "Catalog entry not found: " + id);
@@ -308,6 +322,7 @@ public class AssetCatalogService {
         item.getSortOrder(),
         item.isActive(),
         true,
-        item.getDefaultUnitPriceVnd());
+        item.getDefaultUnitPriceVnd(),
+        item.getDefaultUnitBasis());
   }
 }

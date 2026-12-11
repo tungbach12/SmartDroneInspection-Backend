@@ -83,6 +83,7 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -1127,6 +1128,38 @@ public class ContractWorkflowService
     }
     BigDecimal previousPrice = existing == null ? null : existing.getPricePerOccurrenceVnd();
     ServiceRequest.ServiceRequestStatus previousStatus = request.getStatus();
+    List<UUID> buildingIds = resolveRequestAssetIds(request);
+    if (buildingIds.isEmpty() && request.getAssetId() != null) {
+      buildingIds = List.of(request.getAssetId());
+    }
+    PerAssetQuotePricing.AllocationSummary pricingSummary = null;
+    BigDecimal quoteUnitPrice = input.resolvedPrice();
+    if (input.hasPerAssetLineItems()) {
+      Set<UUID> allowedAssets = new HashSet<>(buildingIds);
+      for (IssueServiceQuoteRequest.QuoteLineItemInput item : input.lineItems()) {
+        if (item.assetId() != null && !allowedAssets.contains(item.assetId())) {
+          throw failure(
+              HttpStatus.BAD_REQUEST,
+              "INVALID_QUOTE_ASSET",
+              "Quote line item asset does not belong to this service request");
+        }
+      }
+      pricingSummary =
+          PerAssetQuotePricing.summarizeInputs(buildingIds, input.lineItems(), quoteUnitPrice);
+      for (UUID buildingId : buildingIds) {
+        BigDecimal buildingTotal = pricingSummary.perAssetTotals().get(buildingId);
+        if (buildingTotal == null || buildingTotal.signum() <= 0) {
+          throw failure(
+              HttpStatus.BAD_REQUEST,
+              "QUOTE_INVALID",
+              "Every asset in the service request must have a positive quoted amount");
+        }
+      }
+      quoteUnitPrice =
+          pricingSummary
+              .cycleTotalVnd()
+              .divide(BigDecimal.valueOf(Math.max(1, buildingIds.size())), 2, RoundingMode.HALF_UP);
+    }
     ServiceRequestQuote quote;
     try {
       if (existing == null) {
@@ -1136,7 +1169,7 @@ public class ContractWorkflowService
                 input.scopeSnapshot(),
                 input.firstOccurrenceStartAt(),
                 input.firstOccurrenceEndAt(),
-                input.resolvedPrice(),
+                quoteUnitPrice,
                 input.requiredDroneFeatureCodes(),
                 manager.id());
         quotes.saveAndFlush(quote);
@@ -1145,7 +1178,7 @@ public class ContractWorkflowService
             input.scopeSnapshot(),
             input.firstOccurrenceStartAt(),
             input.firstOccurrenceEndAt(),
-            input.resolvedPrice(),
+            quoteUnitPrice,
             input.requiredDroneFeatureCodes(),
             manager.id());
         quote = quotes.saveAndFlush(existing);
@@ -1155,20 +1188,27 @@ public class ContractWorkflowService
       throw failure(HttpStatus.BAD_REQUEST, "QUOTE_INVALID", exception.getMessage());
     }
     syncQuoteLineItems(quote, input.lineItems());
-    List<String> resolvedItems = input.resolvedInspectionItems();
-    if (resolvedItems != null) {
-      request.setInspectionItems(resolvedItems);
+    boolean multiBuildingPerAssetQuote = buildingIds.size() > 1 && input.hasPerAssetLineItems();
+    if (input.inspectionItems() != null || !multiBuildingPerAssetQuote) {
+      List<String> resolvedItems = input.resolvedInspectionItems();
+      if (resolvedItems != null) {
+        request.setInspectionItems(resolvedItems);
+      }
     }
     requests.saveAndFlush(request);
     recordQuoteAudit(manager, request, quote, previousPrice, previousStatus);
     if (events != null) {
+      BigDecimal eventAmount =
+          pricingSummary != null && pricingSummary.perAssetPricing()
+              ? pricingSummary.cycleTotalVnd()
+              : quote.getEffectivePrice();
       events.publishEvent(
           new ServiceQuoteSavedEvent(
               request.getId(),
               request.getOwnerCustomerId(),
               request.getDescription(),
               existing != null,
-              quote.getEffectivePrice(),
+              eventAmount,
               quote.getCurrency(),
               Instant.now()));
     }
@@ -1539,7 +1579,7 @@ public class ContractWorkflowService
             dispatchAsset,
             acceptedFeatures);
     requireCandidateEligible(lockedCandidate, HttpStatus.CONFLICT);
-    List<String> requestItems = request.getInspectionItems();
+    List<String> requestItems = resolveOccurrenceInspectionItems(request, dispatchAssetId);
     UUID inspectionId;
     if (!requestItems.isEmpty()) {
       inspectionId =
@@ -1585,18 +1625,22 @@ public class ContractWorkflowService
     if (occurrence.getTotalPrice() == null && request.getAcceptedQuoteId() != null) {
       quotes
           .findByRequestId(request.getId())
-          .map(ServiceRequestQuote::getEffectivePrice)
           .ifPresent(
-              price -> {
+              savedQuote -> {
+                BigDecimal fallbackPrice =
+                    resolveOccurrencePrice(request, savedQuote, dispatchAssetId);
+                if (fallbackPrice == null) {
+                  return;
+                }
                 Optional<InspectionFinanceSettings> currentSettings =
                     financeSettingsService != null
                         ? financeSettingsService.findCurrentSettings()
                         : Optional.empty();
                 if (currentSettings.isPresent() && currentSettings.get().isFullyConfigured()) {
                   InspectionFinanceSettings s = currentSettings.get();
-                  occurrence.snapshotFinance(price, s.getCommissionRate());
+                  occurrence.snapshotFinance(fallbackPrice, s.getCommissionRate());
                 } else {
-                  occurrence.snapshotFinance(price, null);
+                  occurrence.snapshotFinance(fallbackPrice, null);
                 }
               });
     }
@@ -2470,12 +2514,22 @@ public class ContractWorkflowService
         .filter(req -> req.getDepositAmount() != null && req.getDepositAmount().signum() > 0)
         .map(
             req -> {
-              UUID assetId = req.getAssetId();
+              List<UUID> assetIds = resolveRequestAssetIds(req);
               String assetName =
-                  assetId != null && assets != null
-                      ? assetNameCache.computeIfAbsent(
-                          assetId, id -> assets.findById(id).map(Asset::getName).orElse(null))
-                      : null;
+                  assetIds.stream()
+                      .map(
+                          id ->
+                              assets != null
+                                  ? assetNameCache.computeIfAbsent(
+                                      id,
+                                      key -> assets.findById(key).map(Asset::getName).orElse(null))
+                                  : null)
+                      .filter(StringUtils::hasText)
+                      .distinct()
+                      .collect(java.util.stream.Collectors.joining(", "));
+              if (!StringUtils.hasText(assetName)) {
+                assetName = null;
+              }
               List<ServiceRequestOccurrence> reqOccurrences =
                   occurrences != null && req.getId() != null
                       ? occurrences.findByRequestIdOrderByOccurrenceIndexAsc(req.getId())
@@ -3092,11 +3146,16 @@ public class ContractWorkflowService
         }
       }
     }
-    String assetLabel =
-        assets
-            .findById(request.getAssetId())
-            .map(asset -> asset.getName() + " (" + asset.getCode() + ")")
-            .orElse(request.getAssetId().toString());
+    List<UUID> requestAssetIds = resolveRequestAssetIds(request);
+    List<String> assetLabels =
+        requestAssetIds.stream()
+            .map(
+                id ->
+                    assets
+                        .findById(id)
+                        .map(asset -> asset.getName() + " (" + asset.getCode() + ")")
+                        .orElse(id.toString()))
+            .toList();
     String customerLabel =
         users
             .findActiveUser(request.getOwnerCustomerId())
@@ -3116,7 +3175,12 @@ public class ContractWorkflowService
     try {
       byte[] pdfBytes =
           ContractDepositReceiptRenderer.render(
-              request, assetLabel, customerLabel, totalContract, Math.max(1, activeCount));
+              request,
+              assetLabels,
+              customerLabel,
+              totalContract,
+              Math.max(1, requestAssetIds.size()),
+              Math.max(1, activeCount));
       String fileName = ContractDepositReceiptRenderer.defaultFileName(request);
       return new DownloadedContract(
           fileName, "application/pdf", (long) pdfBytes.length, new ByteArrayInputStream(pdfBytes));
@@ -3162,23 +3226,38 @@ public class ContractWorkflowService
       }
     }
     if (totalContractAmount.signum() <= 0 && quote != null && quote.getEffectivePrice() != null) {
-      int buildingCount = Math.max(1, resolveRequestAssetIds(request).size());
-      int activeCount =
-          requestOccurrences.isEmpty()
-              ? (request.getRequestType() == RequestType.RECURRING
-                          && request.getOccurrenceCount() != null
-                      ? request.getOccurrenceCount()
-                      : 1)
-                  * buildingCount
-              : (int)
-                  requestOccurrences.stream()
-                      .filter(
-                          occ ->
-                              occ.getStatus()
-                                  != ServiceRequestOccurrence.OccurrenceStatus.CANCELLED)
-                      .count();
-      totalContractAmount =
-          quote.getEffectivePrice().multiply(BigDecimal.valueOf(Math.max(1, activeCount)));
+      List<UUID> buildingIds = resolveRequestAssetIds(request);
+      if (buildingIds.isEmpty() && request.getAssetId() != null) {
+        buildingIds = List.of(request.getAssetId());
+      }
+      int buildingCount = Math.max(1, buildingIds.size());
+      List<ServiceRequestQuoteItem> quoteLineItems =
+          quoteItems != null && quoteItems.isPresent() && quote.getId() != null
+              ? quoteItems.get().findByQuoteIdOrderBySortOrderAsc(quote.getId())
+              : List.of();
+      PerAssetQuotePricing.AllocationSummary pricingSummary =
+          PerAssetQuotePricing.summarizeItems(
+              buildingIds, quoteLineItems, Map.of(), quote.getEffectivePrice());
+      int cycles =
+          request.getRequestType() == RequestType.RECURRING && request.getOccurrenceCount() != null
+              ? Math.max(1, request.getOccurrenceCount())
+              : 1;
+      if (pricingSummary.perAssetPricing() && requestOccurrences.isEmpty()) {
+        totalContractAmount = pricingSummary.cycleTotalVnd().multiply(BigDecimal.valueOf(cycles));
+      } else {
+        int activeCount =
+            requestOccurrences.isEmpty()
+                ? cycles * buildingCount
+                : (int)
+                    requestOccurrences.stream()
+                        .filter(
+                            occ ->
+                                occ.getStatus()
+                                    != ServiceRequestOccurrence.OccurrenceStatus.CANCELLED)
+                        .count();
+        totalContractAmount =
+            quote.getEffectivePrice().multiply(BigDecimal.valueOf(Math.max(1, activeCount)));
+      }
     }
     return totalContractAmount;
   }
@@ -4282,6 +4361,13 @@ public class ContractWorkflowService
     if (buildingIds.isEmpty()) {
       buildingIds = java.util.Collections.singletonList(request.getAssetId());
     }
+    List<ServiceRequestQuoteItem> quoteLineItems =
+        quoteItems != null && quoteItems.isPresent() && quote.getId() != null
+            ? quoteItems.get().findByQuoteIdOrderBySortOrderAsc(quote.getId())
+            : List.of();
+    PerAssetQuotePricing.AllocationSummary pricingSummary =
+        PerAssetQuotePricing.summarizeItems(
+            buildingIds, quoteLineItems, Map.of(), quote.getEffectivePrice());
     int sequenceIndex = 1;
     for (int index = 0; index < count; index++) {
       LocalDate date = index == 0 ? firstDate : recurrenceDate(request, firstDate, index);
@@ -4317,18 +4403,66 @@ public class ContractWorkflowService
             new ServiceRequestOccurrence(request.getId(), sequenceIndex++, start, end);
         occurrence.setAssetId(buildingId);
 
-        if (quote.getEffectivePrice() != null) {
+        BigDecimal occurrencePrice =
+            pricingSummary.perAssetTotals().getOrDefault(buildingId, quote.getEffectivePrice());
+        if (occurrencePrice != null) {
           if (currentSettings.isPresent() && currentSettings.get().isFullyConfigured()) {
             InspectionFinanceSettings s = currentSettings.get();
-            occurrence.snapshotFinance(quote.getEffectivePrice(), s.getCommissionRate());
+            occurrence.snapshotFinance(occurrencePrice, s.getCommissionRate());
           } else {
-            occurrence.snapshotFinance(quote.getEffectivePrice(), null);
+            occurrence.snapshotFinance(occurrencePrice, null);
           }
         }
         occurrences.save(occurrence);
       }
     }
     occurrences.flush();
+  }
+
+  private BigDecimal resolveOccurrencePrice(
+      ServiceRequest request, ServiceRequestQuote quote, UUID buildingId) {
+    if (quote == null) {
+      return null;
+    }
+    List<UUID> buildingIds = resolveRequestAssetIds(request);
+    if (buildingIds.isEmpty() && request.getAssetId() != null) {
+      buildingIds = List.of(request.getAssetId());
+    }
+    List<ServiceRequestQuoteItem> quoteLineItems =
+        quoteItems != null && quoteItems.isPresent() && quote.getId() != null
+            ? quoteItems.get().findByQuoteIdOrderBySortOrderAsc(quote.getId())
+            : List.of();
+    PerAssetQuotePricing.AllocationSummary pricingSummary =
+        PerAssetQuotePricing.summarizeItems(
+            buildingIds, quoteLineItems, Map.of(), quote.getEffectivePrice());
+    if (buildingId != null && pricingSummary.perAssetTotals().containsKey(buildingId)) {
+      return pricingSummary.perAssetTotals().get(buildingId);
+    }
+    return quote.getEffectivePrice();
+  }
+
+  private List<String> resolveOccurrenceInspectionItems(
+      ServiceRequest request, UUID dispatchAssetId) {
+    if (dispatchAssetId != null
+        && request != null
+        && request.getId() != null
+        && quoteItems != null
+        && quoteItems.isPresent()) {
+      ServiceRequestQuote quote = quotes.findByRequestId(request.getId()).orElse(null);
+      if (quote != null && quote.getId() != null) {
+        List<String> perAssetItems =
+            quoteItems.get().findByQuoteIdOrderBySortOrderAsc(quote.getId()).stream()
+                .filter(item -> dispatchAssetId.equals(item.getAssetId()))
+                .map(item -> item.getItemLabel().trim())
+                .filter(label -> !label.isEmpty())
+                .distinct()
+                .toList();
+        if (!perAssetItems.isEmpty()) {
+          return perAssetItems;
+        }
+      }
+    }
+    return request.getInspectionItems();
   }
 
   private void syncQuoteLineItems(
@@ -4347,7 +4481,13 @@ public class ContractWorkflowService
       IssueServiceQuoteRequest.QuoteLineItemInput item = lineItemInputs.get(i);
       rows.add(
           new ServiceRequestQuoteItem(
-              quote.getId(), item.itemLabel(), item.unitPriceVnd(), item.resolvedQuantity(), i));
+              quote.getId(),
+              item.assetId(),
+              item.itemLabel(),
+              item.unitLabel(),
+              item.unitPriceVnd(),
+              item.resolvedQuantity(),
+              i));
     }
     itemRepo.saveAll(rows);
     itemRepo.flush();
@@ -4805,8 +4945,6 @@ public class ContractWorkflowService
       UserAccess.ActiveUser ownerCustomer,
       Asset asset) {
     boolean managerHasNotClaimed = managerActor != null && request.getAssignedManagerId() == null;
-    ServiceRequestQuoteResponse quote =
-        managerHasNotClaimed ? null : loadQuoteResponse(request.getId());
     ServiceManagerContactResponse managerContact = null;
     if (includeManagerContact && request.getAssignedManagerId() != null) {
       managerContact =
@@ -4825,6 +4963,13 @@ public class ContractWorkflowService
             : occurrences.findByRequestIdOrderByOccurrenceIndexAsc(request.getId());
     Map<UUID, Asset> requestAssetMap = loadRequestAssetLookup(request, asset, requestOccurrences);
     List<UUID> buildingIds = resolveRequestAssetIds(request);
+    if (buildingIds.isEmpty() && request.getAssetId() != null) {
+      buildingIds = List.of(request.getAssetId());
+    }
+    ServiceRequestQuoteResponse quote =
+        managerHasNotClaimed
+            ? null
+            : loadQuoteResponse(request.getId(), buildingIds, requestAssetMap);
     List<ServiceRequestResponse.ServiceRequestAssetSummary> requestAssetSummaries =
         buildingIds.stream()
             .map(
@@ -4834,7 +4979,11 @@ public class ContractWorkflowService
                       buildingId,
                       building != null ? building.getName() : null,
                       building != null ? building.getCode() : null,
-                      building != null ? building.getLocationText() : null);
+                      building != null ? building.getLocationText() : null,
+                      building != null ? building.getCategoryId() : null,
+                      building != null ? building.getStructureHeightMeters() : null,
+                      building != null ? building.getFootprintAreaSquareMeters() : null,
+                      building != null ? building.getInspectionItems() : List.of());
                 })
             .toList();
     List<ServiceRequestOccurrenceResponse> occurrenceResponses = List.of();
@@ -4882,7 +5031,8 @@ public class ContractWorkflowService
         .withRequestAssets(requestAssetSummaries);
   }
 
-  private ServiceRequestQuoteResponse loadQuoteResponse(UUID requestId) {
+  private ServiceRequestQuoteResponse loadQuoteResponse(
+      UUID requestId, List<UUID> buildingIds, Map<UUID, Asset> assetMap) {
     return quotes
         .findByRequestId(requestId)
         .map(
@@ -4891,7 +5041,15 @@ public class ContractWorkflowService
                   quoteItems != null && quoteItems.isPresent() && quote.getId() != null
                       ? quoteItems.get().findByQuoteIdOrderBySortOrderAsc(quote.getId())
                       : List.of();
-              return ServiceRequestQuoteResponse.from(quote, items);
+              PerAssetQuotePricing.AllocationSummary summary =
+                  PerAssetQuotePricing.summarizeItems(
+                      buildingIds, items, assetMap, quote.getEffectivePrice());
+              return ServiceRequestQuoteResponse.from(
+                  quote,
+                  items,
+                  summary.cycleTotalVnd(),
+                  summary.perAssetPricing(),
+                  summary.breakdowns());
             })
         .orElse(null);
   }
