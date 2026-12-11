@@ -61,7 +61,13 @@ public class AssetCatalogService {
           HttpStatus.CONFLICT, "DUPLICATE_CODE", "Category code already exists");
     }
     AssetCategory category =
-        new AssetCategory(request.code(), request.name(), request.description(), true);
+        new AssetCategory(
+            request.code(),
+            request.name(),
+            request.nameVi(),
+            request.description(),
+            request.descriptionVi(),
+            true);
     return toResponse(categories.saveAndFlush(category));
   }
 
@@ -69,7 +75,8 @@ public class AssetCatalogService {
   public CategoryResponse updateCategory(UUID categoryId, UpdateCategoryRequest request) {
     AssetCategory category =
         categories.findById(categoryId).orElseThrow(() -> notFound(categoryId));
-    category.update(request.name(), request.description());
+    category.update(
+        request.name(), request.nameVi(), request.description(), request.descriptionVi());
     return toResponse(categories.saveAndFlush(category));
   }
 
@@ -136,6 +143,7 @@ public class AssetCatalogService {
           new InspectionItem(
               categoryId,
               request.label(),
+              request.labelVi(),
               nextOrder,
               true,
               request.defaultUnitPriceVnd(),
@@ -182,6 +190,7 @@ public class AssetCatalogService {
         InspectionItem item = maybeItem.get();
         item.update(
             request.label(),
+            request.labelVi(),
             request.sortOrder(),
             request.active(),
             request.defaultUnitPriceVnd(),
@@ -275,7 +284,9 @@ public class AssetCatalogService {
         category.getId(),
         category.getCode(),
         category.getName(),
+        category.getNameVi(),
         category.getDescription(),
+        category.getDescriptionVi(),
         category.isActive());
   }
 
@@ -301,7 +312,13 @@ public class AssetCatalogService {
         item.getId(),
         "CATEGORY_INSPECTION_ITEM",
         item.getCategoryId(),
+        "GENERAL",
         item.getLabel(),
+        item.getLabelVi(),
+        null,
+        null,
+        null,
+        false,
         item.getSortOrder(),
         item.isActive(),
         true,

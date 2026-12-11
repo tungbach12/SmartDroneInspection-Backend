@@ -27,6 +27,9 @@ public class InspectionItem {
   @Column(nullable = false, length = 300)
   private String label;
 
+  @Column(name = "label_vi", length = 300)
+  private String labelVi;
+
   @Column(name = "sort_order", nullable = false)
   private int sortOrder;
 
@@ -52,7 +55,7 @@ public class InspectionItem {
   protected InspectionItem() {}
 
   public InspectionItem(UUID categoryId, String label, int sortOrder, boolean active) {
-    this(categoryId, label, sortOrder, active, null);
+    this(categoryId, label, null, sortOrder, active, null);
   }
 
   public InspectionItem(
@@ -61,7 +64,7 @@ public class InspectionItem {
       int sortOrder,
       boolean active,
       BigDecimal defaultUnitPriceVnd) {
-    this(categoryId, label, sortOrder, active, defaultUnitPriceVnd, "FIXED");
+    this(categoryId, label, null, sortOrder, active, defaultUnitPriceVnd, "FIXED");
   }
 
   public InspectionItem(
@@ -71,8 +74,30 @@ public class InspectionItem {
       boolean active,
       BigDecimal defaultUnitPriceVnd,
       String defaultUnitBasis) {
+    this(categoryId, label, null, sortOrder, active, defaultUnitPriceVnd, defaultUnitBasis);
+  }
+
+  public InspectionItem(
+      UUID categoryId,
+      String label,
+      String labelVi,
+      int sortOrder,
+      boolean active,
+      BigDecimal defaultUnitPriceVnd) {
+    this(categoryId, label, labelVi, sortOrder, active, defaultUnitPriceVnd, "FIXED");
+  }
+
+  public InspectionItem(
+      UUID categoryId,
+      String label,
+      String labelVi,
+      int sortOrder,
+      boolean active,
+      BigDecimal defaultUnitPriceVnd,
+      String defaultUnitBasis) {
     this.categoryId = categoryId;
     this.label = label.trim();
+    this.labelVi = trimToNull(labelVi);
     this.sortOrder = sortOrder;
     this.active = active;
     this.defaultUnitPriceVnd = defaultUnitPriceVnd;
@@ -104,6 +129,10 @@ public class InspectionItem {
     return label;
   }
 
+  public String getLabelVi() {
+    return labelVi;
+  }
+
   public int getSortOrder() {
     return sortOrder;
   }
@@ -129,7 +158,7 @@ public class InspectionItem {
   }
 
   public void update(String newLabel, Integer newSortOrder, Boolean newActive) {
-    update(newLabel, newSortOrder, newActive, null, false);
+    update(newLabel, this.labelVi, newSortOrder, newActive, null, false, null);
   }
 
   public void update(
@@ -138,7 +167,14 @@ public class InspectionItem {
       Boolean newActive,
       BigDecimal newDefaultUnitPriceVnd,
       boolean clearDefaultUnitPrice) {
-    update(newLabel, newSortOrder, newActive, newDefaultUnitPriceVnd, clearDefaultUnitPrice, null);
+    update(
+        newLabel,
+        this.labelVi,
+        newSortOrder,
+        newActive,
+        newDefaultUnitPriceVnd,
+        clearDefaultUnitPrice,
+        null);
   }
 
   public void update(
@@ -148,9 +184,45 @@ public class InspectionItem {
       BigDecimal newDefaultUnitPriceVnd,
       boolean clearDefaultUnitPrice,
       String newDefaultUnitBasis) {
+    update(
+        newLabel,
+        this.labelVi,
+        newSortOrder,
+        newActive,
+        newDefaultUnitPriceVnd,
+        clearDefaultUnitPrice,
+        newDefaultUnitBasis);
+  }
+
+  public void update(
+      String newLabel,
+      String newLabelVi,
+      Integer newSortOrder,
+      Boolean newActive,
+      BigDecimal newDefaultUnitPriceVnd,
+      boolean clearDefaultUnitPrice) {
+    update(
+        newLabel,
+        newLabelVi,
+        newSortOrder,
+        newActive,
+        newDefaultUnitPriceVnd,
+        clearDefaultUnitPrice,
+        null);
+  }
+
+  public void update(
+      String newLabel,
+      String newLabelVi,
+      Integer newSortOrder,
+      Boolean newActive,
+      BigDecimal newDefaultUnitPriceVnd,
+      boolean clearDefaultUnitPrice,
+      String newDefaultUnitBasis) {
     if (newLabel != null && !newLabel.isBlank()) {
       this.label = newLabel.trim();
     }
+    this.labelVi = trimToNull(newLabelVi);
     if (newSortOrder != null) {
       this.sortOrder = newSortOrder;
     }
@@ -167,5 +239,11 @@ public class InspectionItem {
       this.defaultUnitBasis = normalizedBasis;
     }
     this.updatedAt = Instant.now();
+  }
+
+  private static String trimToNull(String value) {
+    if (value == null) return null;
+    String trimmed = value.trim();
+    return trimmed.isEmpty() ? null : trimmed;
   }
 }

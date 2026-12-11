@@ -27,9 +27,9 @@ if ($LASTEXITCODE -ne 0) {
     throw "Compilation failed with exit code $LASTEXITCODE"
 }
 
-& "$OutExe" --self-test
-if ($LASTEXITCODE -ne 0) {
-    throw "Self-test failed with exit code $LASTEXITCODE"
+$selfTest = Start-Process -FilePath $OutExe -ArgumentList "--self-test" -Wait -PassThru -NoNewWindow
+if ($selfTest.ExitCode -ne 0) {
+    throw "Self-test failed with exit code $($selfTest.ExitCode)"
 }
 
 if ($SyncFrontend) {

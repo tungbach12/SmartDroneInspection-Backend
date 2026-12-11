@@ -283,6 +283,30 @@ public class FieldSession {
       String finalState,
       String note,
       String flightTraceJson) {
+    recordFlightReport(
+        telemetrySource,
+        durationSeconds,
+        distanceFlownMeters,
+        maxAltitudeMeters,
+        startBatteryPercent,
+        endBatteryPercent,
+        finalState,
+        note,
+        flightTraceJson,
+        null);
+  }
+
+  public void recordFlightReport(
+      String telemetrySource,
+      Integer durationSeconds,
+      Double distanceFlownMeters,
+      Double maxAltitudeMeters,
+      Integer startBatteryPercent,
+      Integer endBatteryPercent,
+      String finalState,
+      String note,
+      String flightTraceJson,
+      String debugLogJson) {
     ensureTelemetry()
         .recordReport(
             telemetrySource,
@@ -295,7 +319,8 @@ public class FieldSession {
             endBatteryPercent,
             finalState,
             note,
-            flightTraceJson);
+            flightTraceJson,
+            debugLogJson);
     this.updatedAt = Instant.now();
   }
 
@@ -342,7 +367,8 @@ public class FieldSession {
               existing.getEndBatteryPercent(),
               existing.getFlightFinalState(),
               existing.getFlightReportNote(),
-              existing.getFlightTraceJson());
+              existing.getFlightTraceJson(),
+              existing.getDebugLogJson());
         }
         if (existing.getFlightVideoEvidenceId() != null) {
           buffer.recordVideoEvidenceId(existing.getFlightVideoEvidenceId());
@@ -431,6 +457,11 @@ public class FieldSession {
   public String getFlightTraceJson() {
     FieldSessionFlight source = resolveEffectiveTelemetryFlight();
     return source == null ? null : source.getFlightTraceJson();
+  }
+
+  public String getDebugLogJson() {
+    FieldSessionFlight source = resolveEffectiveTelemetryFlight();
+    return source == null ? null : source.getDebugLogJson();
   }
 
   public UUID getFlightVideoEvidenceId() {

@@ -330,6 +330,191 @@ class RemoteTelemetryIngestTest {
     assertThat(report.distanceFlownMeters()).isLessThan(2.0);
   }
 
+  @Test
+  void ingestsExtendedDebugDiagnosticsAndEventsIntoFrozenFlightReport() throws Exception {
+    TelemetryBridgeTicketStore ticketStore = new TelemetryBridgeTicketStore();
+    RemoteTelemetrySessionStore sessionStore = new RemoteTelemetrySessionStore(objectMapper);
+    TelemetryIngestWebSocketHandler handler =
+        new TelemetryIngestWebSocketHandler(objectMapper, sessionStore);
+
+    UUID actorId = UUID.randomUUID();
+    UUID inspectionId = UUID.randomUUID();
+    UUID slotId = UUID.randomUUID();
+
+    sessionStore.prepareSession(inspectionId, slotId);
+    ticketStore.issue(actorId, inspectionId, slotId);
+    WebSocketSession ws = mockSession("ws-dbg", inspectionId, slotId);
+    handler.afterConnectionEstablished(ws);
+
+    handler.handleTextMessage(
+        ws,
+        new TextMessage(
+            objectMapper.writeValueAsString(
+                Map.ofEntries(
+                    Map.entry("type", "TELEMETRY"),
+                    Map.entry("connected", true),
+                    Map.entry("signalState", "CONNECTED"),
+                    Map.entry("latitude", 10.9522),
+                    Map.entry("longitude", 106.7166),
+                    Map.entry("altitudeMeters", 5.5),
+                    Map.entry("groundSpeedMps", 1.2),
+                    Map.entry("headingDeg", 45.0),
+                    Map.entry("batteryPercent", 94),
+                    Map.entry("gpsFixType", 3),
+                    Map.entry("satellitesVisible", 21),
+                    Map.entry("flightMode", "LOITER"),
+                    Map.entry("armed", true),
+                    Map.entry(
+                        "debug",
+                        Map.ofEntries(
+                            Map.entry("mavlinkSource", "UDP:14550 (10.0.0.1)"),
+                            Map.entry("batteryVoltageV", 24.15),
+                            Map.entry("batteryCurrentA", 16.4),
+                            Map.entry("hdop", 0.65),
+                            Map.entry("vdop", 0.92),
+                            Map.entry("rollDeg", -5.2),
+                            Map.entry("pitchDeg", 1.4),
+                            Map.entry("yawDeg", 45.0),
+                            Map.entry(
+                                "rcChannels", List.of(1480, 1504, 1520, 1495, 2000, 999, 999, 999)),
+                            Map.entry("rcRssi", 98),
+                            Map.entry(
+                                "servoOutputs",
+                                List.of(1000, 1000, 1320, 1340, 1275, 1290, 1000, 1000)),
+                            Map.entry("vibrationX", 14.5),
+                            Map.entry("vibrationY", 18.2),
+                            Map.entry("vibrationZ", 42.1),
+                            Map.entry("clipping0", 0),
+                            Map.entry("clipping1", 2),
+                            Map.entry("clipping2", 0),
+                            Map.entry("ekfFlags", 831),
+                            Map.entry("ekfCompassVariance", 0.61),
+                            Map.entry("ekfPosHorizVariance", 0.14),
+                            Map.entry("ekfPosVertVariance", 0.05),
+                            Map.entry("ekfVelocityVariance", 0.03),
+                            Map.entry("boardVoltageV", 4.40),
+                            Map.entry("radioRssi", 190),
+                            Map.entry("radioRemRssi", 188),
+                            Map.entry("radioTxBuf", 25),
+                            Map.entry("radioRxErrors", 3))),
+                    Map.entry(
+                        "debugEvents",
+                        List.of(
+                            Map.of(
+                                "recordedAt",
+                                "2026-12-10T06:00:01.000Z",
+                                "category",
+                                "STATUSTEXT",
+                                "severity",
+                                "WARNING",
+                                "message",
+                                "EKF3 IMU0 mag yaw error")))))));
+
+    var report = sessionStore.flightReport(inspectionId, slotId, Instant.now());
+    assertThat(report.debugLog()).isNotNull();
+    var dbg = report.debugLog();
+    assertThat(dbg.bridgeSource()).isEqualTo("UDP:14550 (10.0.0.1)");
+    assertThat(dbg.framesIngested()).isEqualTo(1);
+    assertThat(dbg.summary().minVoltageV()).isEqualTo(24.15);
+    assertThat(dbg.summary().maxCurrentA()).isEqualTo(16.4);
+    assertThat(dbg.summary().minHdop()).isEqualTo(0.65);
+    assertThat(dbg.summary().maxVibrationZ()).isEqualTo(42.1);
+    assertThat(dbg.summary().totalClipping()).isEqualTo(2L);
+    assertThat(dbg.summary().maxCompassVariance()).isEqualTo(0.61);
+    assertThat(dbg.summary().ch1Min()).isEqualTo(1480);
+    assertThat(dbg.summary().minBoardVoltageV()).isEqualTo(4.40);
+    assertThat(dbg.summary().minRadioTxBuf()).isEqualTo(25);
+    assertThat(dbg.summary().maxRadioRxErrors()).isEqualTo(3);
+    assertThat(dbg.samples()).hasSize(1);
+    assertThat(dbg.samples().get(0).rollDeg()).isEqualTo(-5.2);
+    assertThat(dbg.samples().get(0).servo1()).isEqualTo(1000);
+    assertThat(dbg.samples().get(0).servo3()).isEqualTo(1320);
+    assertThat(dbg.samples().get(0).boardVoltageV()).isEqualTo(4.40);
+    assertThat(dbg.samples().get(0).radioRssi()).isEqualTo(190);
+    assertThat(dbg.samples().get(0).radioTxBuf()).isEqualTo(25);
+    assertThat(dbg.samples().get(0).ekfVelocityVariance()).isEqualTo(0.03);
+    assertThat(dbg.events())
+        .extracting(SmartDroneHubPort.FlightDebugEvent::message)
+        .contains(
+            "EKF3 IMU0 mag yaw error",
+            "Flight mode -> LOITER",
+            "Motors ARMED",
+            "5V FC board rail voltage drop (4.40 V)",
+            "Radio packet errors increased (rxerrors=3)",
+            "High vibration detected (X=14.5, Y=18.2, Z=42.1 m/s^2)",
+            "High EKF compass variance (0.610)",
+            "IMU accelerometer clipping detected (total=2)");
+  }
+
+  @Test
+  void deserializesLegacyFlightDebugLogJsonMissingExtendedFields() throws Exception {
+    String legacyJson =
+        """
+        {
+          "bridgeSource": "COM5",
+          "framesIngested": 10,
+          "summary": {
+            "minVoltageV": 24.0,
+            "maxCurrentA": 12.0,
+            "minHdop": 0.6,
+            "maxHdop": 0.8,
+            "maxVibrationX": 5.0,
+            "maxVibrationY": 6.0,
+            "maxVibrationZ": 7.0,
+            "totalClipping": 0,
+            "maxCompassVariance": 0.1,
+            "maxPosHorizVariance": 0.05,
+            "ch1Min": 1490,
+            "ch1Max": 1510,
+            "ch2Min": 1495,
+            "ch2Max": 1505
+          },
+          "events": [],
+          "samples": [
+            {
+              "recordedAt": "2026-12-10T06:00:00Z",
+              "flightMode": "LOITER",
+              "armed": true,
+              "batteryVoltageV": 24.0,
+              "batteryCurrentA": 12.0,
+              "batteryPercent": 90,
+              "gpsFixType": 3,
+              "satellitesVisible": 18,
+              "hdop": 0.6,
+              "rollDeg": 0.0,
+              "pitchDeg": 0.0,
+              "yawDeg": 90.0,
+              "rcCh1": 1500,
+              "rcCh2": 1500,
+              "rcCh3": 1500,
+              "rcCh4": 1500,
+              "rcCh5": 1000,
+              "rcCh8": 1000,
+              "rcRssi": 95,
+              "servo3": 1300,
+              "servo4": 1300,
+              "servo5": 1300,
+              "servo6": 1300,
+              "vibrationX": 5.0,
+              "vibrationY": 6.0,
+              "vibrationZ": 7.0,
+              "clippingTotal": 0,
+              "ekfCompassVariance": 0.1,
+              "ekfPosHorizVariance": 0.05,
+              "ekfPosVertVariance": 0.04
+            }
+          ]
+        }
+        """;
+    SmartDroneHubPort.FlightDebugLog decoded =
+        objectMapper.readValue(legacyJson, SmartDroneHubPort.FlightDebugLog.class);
+    assertThat(decoded.summary().minVoltageV()).isEqualTo(24.0);
+    assertThat(decoded.summary().minBoardVoltageV()).isNull();
+    assertThat(decoded.samples()).hasSize(1);
+    assertThat(decoded.samples().get(0).servo1()).isNull();
+    assertThat(decoded.samples().get(0).radioRssi()).isNull();
+  }
+
   private static WebSocketSession mockSession(String id, UUID inspectionId, UUID slotId)
       throws Exception {
     WebSocketSession ws = mock(WebSocketSession.class);

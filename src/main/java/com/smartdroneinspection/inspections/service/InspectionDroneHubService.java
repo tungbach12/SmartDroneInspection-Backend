@@ -664,6 +664,12 @@ public class InspectionDroneHubService {
                   && !"[]".equals(flight.getFlightTraceJson())))) {
         return toPersistedFlightReport(session, flight);
       }
+      if (session.isOpen() && !flight.hasPersistedReport()) {
+        throw failure(
+            HttpStatus.CONFLICT,
+            "FIELD_SESSION_NOT_COMPLETED",
+            "Flight report is available after the active field session is completed or aborted.");
+      }
       return fetchAndPersistHubFlightReport(
           inspectionId,
           sessionId,
@@ -698,6 +704,7 @@ public class InspectionDroneHubService {
       java.util.List<SmartDroneHubPort.FlightTracePoint> trace =
           report.flightTrace() != null ? report.flightTrace() : java.util.List.of();
       String serializedTrace = serializeTrace(trace);
+      String serializedDebugLog = serializeDebugLog(report.debugLog());
       String sanitizedFinalState = sanitizeFinalState(session, report.finalState());
       session.recordFlightReport(
           report.telemetrySource(),
@@ -708,7 +715,8 @@ public class InspectionDroneHubService {
           report.endBatteryPercent(),
           sanitizedFinalState,
           report.note(),
-          serializedTrace);
+          serializedTrace,
+          serializedDebugLog);
       sessions.saveAndFlush(session);
       if (flights != null) {
         FieldSessionFlight target = resolveOrCreateFlight(session, flightId, null, null);
@@ -723,7 +731,8 @@ public class InspectionDroneHubService {
             report.endBatteryPercent(),
             sanitizedFinalState,
             report.note(),
-            serializedTrace);
+            serializedTrace,
+            serializedDebugLog);
         flights.saveAndFlush(target);
         return toPersistedFlightReport(session, target);
       }
@@ -947,6 +956,7 @@ public class InspectionDroneHubService {
   private static SmartDroneHubPort.FlightReport toPersistedFlightReport(
       FieldSession session, FieldSessionFlight flight) {
     List<SmartDroneHubPort.FlightTracePoint> trace = deserializeTrace(flight.getFlightTraceJson());
+    SmartDroneHubPort.FlightDebugLog debugLog = deserializeDebugLog(flight.getDebugLogJson());
     return new SmartDroneHubPort.FlightReport(
         flight.getInspectionId(),
         flight.getId(),
@@ -965,7 +975,8 @@ public class InspectionDroneHubService {
         trace,
         flight.getFlightVideoEvidenceId() != null
             ? flight.getFlightVideoEvidenceId()
-            : session.getFlightVideoEvidenceId());
+            : session.getFlightVideoEvidenceId(),
+        debugLog);
   }
 
   private ActiveUser requireReadableInspection(UUID actorId, UUID inspectionId) {
@@ -1006,6 +1017,7 @@ public class InspectionDroneHubService {
 
   private static SmartDroneHubPort.FlightReport toPersistedFlightReport(FieldSession session) {
     List<SmartDroneHubPort.FlightTracePoint> trace = deserializeTrace(session.getFlightTraceJson());
+    SmartDroneHubPort.FlightDebugLog debugLog = deserializeDebugLog(session.getDebugLogJson());
     String source = session.getTelemetrySource();
     boolean isImported = source != null && source.startsWith("IMPORTED_LOG_");
     boolean isManual = "MANUAL_DECLARATION".equals(source);
@@ -1041,7 +1053,8 @@ public class InspectionDroneHubService {
         sanitizeFinalState(session, session.getFlightFinalState()),
         session.getFlightReportNote() != null ? session.getFlightReportNote() : "",
         trace,
-        session.getFlightVideoEvidenceId());
+        session.getFlightVideoEvidenceId(),
+        debugLog);
   }
 
   private static String sanitizeFinalState(FieldSession session, String rawFinalState) {
@@ -1094,12 +1107,15 @@ public class InspectionDroneHubService {
     return new Scope(inspection, session, actor);
   }
 
+  private static final tools.jackson.databind.ObjectMapper JSON_MAPPER =
+      new tools.jackson.databind.ObjectMapper();
+
   private static String serializeTrace(java.util.List<SmartDroneHubPort.FlightTracePoint> trace) {
     if (trace == null || trace.isEmpty()) {
       return "[]";
     }
     try {
-      return new tools.jackson.databind.ObjectMapper().writeValueAsString(trace);
+      return JSON_MAPPER.writeValueAsString(trace);
     } catch (RuntimeException ex) {
       throw failure(
           HttpStatus.INTERNAL_SERVER_ERROR,
@@ -1113,15 +1129,36 @@ public class InspectionDroneHubService {
       return java.util.List.of();
     }
     try {
-      tools.jackson.databind.ObjectMapper mapper = new tools.jackson.databind.ObjectMapper();
-      return mapper.readValue(
+      return JSON_MAPPER.readValue(
           json,
-          mapper
+          JSON_MAPPER
               .getTypeFactory()
               .constructCollectionType(
                   java.util.List.class, SmartDroneHubPort.FlightTracePoint.class));
     } catch (RuntimeException ex) {
       return java.util.List.of();
+    }
+  }
+
+  private static String serializeDebugLog(SmartDroneHubPort.FlightDebugLog debugLog) {
+    if (debugLog == null) {
+      return null;
+    }
+    try {
+      return JSON_MAPPER.writeValueAsString(debugLog);
+    } catch (RuntimeException ex) {
+      return null;
+    }
+  }
+
+  private static SmartDroneHubPort.FlightDebugLog deserializeDebugLog(String json) {
+    if (json == null || json.isBlank()) {
+      return null;
+    }
+    try {
+      return JSON_MAPPER.readValue(json, SmartDroneHubPort.FlightDebugLog.class);
+    } catch (RuntimeException ex) {
+      return null;
     }
   }
 

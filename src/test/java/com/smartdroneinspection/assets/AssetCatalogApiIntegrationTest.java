@@ -50,10 +50,37 @@ class AssetCatalogApiIntegrationTest {
             post("/api/v1/asset-categories")
                 .with(admin(fixture.adminId()))
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"code\":\"tower\",\"name\":\"Tower\",\"description\":\"Comms tower\"}"))
+                .content(
+                    "{\"code\":\"tower\",\"name\":\"Tower\",\"nameVi\":\"Thap vien thong\",\"description\":\"Comms tower\",\"descriptionVi\":\"Thap phat song\"}"))
         .andExpect(status().isCreated())
         .andExpect(jsonPath("$.success").value(true))
-        .andExpect(jsonPath("$.data.code").value("TOWER"));
+        .andExpect(jsonPath("$.data.code").value("TOWER"))
+        .andExpect(jsonPath("$.data.name").value("Tower"))
+        .andExpect(jsonPath("$.data.nameVi").value("Thap vien thong"))
+        .andExpect(jsonPath("$.data.description").value("Comms tower"))
+        .andExpect(jsonPath("$.data.descriptionVi").value("Thap phat song"));
+
+    mockMvc
+        .perform(
+            put("/api/v1/asset-categories/{categoryId}", fixture.categoryId())
+                .with(admin(fixture.adminId()))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    "{\"code\":\"BRIDGE\",\"name\":\"Bridge Steel\",\"nameVi\":\"Cau thep\",\"description\":\"Main span\",\"descriptionVi\":\"Nhip chinh\"}"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.name").value("Bridge Steel"))
+        .andExpect(jsonPath("$.data.nameVi").value("Cau thep"))
+        .andExpect(jsonPath("$.data.descriptionVi").value("Nhip chinh"));
+
+    mockMvc
+        .perform(get("/api/v1/asset-categories").with(admin(fixture.adminId())))
+        .andExpect(status().isOk())
+        .andExpect(
+            jsonPath("$.data[?(@.code=='HIGH_RISE_OFFICE')].name")
+                .value("High-Rise Office & Curtain Wall"))
+        .andExpect(
+            jsonPath("$.data[?(@.code=='HIGH_RISE_OFFICE')].nameVi")
+                .value("Tòa tháp Văn phòng & Kính mặt dựng"));
 
     mockMvc
         .perform(
@@ -173,9 +200,10 @@ class AssetCatalogApiIntegrationTest {
                     .content(
                         "{\"templateType\":\"CATEGORY_INSPECTION_ITEM\",\"categoryId\":\""
                             + fixture.categoryId()
-                            + "\",\"label\":\"Curtain wall silicone sealant\",\"sortOrder\":1,\"defaultUnitPriceVnd\":250000,\"defaultUnitBasis\":\"AREA_BLOCK_100\"}"))
+                            + "\",\"label\":\"Curtain wall silicone sealant\",\"labelVi\":\"Duong keo silicone mat dung\",\"sortOrder\":1,\"defaultUnitPriceVnd\":250000,\"defaultUnitBasis\":\"AREA_BLOCK_100\"}"))
             .andExpect(status().isCreated())
             .andExpect(jsonPath("$.data.label").value("Curtain wall silicone sealant"))
+            .andExpect(jsonPath("$.data.labelVi").value("Duong keo silicone mat dung"))
             .andExpect(jsonPath("$.data.defaultUnitPriceVnd").value(250000))
             .andExpect(jsonPath("$.data.defaultUnitBasis").value("AREA_BLOCK_100"))
             .andReturn()
@@ -190,9 +218,10 @@ class AssetCatalogApiIntegrationTest {
                 .with(admin(fixture.adminId()))
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(
-                    "{\"label\":\"Curtain wall & structural glazing\",\"sortOrder\":2,\"active\":true,\"defaultUnitPriceVnd\":30000,\"defaultUnitBasis\":\"AREA_M2\"}"))
+                    "{\"label\":\"Curtain wall & structural glazing\",\"labelVi\":\"Mat dung kinh & keo ket cau\",\"sortOrder\":2,\"active\":true,\"defaultUnitPriceVnd\":30000,\"defaultUnitBasis\":\"AREA_M2\"}"))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.data.label").value("Curtain wall & structural glazing"))
+        .andExpect(jsonPath("$.data.labelVi").value("Mat dung kinh & keo ket cau"))
         .andExpect(jsonPath("$.data.defaultUnitPriceVnd").value(30000))
         .andExpect(jsonPath("$.data.defaultUnitBasis").value("AREA_M2"));
 
