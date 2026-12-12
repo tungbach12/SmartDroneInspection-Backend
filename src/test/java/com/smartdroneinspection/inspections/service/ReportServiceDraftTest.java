@@ -137,6 +137,28 @@ class ReportServiceDraftTest {
   }
 
   @Test
+  void blocksDraftAndSubmitWhenItemMediaQuotaIsUnmet() {
+    inspection.setInspectionItemRequirements(
+        java.util.List.of(
+            new com.smartdroneinspection.inspections.spi.InspectionItemRequirement("Piers", 4, 1)));
+    InspectionReport returned = new InspectionReport(INSPECTION_ID, 1, "Returned summary");
+    ReflectionTestUtils.setField(returned, "id", VERSION_ID);
+    when(versions.findById(VERSION_ID)).thenReturn(Optional.of(returned));
+    for (Runnable action :
+        java.util.List.<Runnable>of(
+            () -> service.generateDraft(ACTOR_ID, INSPECTION_ID, Locale.ENGLISH, "summary"),
+            () -> service.submitVersion(ACTOR_ID, INSPECTION_ID, VERSION_ID))) {
+      org.assertj.core.api.Assertions.assertThatThrownBy(action::run)
+          .isInstanceOfSatisfying(
+              com.smartdroneinspection.shared.exception.BusinessException.class,
+              error -> {
+                assertThat(error.code()).isEqualTo("ITEM_MEDIA_QUOTA_UNMET");
+                assertThat(error.getMessage()).contains("Piers", "4 photos", "1 videos");
+              });
+    }
+  }
+
+  @Test
   void rejectsDraftWhenFindingsAreNotConfirmed() {
     ReflectionTestUtils.setField(inspection, "findingsConfirmedAt", null);
     when(versions.findFirstByInspectionIdOrderByVersionNoDesc(INSPECTION_ID))

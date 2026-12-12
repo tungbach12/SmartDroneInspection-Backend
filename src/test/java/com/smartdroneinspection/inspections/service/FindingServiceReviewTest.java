@@ -103,6 +103,27 @@ class FindingServiceReviewTest {
   }
 
   @Test
+  void confirmFindingsRequiresActiveEvidenceOfEachMediaTypeInTheRightBucket() {
+    inspection.setInspectionItemRequirements(
+        List.of(
+            new com.smartdroneinspection.inspections.spi.InspectionItemRequirement("Piers", 1, 1)));
+    Evidence photo = mock(Evidence.class);
+    when(photo.getInspectionItem()).thenReturn("Piers");
+    when(photo.getContentType()).thenReturn("image/jpeg");
+    Evidence video = mock(Evidence.class);
+    when(video.getInspectionItem()).thenReturn("Deck");
+    when(video.getContentType()).thenReturn("video/mp4");
+    when(evidence.findByInspectionIdAndIsDeletedFalseOrderByCreatedAtAsc(INSPECTION_ID))
+        .thenReturn(List.of(photo, video));
+    assertBusinessCode(
+        () -> service.confirmFindings(ACTOR_ID, INSPECTION_ID, true), "ITEM_MEDIA_QUOTA_UNMET");
+    when(video.getInspectionItem()).thenReturn("Piers");
+    when(evidence.existsByInspectionIdAndIsDeletedFalse(INSPECTION_ID)).thenReturn(true);
+    service.confirmFindings(ACTOR_ID, INSPECTION_ID, true);
+    assertThat(inspection.hasFindingsConfirmation()).isTrue();
+  }
+
+  @Test
   void confirmFindingsRejectsPendingSuggestions() {
     Finding suggestion =
         new Finding(

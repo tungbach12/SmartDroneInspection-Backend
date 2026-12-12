@@ -19,9 +19,44 @@ public record InspectionReportContextResponse(
     String reviewerQualificationDisclosure,
     Instant findingsConfirmedAt,
     List<FieldSessionFlightResponse> flights,
-    List<String> inspectionItems) {
+    List<String> inspectionItems,
+    List<ItemEvidenceProgress> itemEvidenceProgress) {
+
+  @com.fasterxml.jackson.annotation.JsonProperty("allRequirementsMet")
+  public boolean allRequirementsMet() {
+    return itemEvidenceProgress.stream().allMatch(ItemEvidenceProgress::met);
+  }
+
+  public InspectionReportContextResponse(
+      String organizationName,
+      String assetCode,
+      String assetName,
+      String assetLocation,
+      String assetCategory,
+      DroneContext assignedDrone,
+      List<FieldSessionContext> fieldSessions,
+      String reviewerQualificationDisclosure,
+      Instant findingsConfirmedAt,
+      List<FieldSessionFlightResponse> flights,
+      List<String> inspectionItems) {
+    this(
+        organizationName,
+        assetCode,
+        assetName,
+        assetLocation,
+        assetCategory,
+        assignedDrone,
+        fieldSessions,
+        reviewerQualificationDisclosure,
+        findingsConfirmedAt,
+        flights,
+        inspectionItems,
+        List.of());
+  }
 
   public InspectionReportContextResponse {
+    itemEvidenceProgress =
+        itemEvidenceProgress == null ? List.of() : List.copyOf(itemEvidenceProgress);
     fieldSessions = fieldSessions == null ? List.of() : List.copyOf(fieldSessions);
     flights = flights == null ? List.of() : List.copyOf(flights);
     inspectionItems = inspectionItems == null ? List.of() : List.copyOf(inspectionItems);

@@ -71,6 +71,21 @@ public class Inspection {
   @Column(name = "inspection_items", columnDefinition = "jsonb", nullable = false)
   private List<String> inspectionItems = new ArrayList<>();
 
+  @JdbcTypeCode(SqlTypes.JSON)
+  @Column(name = "inspection_item_requirements", columnDefinition = "jsonb")
+  private List<com.smartdroneinspection.inspections.spi.InspectionItemRequirement>
+      inspectionItemRequirements;
+
+  public List<com.smartdroneinspection.inspections.spi.InspectionItemRequirement>
+      getInspectionItemRequirements() {
+    return inspectionItemRequirements == null ? List.of() : List.copyOf(inspectionItemRequirements);
+  }
+
+  public void setInspectionItemRequirements(
+      List<com.smartdroneinspection.inspections.spi.InspectionItemRequirement> requirements) {
+    inspectionItemRequirements = List.copyOf(requirements);
+  }
+
   @Column(name = "findings_confirmed_at")
   private Instant findingsConfirmedAt;
 

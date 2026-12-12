@@ -19,7 +19,41 @@ public record CreateChecklistTemplateRequest(
     Integer sortOrder,
     Boolean required,
     @DecimalMin("0") BigDecimal defaultUnitPriceVnd,
-    @Size(max = 32) String defaultUnitBasis) {
+    @Size(max = 32) String defaultUnitBasis,
+    @jakarta.validation.constraints.Min(0) Integer defaultMinPhotos,
+    @jakarta.validation.constraints.Min(0) Integer defaultMinVideos) {
+
+  public CreateChecklistTemplateRequest(
+      String templateType,
+      UUID categoryId,
+      String category,
+      String label,
+      String labelVi,
+      String details,
+      String detailsVi,
+      String referenceThreshold,
+      Boolean safetyCritical,
+      Integer sortOrder,
+      Boolean required,
+      BigDecimal defaultUnitPriceVnd,
+      String defaultUnitBasis) {
+    this(
+        templateType,
+        categoryId,
+        category,
+        label,
+        labelVi,
+        details,
+        detailsVi,
+        referenceThreshold,
+        safetyCritical,
+        sortOrder,
+        required,
+        defaultUnitPriceVnd,
+        defaultUnitBasis,
+        null,
+        null);
+  }
 
   public CreateChecklistTemplateRequest(
       String templateType, UUID categoryId, String label, Integer sortOrder, Boolean required) {

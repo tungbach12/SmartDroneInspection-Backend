@@ -368,6 +368,7 @@ public class ReportService {
       UUID actorId, UUID inspectionId, Locale locale, String providedSummary) {
     Inspection inspection = evidenceService.requireAssignedInspection(actorId, inspectionId);
 
+    InspectionMediaQuotas.requireMet(inspection, evidence);
     requireCurrentFindingsConfirmation(inspection);
 
     InspectionReport latestExisting =
@@ -406,6 +407,7 @@ public class ReportService {
   @Transactional
   public InspectionReportResponse authorManualDraft(UUID actorId, UUID inspectionId) {
     Inspection inspection = evidenceService.requireAssignedInspection(actorId, inspectionId);
+    InspectionMediaQuotas.requireMet(inspection, evidence);
     requireCurrentFindingsConfirmation(inspection);
     InspectionReport latestExisting =
         versions.findFirstByInspectionIdOrderByVersionNoDesc(inspectionId).orElse(null);
@@ -471,6 +473,7 @@ public class ReportService {
   public InspectionReportResponse submitVersion(UUID actorId, UUID inspectionId, UUID versionId) {
     Inspection inspection = evidenceService.requireAssignedInspection(actorId, inspectionId);
     InspectionReport version = requireVersion(inspectionId, versionId);
+    InspectionMediaQuotas.requireMet(inspection, evidence);
     requireFreshEvidenceSnapshot(inspectionId, version);
     requireFreshFindingsSnapshot(inspectionId, version);
     requireCurrentFindingsConfirmation(inspection);
@@ -2183,7 +2186,8 @@ public class ReportService {
         inspection.getFindingsConfirmedAt(),
         flights,
         Inspection.resolveInspectionItems(
-            inspection, identity == null ? List.of() : identity.inspectionItems()));
+            inspection, identity == null ? List.of() : identity.inspectionItems()),
+        InspectionMediaQuotas.progress(inspection, evidence));
   }
 
   private ReportRenderPort.ReportContext buildRenderReportContext(

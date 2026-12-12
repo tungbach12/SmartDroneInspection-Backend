@@ -102,6 +102,29 @@ public interface Mf2InspectionAssignment {
             assignedByUserId);
   }
 
+  default UUID assign(
+      UUID ownerCustomerId,
+      UUID assetId,
+      UUID inspectorId,
+      UUID droneId,
+      Instant plannedStartAt,
+      Instant plannedEndAt,
+      UUID assignedByUserId,
+      UUID sourceInspectionId,
+      List<String> inspectionItems,
+      List<InspectionItemRequirement> requirements) {
+    return assign(
+        ownerCustomerId,
+        assetId,
+        inspectorId,
+        droneId,
+        plannedStartAt,
+        plannedEndAt,
+        assignedByUserId,
+        sourceInspectionId,
+        inspectionItems);
+  }
+
   /** Cancels a scheduled inspection when the Manager cancels a request or occurrence. */
   default void cancelInspection(UUID actorId, UUID inspectionId, String reason) {}
 }

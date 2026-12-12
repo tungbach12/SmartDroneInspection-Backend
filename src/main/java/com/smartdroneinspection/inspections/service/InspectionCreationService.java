@@ -71,6 +71,14 @@ public class InspectionCreationService {
   private final DroneRepository drones;
   private final UserAccess userAccess;
   private final Optional<EvidenceObjectStore> objectStore;
+  private com.smartdroneinspection.inspections.repository.EvidenceRepository quotaEvidence;
+
+  @Autowired
+  void setQuotaEvidence(
+      com.smartdroneinspection.inspections.repository.EvidenceRepository repository) {
+    quotaEvidence = repository;
+  }
+
   private final ApplicationEventPublisher eventPublisher;
   private final ObjectProvider<FieldSessionRepository> sessionsProvider;
   private final ObjectProvider<InspectorReliabilityEventRepository> reliabilityProvider;
@@ -2046,7 +2054,10 @@ public class InspectionCreationService {
         inspectorAverageRating,
         inspectorRatingCount,
         linkedRequest != null ? linkedRequest.requestId() : null,
-        asset == null ? List.of() : asset.getBoundaryPolygon());
+        asset == null ? List.of() : asset.getBoundaryPolygon(),
+        quotaEvidence == null
+            ? List.of()
+            : InspectionMediaQuotas.progress(inspection, quotaEvidence));
   }
 
   private UserAccess.ActiveUser requireOrgAdmin(UUID actorId) {

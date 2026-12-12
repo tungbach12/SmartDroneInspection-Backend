@@ -18,7 +18,41 @@ public record UpdateChecklistTemplateRequest(
     Boolean required,
     @DecimalMin("0") BigDecimal defaultUnitPriceVnd,
     Boolean clearDefaultUnitPrice,
-    @Size(max = 32) String defaultUnitBasis) {
+    @Size(max = 32) String defaultUnitBasis,
+    @jakarta.validation.constraints.Min(0) Integer defaultMinPhotos,
+    @jakarta.validation.constraints.Min(0) Integer defaultMinVideos) {
+
+  public UpdateChecklistTemplateRequest(
+      String category,
+      String label,
+      String labelVi,
+      String details,
+      String detailsVi,
+      String referenceThreshold,
+      Boolean safetyCritical,
+      Integer sortOrder,
+      Boolean active,
+      Boolean required,
+      BigDecimal defaultUnitPriceVnd,
+      Boolean clearDefaultUnitPrice,
+      String defaultUnitBasis) {
+    this(
+        category,
+        label,
+        labelVi,
+        details,
+        detailsVi,
+        referenceThreshold,
+        safetyCritical,
+        sortOrder,
+        active,
+        required,
+        defaultUnitPriceVnd,
+        clearDefaultUnitPrice,
+        defaultUnitBasis,
+        null,
+        null);
+  }
 
   public UpdateChecklistTemplateRequest(
       String label, Integer sortOrder, Boolean active, Boolean required) {

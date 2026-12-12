@@ -18,7 +18,45 @@ public record ChecklistTemplateResponse(
     boolean active,
     boolean required,
     BigDecimal defaultUnitPriceVnd,
-    String defaultUnitBasis) {
+    String defaultUnitBasis,
+    int defaultMinPhotos,
+    int defaultMinVideos) {
+
+  public ChecklistTemplateResponse(
+      UUID id,
+      String templateType,
+      UUID categoryId,
+      String category,
+      String label,
+      String labelVi,
+      String details,
+      String detailsVi,
+      String referenceThreshold,
+      boolean safetyCritical,
+      int sortOrder,
+      boolean active,
+      boolean required,
+      BigDecimal defaultUnitPriceVnd,
+      String defaultUnitBasis) {
+    this(
+        id,
+        templateType,
+        categoryId,
+        category,
+        label,
+        labelVi,
+        details,
+        detailsVi,
+        referenceThreshold,
+        safetyCritical,
+        sortOrder,
+        active,
+        required,
+        defaultUnitPriceVnd,
+        defaultUnitBasis,
+        0,
+        0);
+  }
 
   public ChecklistTemplateResponse(
       UUID id,

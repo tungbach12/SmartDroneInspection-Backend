@@ -12,6 +12,7 @@ import com.smartdroneinspection.inspections.events.InspectionAssignedEvent;
 import com.smartdroneinspection.inspections.events.InspectionCancelledEvent;
 import com.smartdroneinspection.inspections.repository.FindingRepository;
 import com.smartdroneinspection.inspections.repository.InspectionRepository;
+import com.smartdroneinspection.inspections.spi.InspectionItemRequirement;
 import com.smartdroneinspection.inspections.spi.Mf2InspectionAssignment;
 import com.smartdroneinspection.inspections.spi.Mf2InspectionAssignment.AssignmentAcceptance;
 import com.smartdroneinspection.shared.auth.Roles;
@@ -212,6 +213,32 @@ public class Mf2InspectionAssignmentAdapter implements Mf2InspectionAssignment {
       UUID assignedByUserId,
       UUID sourceInspectionId,
       List<String> inspectionItems) {
+    return assign(
+        ownerCustomerId,
+        assetId,
+        inspectorId,
+        droneId,
+        plannedStartAt,
+        plannedEndAt,
+        assignedByUserId,
+        sourceInspectionId,
+        inspectionItems,
+        List.of());
+  }
+
+  @Override
+  @Transactional
+  public UUID assign(
+      UUID ownerCustomerId,
+      UUID assetId,
+      UUID inspectorId,
+      UUID droneId,
+      Instant plannedStartAt,
+      Instant plannedEndAt,
+      UUID assignedByUserId,
+      UUID sourceInspectionId,
+      List<String> inspectionItems,
+      List<InspectionItemRequirement> requirements) {
     users
         .findActiveUser(assignedByUserId)
         .filter(user -> user.hasRole(Roles.MANAGER))
@@ -307,6 +334,12 @@ public class Mf2InspectionAssignmentAdapter implements Mf2InspectionAssignment {
             ? inspectionItems
             : asset.getInspectionItems();
     inspection.setInspectionItems(resolvedItems);
+    inspection.setInspectionItemRequirements(
+        requirements.isEmpty()
+            ? inspection.getInspectionItems().stream()
+                .map(label -> new InspectionItemRequirement(label, 0, 0))
+                .toList()
+            : requirements);
     Inspection saved = inspections.saveAndFlush(inspection);
     if (sourceInspectionId != null) {
       reinspectionVerifications.ifPresent(
