@@ -3636,6 +3636,15 @@ class ContractWorkflowServiceTest {
     var adminReceipt = service.openDepositReceipt(adminId, requestId);
     assertThat(adminReceipt.contentType()).isEqualTo("application/pdf");
 
+    var customerStatement = service.openContractStatement(customerId, requestId);
+    assertThat(customerStatement.contentType()).isEqualTo("application/pdf");
+    assertThat(customerStatement.fileName()).startsWith("contract-statement-");
+    assertThat(customerStatement.stream().readAllBytes()).startsWith("%PDF-".getBytes());
+    var managerStatement = service.openContractStatement(managerId, requestId);
+    assertThat(managerStatement.contentType()).isEqualTo("application/pdf");
+    var adminStatement = service.openContractStatement(adminId, requestId);
+    assertThat(adminStatement.contentType()).isEqualTo("application/pdf");
+
     UUID otherCustomerId = UUID.randomUUID();
     UUID otherOrgId = UUID.randomUUID();
     when(users.findActiveUser(otherCustomerId))
@@ -3645,6 +3654,8 @@ class ContractWorkflowServiceTest {
                     otherCustomerId, Set.of(Roles.CUSTOMER), otherOrgId.toString(), "Other")));
     when(requests.findByIdAndOwnerCustomerId(requestId, otherOrgId)).thenReturn(Optional.empty());
     assertThatThrownBy(() -> service.openDepositReceipt(otherCustomerId, requestId))
+        .isInstanceOf(BusinessException.class);
+    assertThatThrownBy(() -> service.openContractStatement(otherCustomerId, requestId))
         .isInstanceOf(BusinessException.class);
 
     // Settled SEPAY deposit appears in Customer & Manager finance history with downloadable receipt
