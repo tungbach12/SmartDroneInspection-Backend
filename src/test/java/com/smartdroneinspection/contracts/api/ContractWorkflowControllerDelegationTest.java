@@ -109,6 +109,18 @@ class ContractWorkflowControllerDelegationTest {
         .isSameAs(occurrence);
     assertThat(controller.getOccurrenceFinance(jwt, REQUEST_ID, OCCURRENCE_ID).data())
         .isSameAs(occurrence);
+
+    ContractWorkflowService.DownloadedContract statement =
+        new ContractWorkflowService.DownloadedContract(
+            "contract-statement-12345678.pdf",
+            "application/pdf",
+            5L,
+            new java.io.ByteArrayInputStream(new byte[] {1, 2, 3, 4, 5}));
+    when(workflow.openContractStatement(ACTOR_ID, REQUEST_ID)).thenReturn(statement);
+    var statementResponse = controller.downloadContractStatement(jwt, REQUEST_ID);
+    assertThat(statementResponse.getStatusCode().value()).isEqualTo(200);
+    assertThat(statementResponse.getHeaders().getContentDisposition().getFilename())
+        .isEqualTo("contract-statement-12345678.pdf");
   }
 
   @Test

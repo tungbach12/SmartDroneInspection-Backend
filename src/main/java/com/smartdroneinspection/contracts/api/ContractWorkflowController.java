@@ -629,8 +629,17 @@ public class ContractWorkflowController {
   @GetMapping("/{requestId}/deposit/receipt")
   public ResponseEntity<InputStreamResource> downloadDepositReceipt(
       @AuthenticationPrincipal Jwt jwt, @PathVariable UUID requestId) {
-    ContractWorkflowService.DownloadedContract file =
-        workflow.openDepositReceipt(actorId(jwt), requestId);
+    return toAttachmentResponse(workflow.openDepositReceipt(actorId(jwt), requestId));
+  }
+
+  @GetMapping("/{requestId}/statement-document")
+  public ResponseEntity<InputStreamResource> downloadContractStatement(
+      @AuthenticationPrincipal Jwt jwt, @PathVariable UUID requestId) {
+    return toAttachmentResponse(workflow.openContractStatement(actorId(jwt), requestId));
+  }
+
+  private static ResponseEntity<InputStreamResource> toAttachmentResponse(
+      ContractWorkflowService.DownloadedContract file) {
     ResponseEntity.BodyBuilder builder =
         ResponseEntity.ok()
             .contentType(MediaType.parseMediaType(file.contentType()))

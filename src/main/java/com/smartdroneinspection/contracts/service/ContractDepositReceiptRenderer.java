@@ -1,23 +1,21 @@
 package com.smartdroneinspection.contracts.service;
 
-import com.openhtmltopdf.pdfboxout.PdfRendererBuilder;
+import static com.smartdroneinspection.contracts.service.ContractPdfDocumentSupport.assetListRow;
+import static com.smartdroneinspection.contracts.service.ContractPdfDocumentSupport.escape;
+import static com.smartdroneinspection.contracts.service.ContractPdfDocumentSupport.formatEngagementScope;
+import static com.smartdroneinspection.contracts.service.ContractPdfDocumentSupport.formatIct;
+import static com.smartdroneinspection.contracts.service.ContractPdfDocumentSupport.formatMethod;
+import static com.smartdroneinspection.contracts.service.ContractPdfDocumentSupport.money;
+import static com.smartdroneinspection.contracts.service.ContractPdfDocumentSupport.renderPdf;
+import static com.smartdroneinspection.contracts.service.ContractPdfDocumentSupport.row;
+
 import com.smartdroneinspection.contracts.domain.ServiceRequest;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.math.BigDecimal;
-import java.math.RoundingMode;
-import java.text.NumberFormat;
-import java.time.Instant;
-import java.time.ZoneId;
-import java.time.format.DateTimeFormatter;
 import java.util.List;
-import java.util.Locale;
 
 /** Renders an official PDF receipt confirming a settled online contract deposit. */
 final class ContractDepositReceiptRenderer {
-
-  private static final ZoneId VN_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
-  private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm");
 
   private ContractDepositReceiptRenderer() {}
 
@@ -55,29 +53,7 @@ final class ContractDepositReceiptRenderer {
             totalContractVnd,
             assetCount,
             activeOccurrenceCount);
-    try (ByteArrayOutputStream out = new ByteArrayOutputStream()) {
-      PdfRendererBuilder builder = new PdfRendererBuilder();
-      builder.useFastMode();
-      registerFont(builder, "Regular", 400);
-      registerFont(builder, "Bold", 700);
-      builder.withHtmlContent(html, null);
-      builder.toStream(out);
-      builder.run();
-      return out.toByteArray();
-    }
-  }
-
-  private static void registerFont(PdfRendererBuilder builder, String style, int weight) {
-    String path = "/fonts/payment-document/SdiReceiptSans-" + style + ".ttf";
-    if (ContractDepositReceiptRenderer.class.getResource(path) == null) {
-      return;
-    }
-    builder.useFont(
-        () -> ContractDepositReceiptRenderer.class.getResourceAsStream(path),
-        "Receipt Sans",
-        weight,
-        PdfRendererBuilder.FontStyle.NORMAL,
-        true);
+    return renderPdf(html);
   }
 
   static String defaultFileName(ServiceRequest request) {
@@ -134,7 +110,7 @@ final class ContractDepositReceiptRenderer {
       row(body, "Gateway order code", String.valueOf(request.getDepositOrderCode()));
     }
     row(body, "Transaction reference", request.getDepositReference());
-    row(body, "Confirmed at", format(request.getDepositConfirmedAt()));
+    row(body, "Confirmed at", formatIct(request.getDepositConfirmedAt()));
     body.append("</table>");
 
     return """
@@ -155,82 +131,5 @@ final class ContractDepositReceiptRenderer {
         </style></head><body>%s</body></html>
         """
         .formatted(escape(title), body);
-  }
-
-  private static String formatEngagementScope(
-      ServiceRequest request, int assetCount, int activeOccurrenceCount) {
-    boolean recurring =
-        request != null && request.getRequestType() == ServiceRequest.RequestType.RECURRING;
-    int normalizedFlights = Math.max(1, activeOccurrenceCount);
-    int normalizedAssets = Math.max(1, assetCount);
-    String flightWord = normalizedFlights == 1 ? "1 flight" : normalizedFlights + " flights";
-    if (recurring) {
-      return normalizedAssets > 1
-          ? "Recurring (" + flightWord + " across " + normalizedAssets + " assets)"
-          : "Recurring (" + flightWord + ")";
-    }
-    return normalizedAssets > 1
-        ? "One-time (" + flightWord + " across " + normalizedAssets + " assets)"
-        : "One-time (" + flightWord + ")";
-  }
-
-  private static void assetListRow(StringBuilder body, String label, List<String> assetLabels) {
-    body.append("<tr><td class=\"label\">")
-        .append(escape(label))
-        .append("</td><td class=\"value\">");
-    for (int i = 0; i < assetLabels.size(); i++) {
-      body.append("<div class=\"asset-item\">")
-          .append(i + 1)
-          .append(". ")
-          .append(escape(assetLabels.get(i)))
-          .append("</div>");
-    }
-    body.append("</td></tr>");
-  }
-
-  private static String formatMethod(String method) {
-    if (method == null) {
-      return "Online payment";
-    }
-    return switch (method.trim().toUpperCase(Locale.ROOT)) {
-      case "SEPAY" -> "Sepay (VietQR)";
-      case "VNPAY" -> "VNPay";
-      case "NONE" -> "Waived (0%)";
-      default -> method;
-    };
-  }
-
-  private static void row(StringBuilder body, String label, String value) {
-    body.append("<tr><td class=\"label\">")
-        .append(escape(label))
-        .append("</td><td class=\"value\">")
-        .append(escape(value == null || value.isBlank() ? "Not recorded" : value))
-        .append("</td></tr>");
-  }
-
-  private static String money(BigDecimal amount) {
-    if (amount == null) {
-      return "Not recorded";
-    }
-    NumberFormat format = NumberFormat.getNumberInstance(Locale.forLanguageTag("vi-VN"));
-    format.setMaximumFractionDigits(0);
-    format.setMinimumFractionDigits(0);
-    return format.format(amount.setScale(0, RoundingMode.HALF_UP)) + " VND";
-  }
-
-  private static String format(Instant instant) {
-    return instant == null ? "Not recorded" : DATE.format(instant.atZone(VN_ZONE)) + " (ICT)";
-  }
-
-  private static String escape(String value) {
-    if (value == null) {
-      return "";
-    }
-    return value
-        .replace("&", "&amp;")
-        .replace("<", "&lt;")
-        .replace(">", "&gt;")
-        .replace("\"", "&quot;")
-        .replace("'", "&#39;");
   }
 }

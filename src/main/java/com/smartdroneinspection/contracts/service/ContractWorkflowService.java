@@ -3107,24 +3107,7 @@ public class ContractWorkflowService
    */
   @Transactional(readOnly = true)
   public DownloadedContract openDepositReceipt(UUID actorId, UUID requestId) {
-    UserAccess.ActiveUser actor = requireActor(actorId, null);
-    ServiceRequest request;
-    if (actor.hasRole(Roles.ADMIN)) {
-      request =
-          requests
-              .findById(requestId)
-              .orElseThrow(
-                  () -> failure(HttpStatus.NOT_FOUND, REQUEST_NOT_FOUND, REQUEST_NOT_FOUND_DETAIL));
-    } else {
-      request = requireRequestForActor(actor, requestId);
-      if (actor.hasRole(Roles.MANAGER)) {
-        requireAssignedManager(request, actor);
-      } else if (!actor.hasRole(Roles.CUSTOMER)
-          || actor.ownerCustomerId() == null
-          || !actor.ownerCustomerId().equals(request.getOwnerCustomerId())) {
-        throw forbidden();
-      }
-    }
+    ServiceRequest request = requireScopedFinancialRequest(actorId, requestId);
     if (!request.isDepositPaid()) {
       throw failure(
           HttpStatus.NOT_FOUND,
@@ -3146,41 +3129,16 @@ public class ContractWorkflowService
         }
       }
     }
-    List<UUID> requestAssetIds = resolveRequestAssetIds(request);
-    List<String> assetLabels =
-        requestAssetIds.stream()
-            .map(
-                id ->
-                    assets
-                        .findById(id)
-                        .map(asset -> asset.getName() + " (" + asset.getCode() + ")")
-                        .orElse(id.toString()))
-            .toList();
-    String customerLabel =
-        users
-            .findActiveUser(request.getOwnerCustomerId())
-            .map(UserAccess.ActiveUser::fullName)
-            .filter(StringUtils::hasText)
-            .orElse(request.getOwnerCustomerId().toString());
-    List<ServiceRequestOccurrence> requestOccurrences =
-        occurrences.findByRequestIdOrderByOccurrenceIndexAsc(request.getId());
-    int activeCount =
-        (int)
-            requestOccurrences.stream()
-                .filter(
-                    occ -> occ.getStatus() != ServiceRequestOccurrence.OccurrenceStatus.CANCELLED)
-                .count();
-    ServiceRequestQuote quote = quotes.findByRequestId(request.getId()).orElse(null);
-    BigDecimal totalContract = computeTotalContractAmount(request, requestOccurrences, quote);
+    FinancialDocumentContext ctx = loadFinancialDocumentContext(request);
     try {
       byte[] pdfBytes =
           ContractDepositReceiptRenderer.render(
               request,
-              assetLabels,
-              customerLabel,
-              totalContract,
-              Math.max(1, requestAssetIds.size()),
-              Math.max(1, activeCount));
+              ctx.assetLabels(),
+              ctx.customerLabel(),
+              ctx.totalContract(),
+              Math.max(1, ctx.assetCount()),
+              Math.max(1, ctx.activeCount()));
       String fileName = ContractDepositReceiptRenderer.defaultFileName(request);
       return new DownloadedContract(
           fileName, "application/pdf", (long) pdfBytes.length, new ByteArrayInputStream(pdfBytes));
@@ -3191,6 +3149,131 @@ public class ContractWorkflowService
           "Unable to render contract deposit receipt PDF");
     }
   }
+
+  /**
+   * Scoped view/download of a consolidated Contract Billing Statement PDF combining upfront deposit
+   * and per-flight settlement balances for a confirmed contract.
+   */
+  @Transactional(readOnly = true)
+  public DownloadedContract openContractStatement(UUID actorId, UUID requestId) {
+    ServiceRequest request = requireScopedFinancialRequest(actorId, requestId);
+    FinancialDocumentContext ctx = loadFinancialDocumentContext(request);
+    boolean hasCommercialRecord =
+        request.getAcceptedQuoteId() != null
+            || request.isDepositPaid()
+            || !ctx.occurrences().isEmpty();
+    if (!hasCommercialRecord) {
+      throw failure(
+          HttpStatus.CONFLICT,
+          "CONTRACT_STATEMENT_NOT_AVAILABLE",
+          "Contract billing statement is available once commercial terms are accepted");
+    }
+    Map<UUID, String> occurrenceAssetLabels = new HashMap<>();
+    for (ServiceRequestOccurrence occ : ctx.occurrences()) {
+      UUID occAssetId = occ.getAssetId() != null ? occ.getAssetId() : request.getAssetId();
+      if (occAssetId != null) {
+        String label = ctx.assetLabelById().getOrDefault(occAssetId, occAssetId.toString());
+        occurrenceAssetLabels.put(occ.getId(), label);
+      }
+    }
+    try {
+      byte[] pdfBytes =
+          ContractStatementRenderer.render(
+              request,
+              ctx.assetLabels(),
+              ctx.customerLabel(),
+              ctx.totalContract(),
+              Math.max(1, ctx.assetCount()),
+              ctx.occurrences(),
+              occurrenceAssetLabels);
+      String fileName = ContractStatementRenderer.defaultFileName(request);
+      return new DownloadedContract(
+          fileName, "application/pdf", (long) pdfBytes.length, new ByteArrayInputStream(pdfBytes));
+    } catch (IOException exception) {
+      throw failure(
+          HttpStatus.INTERNAL_SERVER_ERROR,
+          "CONTRACT_STATEMENT_RENDER_FAILED",
+          "Unable to render contract billing statement PDF");
+    }
+  }
+
+  private ServiceRequest requireScopedFinancialRequest(UUID actorId, UUID requestId) {
+    UserAccess.ActiveUser actor = requireActor(actorId, null);
+    if (actor.hasRole(Roles.ADMIN)) {
+      return requests
+          .findById(requestId)
+          .orElseThrow(
+              () -> failure(HttpStatus.NOT_FOUND, REQUEST_NOT_FOUND, REQUEST_NOT_FOUND_DETAIL));
+    }
+    ServiceRequest request = requireRequestForActor(actor, requestId);
+    if (actor.hasRole(Roles.MANAGER)) {
+      requireAssignedManager(request, actor);
+    } else if (!actor.hasRole(Roles.CUSTOMER)
+        || actor.ownerCustomerId() == null
+        || !actor.ownerCustomerId().equals(request.getOwnerCustomerId())) {
+      throw forbidden();
+    }
+    return request;
+  }
+
+  private FinancialDocumentContext loadFinancialDocumentContext(ServiceRequest request) {
+    List<UUID> requestAssetIds = resolveRequestAssetIds(request);
+    Map<UUID, String> assetLabelById = new HashMap<>();
+    for (UUID id : requestAssetIds) {
+      String label =
+          assets
+              .findById(id)
+              .map(asset -> asset.getName() + " (" + asset.getCode() + ")")
+              .orElse(id.toString());
+      assetLabelById.put(id, label);
+    }
+    List<ServiceRequestOccurrence> requestOccurrences =
+        occurrences.findByRequestIdOrderByOccurrenceIndexAsc(request.getId());
+    for (ServiceRequestOccurrence occ : requestOccurrences) {
+      UUID occAssetId = occ.getAssetId();
+      if (occAssetId != null && !assetLabelById.containsKey(occAssetId)) {
+        String label =
+            assets
+                .findById(occAssetId)
+                .map(asset -> asset.getName() + " (" + asset.getCode() + ")")
+                .orElse(occAssetId.toString());
+        assetLabelById.put(occAssetId, label);
+      }
+    }
+    List<String> assetLabels =
+        requestAssetIds.stream().map(id -> assetLabelById.getOrDefault(id, id.toString())).toList();
+    String customerLabel =
+        users
+            .findActiveUser(request.getOwnerCustomerId())
+            .map(UserAccess.ActiveUser::fullName)
+            .filter(StringUtils::hasText)
+            .orElse(request.getOwnerCustomerId().toString());
+    int activeCount =
+        (int)
+            requestOccurrences.stream()
+                .filter(
+                    occ -> occ.getStatus() != ServiceRequestOccurrence.OccurrenceStatus.CANCELLED)
+                .count();
+    ServiceRequestQuote quote = quotes.findByRequestId(request.getId()).orElse(null);
+    BigDecimal totalContract = computeTotalContractAmount(request, requestOccurrences, quote);
+    return new FinancialDocumentContext(
+        assetLabels,
+        assetLabelById,
+        requestAssetIds.size(),
+        customerLabel,
+        requestOccurrences,
+        activeCount,
+        totalContract);
+  }
+
+  private record FinancialDocumentContext(
+      List<String> assetLabels,
+      Map<UUID, String> assetLabelById,
+      int assetCount,
+      String customerLabel,
+      List<ServiceRequestOccurrence> occurrences,
+      int activeCount,
+      BigDecimal totalContract) {}
 
   private void ensureDepositInitialized(ServiceRequest request) {
     if (request.getDepositAmount() != null) {
