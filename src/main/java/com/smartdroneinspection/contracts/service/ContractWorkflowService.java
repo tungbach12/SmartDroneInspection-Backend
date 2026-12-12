@@ -66,6 +66,7 @@ import com.smartdroneinspection.contracts.repository.ServiceRequestOccurrenceRep
 import com.smartdroneinspection.contracts.repository.ServiceRequestQuoteItemRepository;
 import com.smartdroneinspection.contracts.repository.ServiceRequestQuoteRepository;
 import com.smartdroneinspection.contracts.repository.ServiceRequestRepository;
+import com.smartdroneinspection.inspections.spi.InspectionItemRequirement;
 import com.smartdroneinspection.inspections.spi.InspectionReportAccess;
 import com.smartdroneinspection.inspections.spi.Mf2InspectionAssignment;
 import com.smartdroneinspection.shared.api.InspectionPaymentGate;
@@ -1580,8 +1581,23 @@ public class ContractWorkflowService
             acceptedFeatures);
     requireCandidateEligible(lockedCandidate, HttpStatus.CONFLICT);
     List<String> requestItems = resolveOccurrenceInspectionItems(request, dispatchAssetId);
+    List<InspectionItemRequirement> requirements =
+        resolveItemRequirements(acceptedQuote, dispatchAssetId, requestItems);
     UUID inspectionId;
-    if (!requestItems.isEmpty()) {
+    if (requirements.stream().anyMatch(item -> item.minPhotos() > 0 || item.minVideos() > 0)) {
+      inspectionId =
+          assignment.assign(
+              request.getOwnerCustomerId(),
+              dispatchAssetId,
+              input.inspectorId(),
+              input.droneId(),
+              input.plannedStartAt(),
+              input.plannedEndAt(),
+              manager.id(),
+              request.getSourceInspectionId(),
+              requestItems,
+              requirements);
+    } else if (!requestItems.isEmpty()) {
       inspectionId =
           assignment.assign(
               request.getOwnerCustomerId(),
@@ -4465,6 +4481,35 @@ public class ContractWorkflowService
     return request.getInspectionItems();
   }
 
+  private List<InspectionItemRequirement> resolveItemRequirements(
+      ServiceRequestQuote quote, UUID assetId, List<String> labels) {
+    if (quoteItems.isEmpty() || quote.getId() == null || labels.isEmpty()) {
+      return List.of();
+    }
+    List<ServiceRequestQuoteItem> rows =
+        quoteItems.get().findByQuoteIdOrderBySortOrderAsc(quote.getId());
+    boolean perAsset = rows.stream().anyMatch(row -> row.getAssetId() != null);
+    return labels.stream()
+        .map(
+            label -> {
+              var matching =
+                  rows.stream()
+                      .filter(
+                          row ->
+                              perAsset
+                                  ? assetId.equals(row.getAssetId())
+                                  : row.getAssetId() == null)
+                      .filter(row -> label.equalsIgnoreCase(row.getItemLabel()))
+                      .toList();
+              int photos =
+                  matching.stream().mapToInt(ServiceRequestQuoteItem::getMinPhotos).max().orElse(0);
+              int videos =
+                  matching.stream().mapToInt(ServiceRequestQuoteItem::getMinVideos).max().orElse(0);
+              return new InspectionItemRequirement(label, photos, videos);
+            })
+        .toList();
+  }
+
   private void syncQuoteLineItems(
       ServiceRequestQuote quote, List<IssueServiceQuoteRequest.QuoteLineItemInput> lineItemInputs) {
     if (quoteItems == null || quoteItems.isEmpty() || quote == null || quote.getId() == null) {
@@ -4487,7 +4532,9 @@ public class ContractWorkflowService
               item.unitLabel(),
               item.unitPriceVnd(),
               item.resolvedQuantity(),
-              i));
+              i,
+              item.resolvedMinPhotos(),
+              item.resolvedMinVideos()));
     }
     itemRepo.saveAll(rows);
     itemRepo.flush();
@@ -5222,6 +5269,22 @@ public class ContractWorkflowService
     String authorName = author.map(UserAccess.ActiveUser::fullName).orElse(null);
     String authorRole = author.map(u -> u.roles().stream().findFirst().orElse(null)).orElse(null);
     return ServiceRequestMessageResponse.from(message, authorName, authorRole);
+  }
+
+  ServiceRequest requireContractDocumentRequest(UUID actorId, UUID requestId, boolean locking) {
+    UserAccess.ActiveUser actor =
+        requireActor(actorId, locking ? Mf2ActorPolicy.ActorKind.MANAGER : null);
+    if (locking) {
+      return requireRequestForManagerLocked(actor, requestId);
+    }
+    if (actor.hasRole(Roles.ADMIN)) {
+      return requireAdminRequest(actor, requestId);
+    }
+    ServiceRequest request = requireRequestForActor(actor, requestId);
+    if (actor.hasRole(Roles.MANAGER)) {
+      requireAssignedManager(request, actor);
+    }
+    return request;
   }
 
   private ServiceRequest requireRequestForActor(UserAccess.ActiveUser actor, UUID requestId) {

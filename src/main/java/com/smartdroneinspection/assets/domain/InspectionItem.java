@@ -52,6 +52,32 @@ public class InspectionItem {
   @Column(name = "row_version", nullable = false)
   private long rowVersion;
 
+  @Column(name = "default_min_photos", nullable = false)
+  private int defaultMinPhotos;
+
+  @Column(name = "default_min_videos", nullable = false)
+  private int defaultMinVideos;
+
+  public int getDefaultMinPhotos() {
+    return defaultMinPhotos;
+  }
+
+  public int getDefaultMinVideos() {
+    return defaultMinVideos;
+  }
+
+  public void updateMediaDefaults(Integer photos, Integer videos) {
+    if ((photos != null && photos < 0) || (videos != null && videos < 0)) {
+      throw new IllegalArgumentException("Evidence quotas must be non-negative");
+    }
+    if (photos != null) {
+      defaultMinPhotos = photos;
+    }
+    if (videos != null) {
+      defaultMinVideos = videos;
+    }
+  }
+
   protected InspectionItem() {}
 
   public InspectionItem(UUID categoryId, String label, int sortOrder, boolean active) {

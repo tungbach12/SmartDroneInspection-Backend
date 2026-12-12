@@ -37,6 +37,20 @@ public class ServiceRequestQuoteItem {
   @Column(name = "sort_order", nullable = false)
   private int sortOrder;
 
+  @Column(name = "min_photos", nullable = false)
+  private int minPhotos;
+
+  @Column(name = "min_videos", nullable = false)
+  private int minVideos;
+
+  public int getMinPhotos() {
+    return minPhotos;
+  }
+
+  public int getMinVideos() {
+    return minVideos;
+  }
+
   protected ServiceRequestQuoteItem() {}
 
   public ServiceRequestQuoteItem(
@@ -52,6 +66,24 @@ public class ServiceRequestQuoteItem {
       BigDecimal unitPriceVnd,
       int quantity,
       int sortOrder) {
+    this(quoteId, assetId, itemLabel, unitLabel, unitPriceVnd, quantity, sortOrder, 0, 0);
+  }
+
+  public ServiceRequestQuoteItem(
+      UUID quoteId,
+      UUID assetId,
+      String itemLabel,
+      String unitLabel,
+      BigDecimal unitPriceVnd,
+      int quantity,
+      int sortOrder,
+      int minPhotos,
+      int minVideos) {
+    if (minPhotos < 0 || minVideos < 0) {
+      throw new IllegalArgumentException("Evidence quotas must be non-negative");
+    }
+    this.minPhotos = minPhotos;
+    this.minVideos = minVideos;
     if (quoteId == null || itemLabel == null || itemLabel.isBlank()) {
       throw new IllegalArgumentException("Quote item label and quote ID are required");
     }

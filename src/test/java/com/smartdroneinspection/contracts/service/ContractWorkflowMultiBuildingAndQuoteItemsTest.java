@@ -815,7 +815,7 @@ class ContractWorkflowMultiBuildingAndQuoteItemsTest {
             null,
             List.of(
                 new IssueServiceQuoteRequest.QuoteLineItemInput(
-                    b1Id, "Curtain wall scan", "m²", new BigDecimal("10000"), 1200),
+                    b1Id, "Curtain wall scan", "m²", new BigDecimal("10000"), 1200, 4, 1),
                 new IssueServiceQuoteRequest.QuoteLineItemInput(
                     b2Id, "Roof sheet scan", "100m²", new BigDecimal("500000"), 4),
                 new IssueServiceQuoteRequest.QuoteLineItemInput(
@@ -828,6 +828,8 @@ class ContractWorkflowMultiBuildingAndQuoteItemsTest {
         .containsExactly("Curtain wall scan", "Roof sheet scan", "Cooling tower audit");
 
     ServiceRequestResponse quoted = service.saveQuote(managerId, created.id(), quoteInput);
+    assertThat(quoted.currentQuote().lineItems().getFirst().minPhotos()).isEqualTo(4);
+    assertThat(quoted.currentQuote().lineItems().getFirst().minVideos()).isEqualTo(1);
     // Multi-building per-asset quote preserves the customer's original request checklist instead
     // of merging cross-building checkpoints & shared fees into request.inspectionItems.
     assertThat(quoted.inspectionItems()).containsExactly("General structural baseline");
@@ -900,6 +902,19 @@ class ContractWorkflowMultiBuildingAndQuoteItemsTest {
             any()))
         .thenAnswer(inv -> UUID.randomUUID());
 
+    when(assignment.assign(
+            eq(customerId),
+            eq(b1Id),
+            eq(inspectorId),
+            eq(droneId),
+            any(),
+            any(),
+            eq(managerId),
+            isNull(),
+            any(),
+            any()))
+        .thenReturn(UUID.randomUUID());
+
     for (ServiceRequestOccurrence occ : storedOccurrences) {
       service.assignOccurrence(
           managerId,
@@ -919,7 +934,11 @@ class ContractWorkflowMultiBuildingAndQuoteItemsTest {
             any(),
             eq(managerId),
             isNull(),
-            eq(List.of("Curtain wall scan")));
+            eq(List.of("Curtain wall scan")),
+            eq(
+                List.of(
+                    new com.smartdroneinspection.inspections.spi.InspectionItemRequirement(
+                        "Curtain wall scan", 4, 1))));
     verify(assignment)
         .assign(
             eq(customerId),

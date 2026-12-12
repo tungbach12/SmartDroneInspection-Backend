@@ -54,6 +54,8 @@ class FullDatabaseSchemaMigrationTest {
             "audit_events",
             "notifications",
             "service_requests",
+            "contract_template_versions",
+            "service_request_contract_drafts",
             "service_request_deposits",
             "service_request_assets",
             "service_request_messages",
@@ -89,7 +91,7 @@ class FullDatabaseSchemaMigrationTest {
             "event_publication",
             "flyway_schema_history");
 
-    assertThat(expected).hasSize(59);
+    assertThat(expected).hasSize(61);
     assertThat(actual).containsExactlyInAnyOrderElementsOf(expected);
     assertThat(actual)
         .doesNotContain(
@@ -174,9 +176,20 @@ class FullDatabaseSchemaMigrationTest {
             "1", "2", "3", "4", "60", "61", "62", "63", "64", "65", "66", "67", "68", "69", "70",
             "71", "72", "73", "74", "75", "76", "77", "78", "79", "80", "81", "82", "83", "84",
             "85", "86", "87", "88", "89", "90", "91", "92", "93", "94", "95", "96", "97", "98",
-            "99", "100", "101", "102", "103", "104", "105", "106", "107", "108", "109");
+            "99", "100", "101", "102", "103", "104", "105", "106", "107", "108", "109", "110",
+            "111");
     assertColumns("platform_operations_settings", "pre_flight_validity_hours");
-    assertColumns("service_request_quote_items", "asset_id", "unit_label");
+    assertColumns(
+        "service_request_quote_items", "asset_id", "unit_label", "min_photos", "min_videos");
+    assertColumns("inspection_items", "default_min_photos", "default_min_videos");
+    assertColumns("inspections", "inspection_item_requirements");
+    assertColumns(
+        "service_requests",
+        "contract_template_version_id",
+        "contract_draft_version_id",
+        "contract_draft_file_name",
+        "contract_draft_object_key",
+        "contract_draft_updated_at");
     assertColumns("evidence", "inspection_item");
     assertColumns("evidence_upload_sessions", "inspection_item");
     assertColumns("asset_categories", "name_vi", "description_vi");

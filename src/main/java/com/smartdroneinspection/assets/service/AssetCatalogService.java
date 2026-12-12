@@ -148,6 +148,7 @@ public class AssetCatalogService {
               true,
               request.defaultUnitPriceVnd(),
               normalizeUnitBasis(request.defaultUnitBasis(), true));
+      createdItem.updateMediaDefaults(request.defaultMinPhotos(), request.defaultMinVideos());
       return toInspectionItemResponse(inspectionItems.saveAndFlush(createdItem));
     }
 
@@ -196,6 +197,7 @@ public class AssetCatalogService {
             request.defaultUnitPriceVnd(),
             Boolean.TRUE.equals(request.clearDefaultUnitPrice()),
             normalizeUnitBasis(request.defaultUnitBasis(), false));
+        item.updateMediaDefaults(request.defaultMinPhotos(), request.defaultMinVideos());
         return toInspectionItemResponse(inspectionItems.saveAndFlush(item));
       }
     }
@@ -323,6 +325,8 @@ public class AssetCatalogService {
         item.isActive(),
         true,
         item.getDefaultUnitPriceVnd(),
-        item.getDefaultUnitBasis());
+        item.getDefaultUnitBasis(),
+        item.getDefaultMinPhotos(),
+        item.getDefaultMinVideos());
   }
 }

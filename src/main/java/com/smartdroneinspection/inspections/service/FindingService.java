@@ -145,6 +145,7 @@ public class FindingService {
           "INSPECTION_STATE_CONFLICT",
           "Findings can only be confirmed after field work is completed");
     }
+    InspectionMediaQuotas.requireMet(inspection, evidence);
     boolean hasActiveEvidence = evidence.existsByInspectionIdAndIsDeletedFalse(inspectionId);
     if (!hasActiveEvidence) {
       throw new BusinessException(
