@@ -89,6 +89,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -2481,26 +2482,28 @@ public class ContractWorkflowService
     if (pending == null || pending.isEmpty()) {
       return List.of();
     }
-    return pending.stream()
-        .map(occ -> mapFinanceHistoryItem(occ, actor, true))
-        .filter(
-            item ->
-                matchesFinanceFilter(
-                    item.status(),
-                    "SETTLEMENT",
-                    item.paymentMethod(),
-                    item.confirmedAt(),
-                    item.assetName(),
-                    item.counterpartyName(),
-                    item.requestDescription(),
-                    item.reference(),
-                    statusFilter,
-                    kindFilter,
-                    methodFilter,
-                    searchFilter,
-                    from,
-                    to))
-        .toList();
+    List<FinanceHistoryItemResponse> matching = new ArrayList<>();
+    for (ServiceRequestOccurrence occurrence : pending) {
+      var item = mapFinanceHistoryItem(occurrence, actor, true);
+      if (matchesFinanceFilter(
+          item.status(),
+          "SETTLEMENT",
+          item.paymentMethod(),
+          occurrence.getPaymentDueAt(),
+          item.assetName(),
+          item.counterpartyName(),
+          item.requestDescription(),
+          item.reference(),
+          statusFilter,
+          kindFilter,
+          methodFilter,
+          searchFilter,
+          from,
+          to)) {
+        matching.add(item);
+      }
+    }
+    return matching;
   }
 
   private List<ContractDepositHistoryItemResponse> buildContractDepositHistoryItems(
