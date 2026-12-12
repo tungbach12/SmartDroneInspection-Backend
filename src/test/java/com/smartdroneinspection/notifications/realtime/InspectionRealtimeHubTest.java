@@ -6,6 +6,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.smartdroneinspection.contracts.events.InspectorPayoutSettledEvent;
 import com.smartdroneinspection.contracts.events.PaymentSettledEvent;
 import com.smartdroneinspection.inspections.events.TelemetryUpdatedEvent;
 import com.smartdroneinspection.shared.api.AirspaceZoneAdvisor;
@@ -146,6 +147,46 @@ class InspectionRealtimeHubTest {
     handler.afterConnectionClosed(mgrSession, CloseStatus.NORMAL);
     WebSocketSession staleSession = mock(WebSocketSession.class);
     verifyNoInteractions(staleSession);
+  }
+
+  @Test
+  void payoutEventRefreshesInspectionWithoutExposingFinancialDetails() throws Exception {
+    InspectionRealtimeAccessPort accessPort = mock(InspectionRealtimeAccessPort.class);
+    InspectionRealtimeWebSocketHandler handler =
+        new InspectionRealtimeWebSocketHandler(objectMapper, Optional.of(accessPort));
+    InspectionRealtimeEventListener listener = new InspectionRealtimeEventListener(handler);
+    UUID customerId = UUID.randomUUID();
+    UUID inspectionId = UUID.randomUUID();
+    when(accessPort.canSubscribeInspection(customerId, inspectionId)).thenReturn(true);
+    WebSocketSession customerSession = openSession("sess-customer", customerId);
+    handler.afterConnectionEstablished(customerSession);
+    handler.handleTextMessage(
+        customerSession,
+        new TextMessage(
+            objectMapper.writeValueAsString(
+                Map.of("type", "SUBSCRIBE_INSPECTION", "inspectionId", inspectionId.toString()))));
+
+    listener.onInspectorPayoutSettled(
+        new InspectorPayoutSettledEvent(
+            UUID.randomUUID(),
+            UUID.randomUUID(),
+            inspectionId,
+            UUID.randomUUID(),
+            UUID.randomUUID(),
+            "PAYOUT-REFERENCE",
+            new BigDecimal("7000000"),
+            "MANUAL_WIRE",
+            false,
+            Instant.now()));
+
+    ArgumentCaptor<TextMessage> messages = ArgumentCaptor.forClass(TextMessage.class);
+    verify(customerSession, org.mockito.Mockito.times(2)).sendMessage(messages.capture());
+    var event = objectMapper.readTree(messages.getAllValues().getLast().getPayload());
+    assertThat(event.path("event").asString()).isEqualTo("PAYOUT_SETTLED");
+    assertThat(event.path("inspectionId").asString()).isEqualTo(inspectionId.toString());
+    assertThat(event.has("payoutMethod")).isFalse();
+    assertThat(event.has("payoutReference")).isFalse();
+    assertThat(event.has("netPayoutAmount")).isFalse();
   }
 
   @Test

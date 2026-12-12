@@ -64,17 +64,8 @@ public class InspectionRealtimeEventListener {
     if (event == null || event.inspectionId() == null) {
       return;
     }
-    Map<String, Object> details = new LinkedHashMap<>();
-    if (event.payoutMethod() != null) {
-      details.put("payoutMethod", event.payoutMethod());
-    }
-    if (event.payoutReference() != null) {
-      details.put("payoutReference", event.payoutReference());
-    }
-    if (event.netPayoutAmount() != null) {
-      details.put("netPayoutAmount", event.netPayoutAmount());
-    }
-    hub.broadcastInspectionUpdate(event.inspectionId(), "PAYOUT_SETTLED", details);
+    // Customers may subscribe to this topic. Keep payout details in the role-scoped REST APIs.
+    hub.broadcastInspectionUpdate(event.inspectionId(), "PAYOUT_SETTLED", Map.of());
   }
 
   @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)

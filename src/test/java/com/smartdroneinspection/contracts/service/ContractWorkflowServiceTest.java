@@ -772,6 +772,35 @@ class ContractWorkflowServiceTest {
   }
 
   @Test
+  void outstandingInvoiceDateFilterUsesItsDeadlineInVietnam() {
+    var pending =
+        new ServiceRequestOccurrence(
+            UUID.randomUUID(), 1, Instant.now(), Instant.now().plusSeconds(3600));
+    pending.snapshotFinance(new BigDecimal("11000000"), null);
+    pending.acceptReport();
+    ReflectionTestUtils.setField(
+        pending.getPayment(), "paymentDueAt", Instant.parse("2026-12-09T18:30:00Z"));
+    when(occurrences.findPendingOrDueByCustomer(orgId)).thenReturn(List.of(pending));
+    when(occurrences.pagePaidByCustomer(
+            orgId, org.springframework.data.domain.PageRequest.of(0, 20)))
+        .thenReturn(org.springframework.data.domain.Page.empty());
+
+    var localDueDate = LocalDate.of(2026, 12, 10);
+    assertThat(
+            service
+                .customerFinanceHistory(
+                    customerId, 0, 20, null, null, null, null, localDueDate, localDueDate)
+                .pendingItems())
+        .hasSize(1);
+    assertThat(
+            service
+                .customerFinanceHistory(
+                    customerId, 0, 20, null, null, null, null, null, localDueDate.minusDays(1))
+                .pendingItems())
+        .isEmpty();
+  }
+
+  @Test
   void inspectorFinanceHistoryUsesOnlyTheirRecordedPayouts() {
     var pageable = org.springframework.data.domain.PageRequest.of(0, 20);
     var page =
