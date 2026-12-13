@@ -201,32 +201,66 @@ public class ContractTemplateService {
     int limit = Math.clamp(size, 1, 100);
     int offsetPage = Math.max(0, page);
     String search = query == null ? "" : query.strip().toLowerCase(Locale.ROOT);
+    String requestIdSearch = search.startsWith("#") ? search.substring(1) : search;
+    String searchTerms =
+        """
+        WITH name_search AS (
+          SELECT to_tsquery('simple', string_agg(quote_literal(term) || ':*', ' & ')) AS prefixes
+          FROM regexp_split_to_table(:search, '[^[:alnum:]]+') AS input(term)
+          WHERE char_length(:search) > 1 AND term <> ''
+        )
+        """;
     String match =
         """
         FROM service_requests r
         JOIN users u ON u.id = r.owner_customer_id
+        CROSS JOIN name_search
         LEFT JOIN service_request_deposits dep ON dep.request_id = r.id
         LEFT JOIN LATERAL (
           SELECT string_agg(a.name, ', ' ORDER BY ra.sort_order, a.id) AS names,
-                 string_agg(a.asset_code, ', ') AS codes
+                 array_agg(a.name) AS name_candidates,
+                 max(CASE
+                   WHEN char_length(:search) < 2 THEN 0
+                   WHEN lower(a.asset_code) = :search THEN 2
+                   WHEN starts_with(lower(a.asset_code), :search) THEN 1
+                   ELSE 0
+                 END) AS code_rank
           FROM assets a
           LEFT JOIN service_request_assets ra ON ra.asset_id = a.id AND ra.request_id = r.id
           WHERE ra.request_id = r.id OR a.id = r.asset_id
         ) sites ON true
+        CROSS JOIN LATERAL (
+          SELECT greatest(sites.code_rank, CASE
+            WHEN char_length(:requestIdSearch) < 2 THEN 0
+            WHEN :requestIdSearch IN (r.id::text, left(r.id::text, 8)) THEN 2
+            WHEN starts_with(r.id::text, :requestIdSearch) THEN 1
+            ELSE 0
+          END) AS rank
+        ) code_match
         WHERE (r.contract_object_key IS NOT NULL OR r.contract_draft_object_key IS NOT NULL)
           AND (:type = '' OR r.request_type = :type)
-          AND (:search = '' OR strpos(lower(concat_ws(' ', u.full_name, sites.names, sites.codes, r.id)), :search) > 0)
+          AND (
+            :search = '' OR code_match.rank > 0 OR EXISTS (
+              SELECT 1
+              FROM unnest(array_append(sites.name_candidates, u.full_name)) AS candidate(name)
+              WHERE CASE WHEN char_length(:search) = 1 THEN lower(btrim(candidate.name)) = :search
+                         ELSE to_tsvector('simple', candidate.name) @@ name_search.prefixes
+                    END
+            )
+          )
         """;
     String typeName = type == null ? "" : type.name();
     long count =
-        db.sql("SELECT count(*) " + match)
+        db.sql(searchTerms + "SELECT count(*) " + match)
             .param("type", typeName)
             .param("search", search)
+            .param("requestIdSearch", requestIdSearch)
             .query(Long.class)
             .single();
     var entries =
         db.sql(
-                """
+                searchTerms
+                    + """
         SELECT r.id AS request_id, r.request_type AS contract_type, u.full_name AS customer_name,
                sites.names AS asset_names, r.contract_draft_file_name AS draft_file_name,
                regexp_replace(r.contract_object_key, '^.*/', '') AS signed_file_name, dep.deposit_amount, dep.deposit_status,
@@ -243,11 +277,13 @@ public class ContractTemplateService {
         """
                     + match
                     + """
-        ORDER BY greatest(r.contract_draft_updated_at, r.contract_uploaded_at) DESC, r.id
+        ORDER BY code_match.rank DESC,
+                 greatest(r.contract_draft_updated_at, r.contract_uploaded_at) DESC, r.id
         LIMIT :limit OFFSET :offset
         """)
             .param("type", typeName)
             .param("search", search)
+            .param("requestIdSearch", requestIdSearch)
             .param("limit", limit)
             .param("offset", (long) offsetPage * limit)
             .query(HistoryEntry.class)

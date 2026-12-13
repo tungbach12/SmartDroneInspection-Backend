@@ -30,6 +30,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.mock.web.MockMultipartFile;
 
 @SpringBootTest
@@ -42,6 +43,7 @@ class ContractTemplateServiceTest {
   @Autowired ServiceRequestRepository requests;
   @Autowired ServiceRequestQuoteRepository quotes;
   @Autowired ServiceRequestQuoteItemRepository quoteItems;
+  @Autowired JdbcClient db;
 
   @Test
   void versionsAreIndependentPerTypeAndOnlyAdminCanChangeActiveVersion() throws Exception {
@@ -198,6 +200,90 @@ class ContractTemplateServiceTest {
         .isInstanceOfSatisfying(
             BusinessException.class,
             error -> assertThat(error.code()).isEqualTo("CONTRACT_DRAFT_LOCKED"));
+  }
+
+  @Test
+  void historyMatchesShortNamesExactlyAndPrioritizesCodesOverNamePrefixes() {
+    UUID admin = user(UserRole.ADMIN);
+    UUID customer = user(UserRole.CUSTOMER);
+    UUID category =
+        categories.saveAndFlush(new AssetCategory("HISTORY_SEARCH", "Bridge", null, true)).getId();
+    UUID exactCode = requestWithDraft(customer, category, "QZX", "A");
+    UUID prefixCode = requestWithDraft(customer, category, "QZX-ENDJ", "Alpha Bridge");
+    String shortRequestId = exactCode.toString().substring(0, 8);
+    UUID nameMatch =
+        requestWithDraft(customer, category, "OTHER", "River Qzx Bridge " + shortRequestId);
+
+    assertThat(historyIds(admin, " A ")).containsExactly(exactCode);
+    assertThat(historyIds(admin, "j")).isEmpty();
+    assertThat(historyIds(admin, "Bri Ri")).containsExactly(nameMatch);
+    assertThat(historyIds(admin, "iver")).isEmpty();
+    assertThat(historyIds(admin, "qZX")).containsExactly(exactCode, prefixCode, nameMatch);
+    assertThat(historyIds(admin, shortRequestId)).containsExactly(exactCode, nameMatch);
+    assertThat(historyIds(admin, "#" + shortRequestId)).startsWith(exactCode);
+    assertThat(historyIds(admin, exactCode.toString())).containsExactly(exactCode);
+
+    var secondPage = service.history(admin, RequestType.ONE_TIME, "qzx", 1, 1);
+    assertThat(secondPage.total()).isEqualTo(3);
+    assertThat(secondPage.items())
+        .extracting(ContractTemplateService.HistoryEntry::requestId)
+        .containsExactly(prefixCode);
+  }
+
+  private List<UUID> historyIds(UUID admin, String search) {
+    return service.history(admin, RequestType.ONE_TIME, search, 0, 20).items().stream()
+        .map(ContractTemplateService.HistoryEntry::requestId)
+        .toList();
+  }
+
+  private UUID requestWithDraft(UUID customer, UUID category, String assetCode, String siteName) {
+    UUID asset =
+        assets
+            .saveAndFlush(
+                new Asset(
+                    customer,
+                    category,
+                    assetCode,
+                    siteName,
+                    "12 River Street",
+                    "{\"latitude\":10.7712,\"longitude\":106.7082}",
+                    null,
+                    null,
+                    null,
+                    List.of("Piers"),
+                    customer))
+            .getId();
+    LocalDate day = LocalDate.of(2027, 1, 13);
+    UUID request =
+        requests
+            .saveAndFlush(
+                new ServiceRequest(
+                    customer,
+                    asset,
+                    customer,
+                    "Survey piers",
+                    day,
+                    day,
+                    "Asia/Ho_Chi_Minh",
+                    LocalTime.of(8, 0),
+                    LocalTime.of(16, 0),
+                    RequestType.ONE_TIME,
+                    null,
+                    null,
+                    null,
+                    null))
+            .getId();
+    db.sql(
+            """
+            UPDATE service_requests
+            SET contract_draft_file_name = 'draft.docx',
+                contract_draft_object_key = 'test/' || id || '/draft.docx',
+                contract_draft_updated_at = now()
+            WHERE id = :request
+            """)
+        .param("request", request)
+        .update();
+    return request;
   }
 
   private UUID user(UserRole role) {
