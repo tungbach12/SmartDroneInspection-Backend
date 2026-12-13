@@ -640,6 +640,22 @@ public class Inspection {
     return true;
   }
 
+  public void revokeUnacceptedAssignment(String reason) {
+    if (status != InspectionStatus.SCHEDULED) {
+      throw new IllegalStateException(
+          "Only a scheduled inspection can have an unaccepted assignment cancelled");
+    }
+    if (assignmentStatus == AssignmentStatus.ACCEPTED) {
+      throw new IllegalStateException(
+          "Cannot cancel assignment after the Inspector has accepted it");
+    }
+    this.cancellationReason =
+        reason == null || reason.isBlank()
+            ? "Assignment cancelled by Manager before Inspector acceptance."
+            : reason.trim();
+    moveTo(InspectionStatus.CANCELLED);
+  }
+
   public void cancel(String reason) {
     if (status == InspectionStatus.COMPLETED || status == InspectionStatus.CANCELLED) {
       throw new IllegalStateException("Inspection cannot be cancelled from status " + status);

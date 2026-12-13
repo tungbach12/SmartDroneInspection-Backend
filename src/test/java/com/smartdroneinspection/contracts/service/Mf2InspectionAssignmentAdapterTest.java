@@ -14,7 +14,9 @@ import com.smartdroneinspection.assets.domain.enums.DroneServiceability;
 import com.smartdroneinspection.assets.repository.AssetRepository;
 import com.smartdroneinspection.assets.repository.DroneRepository;
 import com.smartdroneinspection.inspections.domain.Inspection;
+import com.smartdroneinspection.inspections.domain.enums.AssignmentStatus;
 import com.smartdroneinspection.inspections.domain.enums.InspectionStatus;
+import com.smartdroneinspection.inspections.events.InspectionAssignmentRevokedEvent;
 import com.smartdroneinspection.inspections.events.InspectionCancelledEvent;
 import com.smartdroneinspection.inspections.repository.InspectionRepository;
 import com.smartdroneinspection.inspections.service.Mf2InspectionAssignmentAdapter;
@@ -207,5 +209,47 @@ class Mf2InspectionAssignmentAdapterTest {
             () -> adapter.cancelInspection(managerId, inspectionId, "Cannot cancel mid-flight"))
         .isInstanceOf(BusinessException.class)
         .hasMessageContaining("Cannot cancel an inspection");
+  }
+
+  @Test
+  void revokeUnacceptedAssignmentCancelsPendingOrDeclinedAndRejectsAccepted() {
+    UUID inspectionId = UUID.randomUUID();
+    Inspection pendingInspection =
+        new Inspection(organizationId, assetId, inspectorId, droneId, start, end);
+    org.springframework.test.util.ReflectionTestUtils.setField(
+        pendingInspection, "id", inspectionId);
+    pendingInspection.markPendingAcceptance();
+    when(inspections.findWithLockById(inspectionId)).thenReturn(Optional.of(pendingInspection));
+    when(inspections.saveAndFlush(pendingInspection)).thenReturn(pendingInspection);
+
+    adapter.revokeUnacceptedAssignment(managerId, inspectionId, null);
+
+    assertThat(pendingInspection.getStatus()).isEqualTo(InspectionStatus.CANCELLED);
+    assertThat(pendingInspection.getCancellationReason())
+        .isEqualTo("Assignment cancelled by Manager before Inspector acceptance.");
+    org.mockito.ArgumentCaptor<InspectionAssignmentRevokedEvent> revokedCaptor =
+        org.mockito.ArgumentCaptor.forClass(InspectionAssignmentRevokedEvent.class);
+    verify(events).publishEvent(revokedCaptor.capture());
+    assertThat(revokedCaptor.getValue().ownerCustomerId()).isNull();
+    assertThat(revokedCaptor.getValue().previousInspectorId()).isEqualTo(inspectorId);
+    assertThat(revokedCaptor.getValue().newInspectorId()).isNull();
+
+    UUID acceptedId = UUID.randomUUID();
+    Inspection acceptedInspection =
+        new Inspection(organizationId, assetId, inspectorId, droneId, start, end);
+    org.springframework.test.util.ReflectionTestUtils.setField(
+        acceptedInspection, "id", acceptedId);
+    acceptedInspection.markPendingAcceptance();
+    acceptedInspection.acceptAssignment(inspectorId);
+    assertThat(acceptedInspection.getAssignmentStatus()).isEqualTo(AssignmentStatus.ACCEPTED);
+    when(inspections.findWithLockById(acceptedId)).thenReturn(Optional.of(acceptedInspection));
+
+    assertThatThrownBy(() -> adapter.revokeUnacceptedAssignment(managerId, acceptedId, null))
+        .isInstanceOf(BusinessException.class)
+        .satisfies(
+            ex ->
+                assertThat(((BusinessException) ex).code())
+                    .isEqualTo("ASSIGNMENT_ALREADY_ACCEPTED"));
+    assertThat(acceptedInspection.getStatus()).isEqualTo(InspectionStatus.SCHEDULED);
   }
 }

@@ -4165,4 +4165,86 @@ class ContractWorkflowServiceTest {
             });
     assertThat(disabledVnPay.verifySecureHash(Map.of("vnp_TxnRef", "1"), "fake")).isFalse();
   }
+
+  @Test
+  void unassignOccurrenceRevertsAssignedOccurrenceAndReopensRequest() {
+    UUID requestId = UUID.randomUUID();
+    UUID occ1Id = UUID.randomUUID();
+    UUID inspectionId = UUID.randomUUID();
+    Instant start = Instant.parse("2027-02-01T09:00:00Z");
+    Instant end = Instant.parse("2027-02-01T11:00:00Z");
+
+    ServiceRequest request =
+        requestWithId(requestId, LocalDate.of(2027, 2, 1), LocalDate.of(2027, 2, 1));
+    request.markQuoted();
+    ServiceRequestQuote acceptedQuote =
+        new ServiceRequestQuote(
+            requestId, "Single flight", start, end, new BigDecimal("5000000"), managerId);
+    ReflectionTestUtils.setField(acceptedQuote, "id", UUID.randomUUID());
+    request.acceptQuote(acceptedQuote, customerId);
+    request.recordSignedContract("contracts/requests/" + requestId + "/signed.pdf");
+    request.markAssigned();
+
+    ServiceRequestOccurrence occ1 = new ServiceRequestOccurrence(requestId, 1, start, end);
+    ReflectionTestUtils.setField(occ1, "id", occ1Id);
+    occ1.assign(UUID.randomUUID(), UUID.randomUUID(), inspectionId, start, end, managerId);
+
+    when(requests.findWithLockById(requestId)).thenReturn(Optional.of(request));
+    when(occurrences.findWithLockById(occ1Id)).thenReturn(Optional.of(occ1));
+    when(occurrences.findByRequestIdOrderByOccurrenceIndexAsc(requestId)).thenReturn(List.of(occ1));
+
+    var response = service.unassignOccurrence(managerId, requestId, occ1Id);
+
+    verify(assignment).revokeUnacceptedAssignment(managerId, inspectionId, null);
+    verify(messages, never()).saveAndFlush(any(ServiceRequestMessage.class));
+    assertThat(occ1.getStatus())
+        .isEqualTo(ServiceRequestOccurrence.OccurrenceStatus.PENDING_ASSIGNMENT);
+    assertThat(occ1.getInspectorId()).isNull();
+    assertThat(occ1.getDroneId()).isNull();
+    assertThat(occ1.getInspectionId()).isNull();
+    assertThat(occ1.getLastTimeoutCancelledAt()).isNull();
+    assertThat(response.status()).isEqualTo(ServiceRequestStatus.CONTRACT_SIGNED);
+  }
+
+  @Test
+  void unassignOccurrencePropagatesConflictWhenInspectorAlreadyAccepted() {
+    UUID requestId = UUID.randomUUID();
+    UUID occ1Id = UUID.randomUUID();
+    UUID inspectionId = UUID.randomUUID();
+    Instant start = Instant.parse("2027-02-01T09:00:00Z");
+    Instant end = Instant.parse("2027-02-01T11:00:00Z");
+
+    ServiceRequest request =
+        requestWithId(requestId, LocalDate.of(2027, 2, 1), LocalDate.of(2027, 2, 1));
+    request.markQuoted();
+    ServiceRequestQuote acceptedQuote =
+        new ServiceRequestQuote(
+            requestId, "Single flight", start, end, new BigDecimal("5000000"), managerId);
+    ReflectionTestUtils.setField(acceptedQuote, "id", UUID.randomUUID());
+    request.acceptQuote(acceptedQuote, customerId);
+    request.recordSignedContract("contracts/requests/" + requestId + "/signed.pdf");
+    request.markAssigned();
+
+    ServiceRequestOccurrence occ1 = new ServiceRequestOccurrence(requestId, 1, start, end);
+    ReflectionTestUtils.setField(occ1, "id", occ1Id);
+    occ1.assign(UUID.randomUUID(), UUID.randomUUID(), inspectionId, start, end, managerId);
+
+    when(requests.findWithLockById(requestId)).thenReturn(Optional.of(request));
+    when(occurrences.findWithLockById(occ1Id)).thenReturn(Optional.of(occ1));
+    doThrow(
+            new BusinessException(
+                HttpStatus.CONFLICT,
+                "ASSIGNMENT_ALREADY_ACCEPTED",
+                "Cannot cancel assignment after the Inspector has accepted it"))
+        .when(assignment)
+        .revokeUnacceptedAssignment(managerId, inspectionId, null);
+
+    assertThatThrownBy(() -> service.unassignOccurrence(managerId, requestId, occ1Id))
+        .isInstanceOfSatisfying(
+            BusinessException.class,
+            error -> assertThat(error.code()).isEqualTo("ASSIGNMENT_ALREADY_ACCEPTED"));
+    assertThat(occ1.getStatus()).isEqualTo(ServiceRequestOccurrence.OccurrenceStatus.ASSIGNED);
+    verify(occurrences, never()).saveAndFlush(any(ServiceRequestOccurrence.class));
+    verify(requests, never()).saveAndFlush(any(ServiceRequest.class));
+  }
 }

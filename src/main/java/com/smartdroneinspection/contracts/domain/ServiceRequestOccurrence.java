@@ -785,6 +785,24 @@ public class ServiceRequestOccurrence {
     return true;
   }
 
+  public void revokeAssignment() {
+    if (status != OccurrenceStatus.ASSIGNED
+        || getPaymentStatus() == OccurrencePaymentStatus.PAID
+        || getPayoutStatus() != OccurrencePayoutStatus.PENDING
+        || getReportAcceptedAt() != null) {
+      throw new IllegalStateException(
+          "Only an unpaid assigned occurrence before settlement/acceptance may be unassigned");
+    }
+    this.inspectorId = null;
+    this.droneId = null;
+    this.inspectionId = null;
+    this.payout.assignInspector(null);
+    this.lastTimeoutCancelledAt = null;
+    this.lastTimeoutInspectorId = null;
+    this.status = OccurrenceStatus.PENDING_ASSIGNMENT;
+    this.updatedAt = Instant.now();
+  }
+
   public UUID getId() {
     return id;
   }

@@ -127,4 +127,10 @@ public interface Mf2InspectionAssignment {
 
   /** Cancels a scheduled inspection when the Manager cancels a request or occurrence. */
   default void cancelInspection(UUID actorId, UUID inspectionId, String reason) {}
+
+  /**
+   * Cancels an unaccepted inspection assignment requested by the Manager so the contract occurrence
+   * can return to pending assignment without cancelling the customer flight.
+   */
+  default void revokeUnacceptedAssignment(UUID actorId, UUID inspectionId, String reason) {}
 }
