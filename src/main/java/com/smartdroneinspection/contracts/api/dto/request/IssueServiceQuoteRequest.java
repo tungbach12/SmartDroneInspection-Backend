@@ -33,19 +33,14 @@ public record IssueServiceQuoteRequest(
   public record QuoteLineItemInput(
       UUID assetId,
       @NotBlank @Size(max = 200) String itemLabel,
-      @Size(max = 40) String unitLabel,
       @NotNull @DecimalMin(value = "0.01") BigDecimal unitPriceVnd,
       @Min(1) Integer quantity,
       @Min(0) Integer minPhotos,
       @Min(0) Integer minVideos) {
 
     public QuoteLineItemInput(
-        UUID assetId,
-        String itemLabel,
-        String unitLabel,
-        BigDecimal unitPriceVnd,
-        Integer quantity) {
-      this(assetId, itemLabel, unitLabel, unitPriceVnd, quantity, null, null);
+        UUID assetId, String itemLabel, BigDecimal unitPriceVnd, Integer quantity) {
+      this(assetId, itemLabel, unitPriceVnd, quantity, null, null);
     }
 
     public int resolvedMinPhotos() {
@@ -57,7 +52,7 @@ public record IssueServiceQuoteRequest(
     }
 
     public QuoteLineItemInput(String itemLabel, BigDecimal unitPriceVnd, Integer quantity) {
-      this(null, itemLabel, null, unitPriceVnd, quantity);
+      this(null, itemLabel, unitPriceVnd, quantity);
     }
 
     public int resolvedQuantity() {

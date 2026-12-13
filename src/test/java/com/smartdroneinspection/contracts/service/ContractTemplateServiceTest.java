@@ -8,6 +8,7 @@ import com.smartdroneinspection.assets.domain.Asset;
 import com.smartdroneinspection.assets.domain.AssetCategory;
 import com.smartdroneinspection.assets.repository.AssetCategoryRepository;
 import com.smartdroneinspection.assets.repository.AssetRepository;
+import com.smartdroneinspection.contracts.api.dto.response.ServiceRequestQuoteResponse.QuoteLineItemResponse;
 import com.smartdroneinspection.contracts.domain.ServiceRequest;
 import com.smartdroneinspection.contracts.domain.ServiceRequest.RequestType;
 import com.smartdroneinspection.contracts.domain.ServiceRequestQuote;
@@ -144,7 +145,7 @@ class ContractTemplateServiceTest {
                 manager));
     quoteItems.saveAndFlush(
         new ServiceRequestQuoteItem(
-            quote.getId(), asset.getId(), "Piers", null, new BigDecimal("1000000"), 1, 0, 4, 1));
+            quote.getId(), asset.getId(), "Piers", new BigDecimal("1000000"), 1, 0, 4, 1));
     request.acceptQuote(quote, customer);
     requests.saveAndFlush(request);
     byte[] template =
@@ -284,6 +285,40 @@ class ContractTemplateServiceTest {
         .param("request", request)
         .update();
     return request;
+  }
+
+  @Test
+  void formatsSimplifiedQuoteLinesCleanlyWithoutRedundantUnitOrZeroQuotas() {
+    var simpleLine =
+        new QuoteLineItemResponse(
+            UUID.randomUUID(),
+            null,
+            "Mái tôn công nghiệp",
+            new BigDecimal("2500000"),
+            1,
+            new BigDecimal("2500000"),
+            0,
+            0);
+    var legacySizedLine =
+        new QuoteLineItemResponse(
+            UUID.randomUUID(),
+            null,
+            "Quét mặt dựng",
+            new BigDecimal("10000"),
+            450,
+            new BigDecimal("4500000"),
+            4,
+            1);
+
+    assertThat(ContractTemplateService.formatInspectionLine("", simpleLine))
+        .isEqualTo("Mái tôn công nghiệp");
+    assertThat(ContractTemplateService.formatLinePrice("", simpleLine))
+        .isEqualTo("Mái tôn công nghiệp: 2500000 VND");
+
+    assertThat(ContractTemplateService.formatInspectionLine("", legacySizedLine))
+        .isEqualTo("Quét mặt dựng (ảnh tối thiểu: 4, video tối thiểu: 1)");
+    assertThat(ContractTemplateService.formatLinePrice("", legacySizedLine))
+        .isEqualTo("Quét mặt dựng: 450 × 10000 VND = 4500000 VND");
   }
 
   private UUID user(UserRole role) {

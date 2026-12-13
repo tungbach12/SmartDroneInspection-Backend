@@ -34,7 +34,6 @@ public record ServiceRequestQuoteResponse(
       UUID id,
       UUID assetId,
       String itemLabel,
-      String unitLabel,
       BigDecimal unitPriceVnd,
       int quantity,
       BigDecimal lineTotalVnd,
@@ -44,16 +43,15 @@ public record ServiceRequestQuoteResponse(
         UUID id,
         UUID assetId,
         String itemLabel,
-        String unitLabel,
         BigDecimal unitPriceVnd,
         int quantity,
         BigDecimal lineTotalVnd) {
-      this(id, assetId, itemLabel, unitLabel, unitPriceVnd, quantity, lineTotalVnd, 0, 0);
+      this(id, assetId, itemLabel, unitPriceVnd, quantity, lineTotalVnd, 0, 0);
     }
 
     public QuoteLineItemResponse(
         UUID id, String itemLabel, BigDecimal unitPriceVnd, int quantity, BigDecimal lineTotalVnd) {
-      this(id, null, itemLabel, null, unitPriceVnd, quantity, lineTotalVnd);
+      this(id, null, itemLabel, unitPriceVnd, quantity, lineTotalVnd);
     }
 
     public static QuoteLineItemResponse from(ServiceRequestQuoteItem item) {
@@ -61,7 +59,6 @@ public record ServiceRequestQuoteResponse(
           item.getId(),
           item.getAssetId(),
           item.getItemLabel(),
-          item.getUnitLabel(),
           item.getUnitPriceVnd(),
           item.getQuantity(),
           item.getLineTotalVnd(),
