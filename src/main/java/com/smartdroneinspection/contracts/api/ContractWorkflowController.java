@@ -312,6 +312,14 @@ public class ContractWorkflowController {
         workflow.assignOccurrence(actorId(jwt), requestId, occurrenceId, request));
   }
 
+  @PostMapping("/{requestId}/occurrences/{occurrenceId}/unassign")
+  public ApiResponse<ServiceRequestResponse> unassignOccurrence(
+      @AuthenticationPrincipal Jwt jwt,
+      @PathVariable UUID requestId,
+      @PathVariable UUID occurrenceId) {
+    return ApiResponse.success(workflow.unassignOccurrence(actorId(jwt), requestId, occurrenceId));
+  }
+
   @PostMapping("/{requestId}/cancel")
   public ApiResponse<ServiceRequestResponse> cancelRequest(
       @AuthenticationPrincipal Jwt jwt,

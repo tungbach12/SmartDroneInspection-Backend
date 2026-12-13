@@ -352,6 +352,16 @@ class ContractWorkflowControllerTest {
     verify(workflow)
         .cancelOccurrence(
             managerId, requestId, occurrenceId, "Inspector declined restricted permit");
+
+    mockMvc
+        .perform(
+            post(
+                "/api/v1/contracts/requests/{requestId}/occurrences/{occurrenceId}/unassign",
+                requestId,
+                occurrenceId))
+        .andExpect(status().isOk());
+
+    verify(workflow).unassignOccurrence(managerId, requestId, occurrenceId);
   }
 
   @Test

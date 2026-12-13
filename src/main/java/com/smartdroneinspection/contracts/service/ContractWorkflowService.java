@@ -1675,6 +1675,47 @@ public class ContractWorkflowService
     return toResponse(request);
   }
 
+  @Transactional
+  public ServiceRequestResponse unassignOccurrence(
+      UUID actorId, UUID requestId, UUID occurrenceId) {
+    UserAccess.ActiveUser manager = requireActor(actorId, Mf2ActorPolicy.ActorKind.MANAGER);
+    ServiceRequest request = requireRequestForManagerLocked(manager, requestId);
+    if (request.getStatus() != ServiceRequest.ServiceRequestStatus.CONTRACT_SIGNED
+        && request.getStatus() != ServiceRequest.ServiceRequestStatus.ASSIGNED) {
+      throw failure(
+          HttpStatus.CONFLICT,
+          "INVALID_STATE",
+          "Only contracted occurrences may have their assignment cancelled.");
+    }
+    ServiceRequestOccurrence occurrence = requireOccurrenceLocked(requestId, occurrenceId);
+    if (occurrence.getStatus() != ServiceRequestOccurrence.OccurrenceStatus.ASSIGNED) {
+      throw failure(
+          HttpStatus.CONFLICT,
+          "INVALID_STATE",
+          "Only an assigned occurrence may have its assignment cancelled.");
+    }
+    if (occurrence.getPaymentStatus() == OccurrencePaymentStatus.PAID
+        || occurrence.getPayoutStatus() != ServiceRequestOccurrence.OccurrencePayoutStatus.PENDING
+        || occurrence.getReportAcceptedAt() != null) {
+      throw failure(
+          HttpStatus.CONFLICT,
+          "OCCURRENCE_ALREADY_SETTLED",
+          "Cannot cancel assignment for an occurrence whose report was accepted or payment was settled");
+    }
+    if (occurrence.getInspectionId() != null) {
+      assignment.revokeUnacceptedAssignment(manager.id(), occurrence.getInspectionId(), null);
+    }
+    try {
+      occurrence.revokeAssignment();
+    } catch (IllegalStateException ex) {
+      throw failure(HttpStatus.CONFLICT, "OCCURRENCE_ALREADY_SETTLED", ex.getMessage());
+    }
+    occurrences.saveAndFlush(occurrence);
+    request.reopenForAssignment();
+    requests.saveAndFlush(request);
+    return toResponse(request);
+  }
+
   /** Customer reviews and explicitly accepts the published report version. */
   @Transactional
   public ServiceRequestResponse customerAcceptReport(

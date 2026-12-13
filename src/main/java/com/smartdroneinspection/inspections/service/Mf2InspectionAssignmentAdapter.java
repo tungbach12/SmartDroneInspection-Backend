@@ -6,9 +6,11 @@ import com.smartdroneinspection.assets.domain.enums.AssetStatus;
 import com.smartdroneinspection.assets.repository.AssetRepository;
 import com.smartdroneinspection.assets.repository.DroneRepository;
 import com.smartdroneinspection.inspections.domain.Inspection;
+import com.smartdroneinspection.inspections.domain.enums.AssignmentStatus;
 import com.smartdroneinspection.inspections.domain.enums.FindingStatus;
 import com.smartdroneinspection.inspections.domain.enums.InspectionStatus;
 import com.smartdroneinspection.inspections.events.InspectionAssignedEvent;
+import com.smartdroneinspection.inspections.events.InspectionAssignmentRevokedEvent;
 import com.smartdroneinspection.inspections.events.InspectionCancelledEvent;
 import com.smartdroneinspection.inspections.repository.FindingRepository;
 import com.smartdroneinspection.inspections.repository.InspectionRepository;
@@ -383,6 +385,44 @@ public class Mf2InspectionAssignmentAdapter implements Mf2InspectionAssignment {
             saved.getInspectorId(),
             reason,
             Instant.now()));
+  }
+
+  @Override
+  @Transactional
+  public void revokeUnacceptedAssignment(UUID actorId, UUID inspectionId, String reason) {
+    if (inspectionId == null) {
+      return;
+    }
+    Inspection inspection =
+        inspections
+            .findWithLockById(inspectionId)
+            .orElseThrow(() -> failure(HttpStatus.NOT_FOUND, "NOT_FOUND", "Inspection not found"));
+    if (inspection.getStatus() == InspectionStatus.CANCELLED) {
+      return;
+    }
+    if (inspection.getStatus() != InspectionStatus.SCHEDULED) {
+      throw failure(
+          HttpStatus.CONFLICT,
+          "INVALID_STATE",
+          "Cannot cancel assignment once the inspection status is " + inspection.getStatus());
+    }
+    if (inspection.getAssignmentStatus() == AssignmentStatus.ACCEPTED) {
+      throw failure(
+          HttpStatus.CONFLICT,
+          "ASSIGNMENT_ALREADY_ACCEPTED",
+          "Cannot cancel assignment after the Inspector has accepted it");
+    }
+    boolean notifyRevokedInspector =
+        inspection.getInspectorId() != null
+            && inspection.getAssignmentStatus() == AssignmentStatus.PENDING_ACCEPTANCE;
+    UUID previousInspectorId = inspection.getInspectorId();
+    inspection.revokeUnacceptedAssignment(reason);
+    Inspection saved = inspections.saveAndFlush(inspection);
+    if (notifyRevokedInspector) {
+      events.publishEvent(
+          new InspectionAssignmentRevokedEvent(
+              saved.getId(), previousInspectorId, null, Instant.now()));
+    }
   }
 
   private static BusinessException failure(HttpStatus status, String code, String detail) {
