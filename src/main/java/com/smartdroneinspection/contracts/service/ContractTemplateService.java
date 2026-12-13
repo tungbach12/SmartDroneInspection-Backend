@@ -1,5 +1,6 @@
 package com.smartdroneinspection.contracts.service;
 
+import com.smartdroneinspection.contracts.api.dto.response.ServiceRequestQuoteResponse.QuoteLineItemResponse;
 import com.smartdroneinspection.contracts.api.dto.response.ServiceRequestResponse;
 import com.smartdroneinspection.contracts.domain.ServiceRequest;
 import com.smartdroneinspection.contracts.domain.ServiceRequest.RequestType;
@@ -488,30 +489,11 @@ public class ContractTemplateService {
         lines.isEmpty()
             ? String.join("\n", details.inspectionItems())
             : lines.stream()
-                .map(
-                    line ->
-                        assetPrefix(names, line.assetId())
-                            + line.itemLabel()
-                            + " (ảnh tối thiểu: "
-                            + line.minPhotos()
-                            + ", video tối thiểu: "
-                            + line.minVideos()
-                            + ")")
+                .map(line -> formatInspectionLine(assetPrefix(names, line.assetId()), line))
                 .collect(Collectors.joining("\n"));
     String price =
         lines.stream()
-            .map(
-                line ->
-                    assetPrefix(names, line.assetId())
-                        + line.itemLabel()
-                        + ": "
-                        + line.quantity()
-                        + " "
-                        + text(line.unitLabel())
-                        + " × "
-                        + money(line.unitPriceVnd(), "VND")
-                        + " = "
-                        + money(line.lineTotalVnd(), "VND"))
+            .map(line -> formatLinePrice(assetPrefix(names, line.assetId()), line))
             .collect(Collectors.joining("\n"));
     BigDecimal total =
         "VND".equals(quote.currency()) ? quote.cycleTotalVnd() : quote.pricePerOccurrenceUsd();
@@ -561,6 +543,34 @@ public class ContractTemplateService {
 
   private static String assetPrefix(Map<UUID, String> names, UUID id) {
     return id != null && names.containsKey(id) ? names.get(id) + " — " : "";
+  }
+
+  static String formatInspectionLine(String prefix, QuoteLineItemResponse line) {
+    if (line.minPhotos() <= 0 && line.minVideos() <= 0) {
+      return prefix + line.itemLabel();
+    }
+    return prefix
+        + line.itemLabel()
+        + " (ảnh tối thiểu: "
+        + line.minPhotos()
+        + ", video tối thiểu: "
+        + line.minVideos()
+        + ")";
+  }
+
+  static String formatLinePrice(String prefix, QuoteLineItemResponse line) {
+    if (line.quantity() <= 1) {
+      BigDecimal amount = line.lineTotalVnd() != null ? line.lineTotalVnd() : line.unitPriceVnd();
+      return prefix + line.itemLabel() + ": " + money(amount, "VND");
+    }
+    return prefix
+        + line.itemLabel()
+        + ": "
+        + line.quantity()
+        + " × "
+        + money(line.unitPriceVnd(), "VND")
+        + " = "
+        + money(line.lineTotalVnd(), "VND");
   }
 
   private static String window(Instant start, Instant end, ZoneId zone) {

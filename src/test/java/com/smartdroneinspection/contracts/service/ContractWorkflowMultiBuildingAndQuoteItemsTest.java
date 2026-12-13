@@ -661,13 +661,13 @@ class ContractWorkflowMultiBuildingAndQuoteItemsTest {
             null,
             List.of(
                 new IssueServiceQuoteRequest.QuoteLineItemInput(
-                    b1Id, "Curtain wall scan", "m²", new BigDecimal("10000"), 1200),
+                    b1Id, "Curtain wall scan", new BigDecimal("10000"), 1200),
                 new IssueServiceQuoteRequest.QuoteLineItemInput(
-                    b2Id, "Roof sheet scan", "m²", new BigDecimal("8750"), 400),
+                    b2Id, "Roof sheet scan", new BigDecimal("8750"), 400),
                 new IssueServiceQuoteRequest.QuoteLineItemInput(
-                    b3Id, "Cooling tower audit", "cụm", new BigDecimal("2500000"), 1),
+                    b3Id, "Cooling tower audit", new BigDecimal("2500000"), 1),
                 new IssueServiceQuoteRequest.QuoteLineItemInput(
-                    null, "Shared mobilization", "gói", new BigDecimal("500000"), 1)));
+                    null, "Shared mobilization", new BigDecimal("500000"), 1)));
 
     ServiceRequestResponse quoted = service.saveQuote(managerId, created.id(), quoteInput);
     assertThat(quoted.currentQuote().perAssetPricing()).isTrue();
@@ -695,7 +695,6 @@ class ContractWorkflowMultiBuildingAndQuoteItemsTest {
                 new BigDecimal("2500000.00"),
                 new BigDecimal("69445.00"),
                 new BigDecimal("2569445.00")));
-    assertThat(quoted.currentQuote().lineItems().getFirst().unitLabel()).isEqualTo("m²");
 
     ServiceRequestResponse accepted =
         service.acceptQuote(
@@ -750,7 +749,7 @@ class ContractWorkflowMultiBuildingAndQuoteItemsTest {
             null,
             List.of(
                 new IssueServiceQuoteRequest.QuoteLineItemInput(
-                    b3Id, "Foreign roof", "m²", new BigDecimal("1000000"), 1)));
+                    b3Id, "Foreign roof", new BigDecimal("1000000"), 1)));
     org.assertj.core.api.Assertions.assertThatThrownBy(
             () -> service.saveQuote(managerId, created.id(), foreignAssetQuote))
         .isInstanceOf(com.smartdroneinspection.shared.exception.BusinessException.class)
@@ -767,7 +766,7 @@ class ContractWorkflowMultiBuildingAndQuoteItemsTest {
             null,
             List.of(
                 new IssueServiceQuoteRequest.QuoteLineItemInput(
-                    b1Id, "Block A roof", "m²", new BigDecimal("2000000"), 1)));
+                    b1Id, "Block A roof", new BigDecimal("2000000"), 1)));
     org.assertj.core.api.Assertions.assertThatThrownBy(
             () -> service.saveQuote(managerId, created.id(), missingSecondBuildingQuote))
         .isInstanceOf(com.smartdroneinspection.shared.exception.BusinessException.class)
@@ -815,13 +814,13 @@ class ContractWorkflowMultiBuildingAndQuoteItemsTest {
             null,
             List.of(
                 new IssueServiceQuoteRequest.QuoteLineItemInput(
-                    b1Id, "Curtain wall scan", "m²", new BigDecimal("10000"), 1200, 4, 1),
+                    b1Id, "Curtain wall scan", new BigDecimal("10000"), 1200, 4, 1),
                 new IssueServiceQuoteRequest.QuoteLineItemInput(
-                    b2Id, "Roof sheet scan", "100m²", new BigDecimal("500000"), 4),
+                    b2Id, "Roof sheet scan", new BigDecimal("500000"), 4),
                 new IssueServiceQuoteRequest.QuoteLineItemInput(
-                    b3Id, "Cooling tower audit", "H", new BigDecimal("100000"), 20),
+                    b3Id, "Cooling tower audit", new BigDecimal("100000"), 20),
                 new IssueServiceQuoteRequest.QuoteLineItemInput(
-                    null, "Shared mobilization", "gói", new BigDecimal("500000"), 1)));
+                    null, "Shared mobilization", new BigDecimal("500000"), 1)));
 
     // Shared fee (assetId == null) is excluded from resolvedInspectionItems().
     assertThat(quoteInput.resolvedInspectionItems())
@@ -1007,11 +1006,11 @@ class ContractWorkflowMultiBuildingAndQuoteItemsTest {
                 null,
                 List.of(
                     new IssueServiceQuoteRequest.QuoteLineItemInput(
-                        b1Id, "Scan A", "cụm", new BigDecimal("1000000"), 1),
+                        b1Id, "Scan A", new BigDecimal("1000000"), 1),
                     new IssueServiceQuoteRequest.QuoteLineItemInput(
-                        b2Id, "Scan B", "cụm", new BigDecimal("2000000"), 1),
+                        b2Id, "Scan B", new BigDecimal("2000000"), 1),
                     new IssueServiceQuoteRequest.QuoteLineItemInput(
-                        b3Id, "Scan C", "cụm", new BigDecimal("3000000"), 1))));
+                        b3Id, "Scan C", new BigDecimal("3000000"), 1))));
 
     when(users.findActiveUser(customerId))
         .thenReturn(

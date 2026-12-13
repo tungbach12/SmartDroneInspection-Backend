@@ -8,16 +8,11 @@ import jakarta.persistence.Table;
 import jakarta.persistence.Version;
 import java.math.BigDecimal;
 import java.time.Instant;
-import java.util.Locale;
-import java.util.Set;
 import java.util.UUID;
 
 @Entity
 @Table(name = "inspection_items")
 public class InspectionItem {
-
-  public static final Set<String> ALLOWED_UNIT_BASES =
-      Set.of("FIXED", "AREA_M2", "AREA_BLOCK_100", "HEIGHT_M");
 
   @Id @GeneratedValue private UUID id;
 
@@ -35,9 +30,6 @@ public class InspectionItem {
 
   @Column(name = "default_unit_price_vnd", precision = 15, scale = 2)
   private BigDecimal defaultUnitPriceVnd;
-
-  @Column(name = "default_unit_basis", nullable = false, length = 32)
-  private String defaultUnitBasis = "FIXED";
 
   @Column(nullable = false)
   private boolean active;
@@ -90,17 +82,7 @@ public class InspectionItem {
       int sortOrder,
       boolean active,
       BigDecimal defaultUnitPriceVnd) {
-    this(categoryId, label, null, sortOrder, active, defaultUnitPriceVnd, "FIXED");
-  }
-
-  public InspectionItem(
-      UUID categoryId,
-      String label,
-      int sortOrder,
-      boolean active,
-      BigDecimal defaultUnitPriceVnd,
-      String defaultUnitBasis) {
-    this(categoryId, label, null, sortOrder, active, defaultUnitPriceVnd, defaultUnitBasis);
+    this(categoryId, label, null, sortOrder, active, defaultUnitPriceVnd);
   }
 
   public InspectionItem(
@@ -110,37 +92,14 @@ public class InspectionItem {
       int sortOrder,
       boolean active,
       BigDecimal defaultUnitPriceVnd) {
-    this(categoryId, label, labelVi, sortOrder, active, defaultUnitPriceVnd, "FIXED");
-  }
-
-  public InspectionItem(
-      UUID categoryId,
-      String label,
-      String labelVi,
-      int sortOrder,
-      boolean active,
-      BigDecimal defaultUnitPriceVnd,
-      String defaultUnitBasis) {
     this.categoryId = categoryId;
     this.label = label.trim();
     this.labelVi = trimToNull(labelVi);
     this.sortOrder = sortOrder;
     this.active = active;
     this.defaultUnitPriceVnd = defaultUnitPriceVnd;
-    this.defaultUnitBasis = normalizeUnitBasis(defaultUnitBasis, true);
     this.createdAt = Instant.now();
     this.updatedAt = this.createdAt;
-  }
-
-  private static String normalizeUnitBasis(String raw, boolean fallbackToFixed) {
-    if (raw == null || raw.isBlank()) {
-      return fallbackToFixed ? "FIXED" : null;
-    }
-    String normalized = raw.trim().toUpperCase(Locale.ROOT);
-    if (!ALLOWED_UNIT_BASES.contains(normalized)) {
-      throw new IllegalArgumentException("Invalid defaultUnitBasis: " + raw);
-    }
-    return normalized;
   }
 
   public UUID getId() {
@@ -167,10 +126,6 @@ public class InspectionItem {
     return defaultUnitPriceVnd;
   }
 
-  public String getDefaultUnitBasis() {
-    return defaultUnitBasis;
-  }
-
   public boolean isActive() {
     return active;
   }
@@ -184,7 +139,7 @@ public class InspectionItem {
   }
 
   public void update(String newLabel, Integer newSortOrder, Boolean newActive) {
-    update(newLabel, this.labelVi, newSortOrder, newActive, null, false, null);
+    update(newLabel, this.labelVi, newSortOrder, newActive, null, false);
   }
 
   public void update(
@@ -199,25 +154,7 @@ public class InspectionItem {
         newSortOrder,
         newActive,
         newDefaultUnitPriceVnd,
-        clearDefaultUnitPrice,
-        null);
-  }
-
-  public void update(
-      String newLabel,
-      Integer newSortOrder,
-      Boolean newActive,
-      BigDecimal newDefaultUnitPriceVnd,
-      boolean clearDefaultUnitPrice,
-      String newDefaultUnitBasis) {
-    update(
-        newLabel,
-        this.labelVi,
-        newSortOrder,
-        newActive,
-        newDefaultUnitPriceVnd,
-        clearDefaultUnitPrice,
-        newDefaultUnitBasis);
+        clearDefaultUnitPrice);
   }
 
   public void update(
@@ -227,24 +164,6 @@ public class InspectionItem {
       Boolean newActive,
       BigDecimal newDefaultUnitPriceVnd,
       boolean clearDefaultUnitPrice) {
-    update(
-        newLabel,
-        newLabelVi,
-        newSortOrder,
-        newActive,
-        newDefaultUnitPriceVnd,
-        clearDefaultUnitPrice,
-        null);
-  }
-
-  public void update(
-      String newLabel,
-      String newLabelVi,
-      Integer newSortOrder,
-      Boolean newActive,
-      BigDecimal newDefaultUnitPriceVnd,
-      boolean clearDefaultUnitPrice,
-      String newDefaultUnitBasis) {
     if (newLabel != null && !newLabel.isBlank()) {
       this.label = newLabel.trim();
     }
@@ -259,10 +178,6 @@ public class InspectionItem {
       this.defaultUnitPriceVnd = null;
     } else if (newDefaultUnitPriceVnd != null) {
       this.defaultUnitPriceVnd = newDefaultUnitPriceVnd;
-    }
-    String normalizedBasis = normalizeUnitBasis(newDefaultUnitBasis, false);
-    if (normalizedBasis != null) {
-      this.defaultUnitBasis = normalizedBasis;
     }
     this.updatedAt = Instant.now();
   }

@@ -4615,7 +4615,6 @@ public class ContractWorkflowService
               quote.getId(),
               item.assetId(),
               item.itemLabel(),
-              item.unitLabel(),
               item.unitPriceVnd(),
               item.resolvedQuantity(),
               i,

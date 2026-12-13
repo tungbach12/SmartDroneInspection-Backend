@@ -177,10 +177,10 @@ class FullDatabaseSchemaMigrationTest {
             "71", "72", "73", "74", "75", "76", "77", "78", "79", "80", "81", "82", "83", "84",
             "85", "86", "87", "88", "89", "90", "91", "92", "93", "94", "95", "96", "97", "98",
             "99", "100", "101", "102", "103", "104", "105", "106", "107", "108", "109", "110",
-            "111");
+            "111", "112");
     assertColumns("platform_operations_settings", "pre_flight_validity_hours");
-    assertColumns(
-        "service_request_quote_items", "asset_id", "unit_label", "min_photos", "min_videos");
+    assertColumns("service_request_quote_items", "asset_id", "min_photos", "min_videos");
+    assertNoColumn("service_request_quote_items", "unit_label");
     assertColumns("inspection_items", "default_min_photos", "default_min_videos");
     assertColumns("inspections", "inspection_item_requirements");
     assertColumns(
@@ -193,7 +193,8 @@ class FullDatabaseSchemaMigrationTest {
     assertColumns("evidence", "inspection_item");
     assertColumns("evidence_upload_sessions", "inspection_item");
     assertColumns("asset_categories", "name_vi", "description_vi");
-    assertColumns("inspection_items", "label_vi", "default_unit_price_vnd", "default_unit_basis");
+    assertColumns("inspection_items", "label_vi", "default_unit_price_vnd");
+    assertNoColumn("inspection_items", "default_unit_basis");
 
     assertColumns(
         "inspector_applications", "citizen_id_front_file_key", "citizen_id_back_file_key");
