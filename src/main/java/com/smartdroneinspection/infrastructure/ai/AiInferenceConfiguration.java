@@ -1,6 +1,7 @@
 package com.smartdroneinspection.infrastructure.ai;
 
 import com.smartdroneinspection.shared.api.DroneSpecVisionPort;
+import com.smartdroneinspection.shared.api.FlightPermitVisionPort;
 import java.net.http.HttpClient;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -50,6 +51,13 @@ class AiInferenceConfiguration {
   DroneSpecVisionPort droneSpecVisionPort(
       RestClient compatibleVisionRestClient, CompatibleVisionProperties properties) {
     return new CompatibleVisionDroneSpecExtractor(
+        compatibleVisionRestClient, properties.apiKey(), properties.model(), new ObjectMapper());
+  }
+
+  @Bean
+  FlightPermitVisionPort flightPermitVisionPort(
+      RestClient compatibleVisionRestClient, CompatibleVisionProperties properties) {
+    return new CompatibleVisionFlightPermitExtractor(
         compatibleVisionRestClient, properties.apiKey(), properties.model(), new ObjectMapper());
   }
 
