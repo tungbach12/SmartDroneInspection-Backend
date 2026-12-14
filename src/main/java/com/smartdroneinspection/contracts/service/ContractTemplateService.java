@@ -61,7 +61,9 @@ public class ContractTemplateService {
     return db
         .sql(
             """
-        SELECT * FROM contract_template_versions WHERE contract_type = :type ORDER BY version_no DESC
+        SELECT * FROM contract_template_versions
+        WHERE contract_type = :type AND deleted_at IS NULL
+        ORDER BY version_no DESC
         """)
         .param("type", type.name())
         .query(TemplateRow.class)
@@ -98,8 +100,34 @@ public class ContractTemplateService {
     requireRole(actorId, Roles.ADMIN);
     TemplateRow row = template(versionId);
     lockTemplateType(RequestType.valueOf(row.contractType()));
-    activate(row.contractType(), versionId);
+    TemplateRow current = template(versionId);
+    activate(current.contractType(), versionId);
     return template(versionId).response();
+  }
+
+  @Transactional
+  public void delete(UUID actorId, UUID versionId) {
+    requireRole(actorId, Roles.ADMIN);
+    TemplateRow row = template(versionId);
+    lockTemplateType(RequestType.valueOf(row.contractType()));
+    TemplateRow current = template(versionId);
+    if (current.active()) {
+      throw problem(
+          HttpStatus.CONFLICT,
+          "CONTRACT_TEMPLATE_ACTIVE",
+          "Activate another version before deleting the active contract template");
+    }
+    db.sql(
+            """
+        UPDATE contract_template_versions
+        SET deleted_at = :deletedAt,
+            deleted_by_user_id = :actorId
+        WHERE id = :id AND deleted_at IS NULL
+        """)
+        .param("deletedAt", OffsetDateTime.now(java.time.ZoneOffset.UTC))
+        .param("actorId", actorId)
+        .param("id", versionId)
+        .update();
   }
 
   public DocumentFile templateFile(UUID actorId, UUID versionId) {
@@ -355,13 +383,14 @@ public class ContractTemplateService {
             "UPDATE contract_template_versions SET active = false WHERE contract_type = :type AND active")
         .param("type", type)
         .update();
-    db.sql("UPDATE contract_template_versions SET active = true WHERE id = :id")
+    db.sql(
+            "UPDATE contract_template_versions SET active = true WHERE id = :id AND deleted_at IS NULL")
         .param("id", id)
         .update();
   }
 
   private TemplateRow template(UUID id) {
-    return db.sql("SELECT * FROM contract_template_versions WHERE id = :id")
+    return db.sql("SELECT * FROM contract_template_versions WHERE id = :id AND deleted_at IS NULL")
         .param("id", id)
         .query(TemplateRow.class)
         .optional()
@@ -374,7 +403,11 @@ public class ContractTemplateService {
   }
 
   private Optional<TemplateRow> activeTemplate(RequestType type) {
-    return db.sql("SELECT * FROM contract_template_versions WHERE contract_type = :type AND active")
+    return db.sql(
+            """
+        SELECT * FROM contract_template_versions
+        WHERE contract_type = :type AND active AND deleted_at IS NULL
+        """)
         .param("type", type.name())
         .query(TemplateRow.class)
         .optional();
