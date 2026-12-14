@@ -83,27 +83,49 @@ class FlightAirspaceMonitorServiceTest {
   }
 
   @Test
-  void onTelemetryFrame_recordsProximity50mAndAppliesCooldownAndEmitsEvent() {
-    BigDecimal lat = new BigDecimal("10.850500");
-    BigDecimal lon = new BigDecimal("106.651900");
-    when(advisor.evaluateTelemetryPoint(lat, lon, 50.0))
-        .thenReturn(
-            new AirspaceZoneAdvisor.AirspaceProximityAssessment(
-                false,
-                true,
-                false,
-                28.5,
-                "VN-NFZ-SGN-TSN-CORE",
-                "Tan Son Nhat Core",
-                "NO_FLY_ZONE",
-                "CAAV"));
+  void onTelemetryFrame_recordsOncePerEntrySuppressesStayAndJitterAndRecordsReentryAfterExit() {
+    BigDecimal insideLat = new BigDecimal("10.850500");
+    BigDecimal insideLon = new BigDecimal("106.651900");
+    BigDecimal outsideLat = new BigDecimal("10.860500");
+    BigDecimal outsideLon = new BigDecimal("106.661900");
+
+    var insideBreach =
+        new AirspaceZoneAdvisor.AirspaceProximityAssessment(
+            true,
+            true,
+            false,
+            0.0,
+            "VN-NFZ-SGN-TSN-CORE",
+            "Tan Son Nhat Core",
+            "NO_FLY_ZONE",
+            "CAAV");
+    var outsideClear =
+        new AirspaceZoneAdvisor.AirspaceProximityAssessment(
+            false, false, false, 500.0, null, null, null, null);
+    when(advisor.evaluateTelemetryPoint(insideLat, insideLon, 50.0)).thenReturn(insideBreach);
+    when(advisor.evaluateTelemetryPoint(outsideLat, outsideLon, 50.0)).thenReturn(outsideClear);
 
     Instant t0 = Instant.parse("2026-12-06T10:00:00Z");
-    service.onTelemetryFrame(inspectionId, sessionId, lat, lon, 25.0, t0);
-    // Within 15s cooldown -> ignored
-    service.onTelemetryFrame(inspectionId, sessionId, lat, lon, 26.0, t0.plusSeconds(5));
-    // Past 15s cooldown -> recorded again
-    service.onTelemetryFrame(inspectionId, sessionId, lat, lon, 27.0, t0.plusSeconds(16));
+    // Entry #1 -> recorded
+    service.onTelemetryFrame(inspectionId, sessionId, insideLat, insideLon, 25.0, t0);
+    // Staying continuously inside for > 10 minutes -> must NOT record 42 times
+    for (int sec = 15; sec <= 630; sec += 15) {
+      service.onTelemetryFrame(
+          inspectionId, sessionId, insideLat, insideLon, 25.0, t0.plusSeconds(sec));
+    }
+    // Brief GPS jitter outside (2s) and back inside within 15s cooldown -> absorbed, no duplicate
+    service.onTelemetryFrame(
+        inspectionId, sessionId, outsideLat, outsideLon, 25.0, t0.plusSeconds(632));
+    service.onTelemetryFrame(
+        inspectionId, sessionId, insideLat, insideLon, 25.0, t0.plusSeconds(635));
+    service.onTelemetryFrame(
+        inspectionId, sessionId, insideLat, insideLon, 25.0, t0.plusSeconds(660));
+
+    // Genuine exit (> 15s outside) then later re-entry -> records Entry #2
+    service.onTelemetryFrame(
+        inspectionId, sessionId, outsideLat, outsideLon, 25.0, t0.plusSeconds(665));
+    service.onTelemetryFrame(
+        inspectionId, sessionId, insideLat, insideLon, 25.0, t0.plusSeconds(685));
 
     verify(violations, times(2)).saveAndFlush(any(FlightAirspaceViolation.class));
     verify(audit, times(2))
@@ -112,9 +134,61 @@ class FlightAirspaceMonitorServiceTest {
             eq("FIELD_SESSION"),
             eq(sessionId),
             eq("AIRSPACE_GEOFENCE_ALERT"),
-            eq("WARNING"),
+            eq("BREACH"),
             any());
     verify(eventPublisher, times(2)).publishEvent(any(AirspaceProximityAlertEvent.class));
+  }
+
+  @Test
+  void evaluateImportedFlightTrace_suppressesContinuousStayAndDowngradeNoise() {
+    BigDecimal bufferLat = new BigDecimal("10.819200");
+    BigDecimal bufferLon = new BigDecimal("106.651900");
+    BigDecimal coreLat = new BigDecimal("10.818800");
+    BigDecimal coreLon = new BigDecimal("106.651900");
+
+    when(advisor.evaluateTelemetryPoint(bufferLat, bufferLon, 50.0))
+        .thenReturn(
+            new AirspaceZoneAdvisor.AirspaceProximityAssessment(
+                false,
+                true,
+                false,
+                20.0,
+                "VN-NFZ-SGN-TSN-CORE",
+                "Tan Son Nhat Core",
+                "NO_FLY_ZONE",
+                "CAAV"));
+    when(advisor.evaluateTelemetryPoint(coreLat, coreLon, 50.0))
+        .thenReturn(
+            new AirspaceZoneAdvisor.AirspaceProximityAssessment(
+                true,
+                true,
+                false,
+                0.0,
+                "VN-NFZ-SGN-TSN-CORE",
+                "Tan Son Nhat Core",
+                "NO_FLY_ZONE",
+                "CAAV"));
+
+    Instant t0 = Instant.parse("2026-12-06T10:00:00Z");
+    List<SmartDroneHubPort.FlightTracePoint> trace =
+        List.of(
+            new SmartDroneHubPort.FlightTracePoint(
+                10.819200, 106.651900, 30.0, 2.0, 90.0, 80, "AUTO", 1, t0),
+            new SmartDroneHubPort.FlightTracePoint(
+                10.818800, 106.651900, 30.0, 2.0, 90.0, 79, "AUTO", 2, t0.plusSeconds(20)),
+            new SmartDroneHubPort.FlightTracePoint(
+                10.818800, 106.651900, 30.0, 0.0, 90.0, 78, "LOITER", 3, t0.plusSeconds(120)),
+            new SmartDroneHubPort.FlightTracePoint(
+                10.818800, 106.651900, 30.0, 0.0, 90.0, 77, "LOITER", 4, t0.plusSeconds(300)),
+            new SmartDroneHubPort.FlightTracePoint(
+                10.819200, 106.651900, 30.0, 2.0, 270.0, 76, "AUTO", 5, t0.plusSeconds(320)));
+
+    var results =
+        service.evaluateImportedFlightTrace(inspectionId, sessionId, UUID.randomUUID(), trace);
+
+    assertThat(results)
+        .extracting(r -> r.violationSeverity())
+        .containsExactly("PROXIMITY_50M", "NO_FLY_BREACH");
   }
 
   @Test

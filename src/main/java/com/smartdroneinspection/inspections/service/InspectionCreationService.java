@@ -3,10 +3,12 @@ package com.smartdroneinspection.inspections.service;
 import com.smartdroneinspection.assets.domain.Asset;
 import com.smartdroneinspection.assets.domain.AssetDocument;
 import com.smartdroneinspection.assets.domain.Drone;
+import com.smartdroneinspection.assets.domain.InspectionItem;
 import com.smartdroneinspection.assets.domain.enums.AssetStatus;
 import com.smartdroneinspection.assets.domain.enums.DroneServiceability;
 import com.smartdroneinspection.assets.repository.AssetRepository;
 import com.smartdroneinspection.assets.repository.DroneRepository;
+import com.smartdroneinspection.assets.repository.InspectionItemRepository;
 import com.smartdroneinspection.inspections.api.dto.request.CreateInspectionRequest;
 import com.smartdroneinspection.inspections.api.dto.request.CreateReinspectionRequest;
 import com.smartdroneinspection.inspections.api.dto.response.InspectionResponse;
@@ -34,6 +36,7 @@ import com.smartdroneinspection.inspections.repository.InspectionReportRepositor
 import com.smartdroneinspection.inspections.repository.InspectionRepository;
 import com.smartdroneinspection.inspections.repository.InspectorRatingRepository;
 import com.smartdroneinspection.inspections.repository.InspectorReliabilityEventRepository;
+import com.smartdroneinspection.inspections.spi.InspectionItemRequirement;
 import com.smartdroneinspection.shared.api.InspectionContractSyncPort;
 import com.smartdroneinspection.shared.api.InspectionReassignCandidatePort;
 import com.smartdroneinspection.shared.auth.Roles;
@@ -72,11 +75,17 @@ public class InspectionCreationService {
   private final UserAccess userAccess;
   private final Optional<EvidenceObjectStore> objectStore;
   private com.smartdroneinspection.inspections.repository.EvidenceRepository quotaEvidence;
+  private InspectionItemRepository catalogItems;
 
   @Autowired
   void setQuotaEvidence(
       com.smartdroneinspection.inspections.repository.EvidenceRepository repository) {
     quotaEvidence = repository;
+  }
+
+  @Autowired
+  void setCatalogItems(InspectionItemRepository repository) {
+    catalogItems = repository;
   }
 
   private final ApplicationEventPublisher eventPublisher;
@@ -339,6 +348,7 @@ public class InspectionCreationService {
             request.plannedEndAt());
     inspection.markCustomerOwned(actorId);
     inspection.markPendingAcceptance();
+    applyCatalogItemRequirements(inspection, asset);
 
     Inspection saved = inspections.saveAndFlush(inspection);
 
@@ -557,6 +567,46 @@ public class InspectionCreationService {
     Inspection inspection = findAuthorizedInspection(actorId, inspectionId);
     Asset asset = findAssetForResponse(inspection.getAssetId());
     return toResponse(inspection, asset);
+  }
+
+  private void applyCatalogItemRequirements(Inspection inspection, Asset asset) {
+    List<String> assetItems = asset.getInspectionItems();
+    if (assetItems.isEmpty() || catalogItems == null) {
+      return;
+    }
+    List<InspectionItem> templates =
+        catalogItems.findAllByOrderByCategoryIdAscSortOrderAscCreatedAtAsc();
+    if (templates.isEmpty()) {
+      return;
+    }
+    List<InspectionItemRequirement> requirements = new ArrayList<>();
+    boolean hasNonZeroQuota = false;
+    for (String itemLabel : assetItems) {
+      String normalized = itemLabel == null ? "" : itemLabel.trim();
+      if (normalized.isEmpty()) {
+        continue;
+      }
+      InspectionItem matched =
+          templates.stream()
+              .filter(InspectionItem::isActive)
+              .filter(
+                  t ->
+                      normalized.equalsIgnoreCase(t.getLabel() == null ? "" : t.getLabel().trim())
+                          || normalized.equalsIgnoreCase(
+                              t.getLabelVi() == null ? "" : t.getLabelVi().trim()))
+              .findFirst()
+              .orElse(null);
+      int minPhotos = matched != null ? matched.getDefaultMinPhotos() : 0;
+      int minVideos = matched != null ? matched.getDefaultMinVideos() : 0;
+      if (minPhotos > 0 || minVideos > 0) {
+        hasNonZeroQuota = true;
+      }
+      requirements.add(new InspectionItemRequirement(normalized, minPhotos, minVideos));
+    }
+    if (hasNonZeroQuota) {
+      inspection.setInspectionItems(assetItems);
+      inspection.setInspectionItemRequirements(requirements);
+    }
   }
 
   private Asset findAssetForResponse(UUID assetId) {

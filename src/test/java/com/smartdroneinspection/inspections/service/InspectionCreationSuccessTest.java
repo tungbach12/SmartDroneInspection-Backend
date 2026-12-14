@@ -7,10 +7,13 @@ import static org.mockito.Mockito.when;
 
 import com.smartdroneinspection.assets.domain.Asset;
 import com.smartdroneinspection.assets.domain.Drone;
+import com.smartdroneinspection.assets.domain.InspectionItem;
 import com.smartdroneinspection.assets.repository.AssetRepository;
 import com.smartdroneinspection.assets.repository.DroneRepository;
+import com.smartdroneinspection.assets.repository.InspectionItemRepository;
 import com.smartdroneinspection.inspections.api.dto.request.CreateInspectionRequest;
 import com.smartdroneinspection.inspections.domain.Inspection;
+import com.smartdroneinspection.inspections.repository.EvidenceRepository;
 import com.smartdroneinspection.inspections.repository.InspectionRepository;
 import com.smartdroneinspection.shared.auth.Roles;
 import com.smartdroneinspection.users.UserAccess;
@@ -102,6 +105,53 @@ class InspectionCreationSuccessTest {
 
     assertThat(response.id()).isEqualTo(INSPECTION_ID);
     assertThat(response.assetName()).isEqualTo("Bridge");
+  }
+
+  @Test
+  void createAppliesCatalogMediaQuotasForMatchingAssetItems() {
+    Instant plannedStart = Instant.now().plus(10, ChronoUnit.DAYS);
+    Instant plannedEnd = plannedStart.plus(2, ChronoUnit.HOURS);
+    Asset asset = asset();
+    asset.setInspectionItems(java.util.List.of("Bridge Abutments & Piers", "Custom Check"));
+    Drone drone = drone(plannedStart);
+    InspectionItemRepository catalogItems = mock(InspectionItemRepository.class);
+    EvidenceRepository evidenceRepo = mock(EvidenceRepository.class);
+    InspectionItem bridgeItem =
+        new InspectionItem(UUID.randomUUID(), "Bridge Abutments & Piers", 1, true);
+    bridgeItem.updateMediaDefaults(4, 1);
+    when(catalogItems.findAllByOrderByCategoryIdAscSortOrderAscCreatedAtAsc())
+        .thenReturn(java.util.List.of(bridgeItem));
+    when(evidenceRepo.findByInspectionIdAndIsDeletedFalseOrderByCreatedAtAsc(INSPECTION_ID))
+        .thenReturn(java.util.List.of());
+    service.setCatalogItems(catalogItems);
+    service.setQuotaEvidence(evidenceRepo);
+
+    when(assets.findByIdAndOwnerCustomerId(ASSET_ID, CUSTOMER_ID)).thenReturn(Optional.of(asset));
+    when(userAccess.findActiveUser(INSPECTOR_ID)).thenReturn(Optional.of(inspector(plannedStart)));
+    when(drones.findWithLockByIdAndOwnerCustomerId(DRONE_ID, CUSTOMER_ID))
+        .thenReturn(Optional.of(drone));
+    when(inspections.hasScheduleConflictByOwner(
+            CUSTOMER_ID, INSPECTOR_ID, DRONE_ID, plannedStart, plannedEnd))
+        .thenReturn(false);
+    when(inspections.saveAndFlush(any(Inspection.class)))
+        .thenAnswer(
+            invocation -> {
+              Inspection saved = invocation.getArgument(0);
+              ReflectionTestUtils.setField(saved, "id", INSPECTION_ID);
+              return saved;
+            });
+
+    var response =
+        service.create(
+            CUSTOMER_ID,
+            new CreateInspectionRequest(
+                ASSET_ID, INSPECTOR_ID, DRONE_ID, plannedStart, plannedEnd));
+
+    assertThat(response.itemEvidenceProgress()).hasSize(2);
+    assertThat(response.itemEvidenceProgress().get(0).minPhotos()).isEqualTo(4);
+    assertThat(response.itemEvidenceProgress().get(0).minVideos()).isEqualTo(1);
+    assertThat(response.itemEvidenceProgress().get(1).minPhotos()).isZero();
+    assertThat(response.itemEvidenceProgress().get(1).minVideos()).isZero();
   }
 
   private Asset asset() {

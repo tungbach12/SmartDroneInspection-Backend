@@ -46,6 +46,8 @@ public class FlightAirspaceMonitorService implements TelemetryFrameObserver {
   public static final double PROXIMITY_BUFFER_METERS = 50.0;
   private static final Duration ALERT_COOLDOWN = Duration.ofSeconds(15);
 
+  private record ActiveZoneState(String zoneCode, String severity) {}
+
   private final AirspaceZoneAdvisor airspaceAdvisor;
   private final FlightAirspaceViolationRepository violationRepository;
   private final InspectionRepository inspections;
@@ -54,6 +56,8 @@ public class FlightAirspaceMonitorService implements TelemetryFrameObserver {
   private final PlatformAuditPort auditPort;
   private final ApplicationEventPublisher eventPublisher;
   private final ConcurrentHashMap<String, Instant> cooldownByKey = new ConcurrentHashMap<>();
+  private final ConcurrentHashMap<String, ActiveZoneState> activeStateByScope =
+      new ConcurrentHashMap<>();
   private FieldSessionFlightRepository flights;
   private PlatformOperationsPolicyPort operationsPolicy;
 
@@ -101,8 +105,7 @@ public class FlightAirspaceMonitorService implements TelemetryFrameObserver {
         telemetry.lastUpdateAt() != null ? telemetry.lastUpdateAt() : Instant.now();
 
     AirspaceZoneAdvisor.AirspaceProximityAssessment assessment = null;
-    if (telemetry.latitude() != null
-        && telemetry.longitude() != null
+    if (hasValidGps(telemetry.latitude(), telemetry.longitude())
         && airspaceAdvisor != null
         && slot.sessionId() != null) {
       assessment =
@@ -118,9 +121,9 @@ public class FlightAirspaceMonitorService implements TelemetryFrameObserver {
           "LIVE_TELEMETRY",
           observedAt,
           assessment,
-          cooldownByKey);
-    } else if (telemetry.latitude() != null
-        && telemetry.longitude() != null
+          cooldownByKey,
+          activeStateByScope);
+    } else if (hasValidGps(telemetry.latitude(), telemetry.longitude())
         && airspaceAdvisor != null) {
       assessment =
           airspaceAdvisor.evaluateTelemetryPoint(
@@ -181,7 +184,8 @@ public class FlightAirspaceMonitorService implements TelemetryFrameObserver {
         altitudeMeters,
         "LIVE_TELEMETRY",
         timestamp,
-        cooldownByKey);
+        cooldownByKey,
+        activeStateByScope);
   }
 
   @Transactional
@@ -199,6 +203,7 @@ public class FlightAirspaceMonitorService implements TelemetryFrameObserver {
     }
     List<FlightAirspaceViolationResponse> recorded = new ArrayList<>();
     Map<String, Instant> batchCooldown = new HashMap<>();
+    Map<String, ActiveZoneState> batchState = new HashMap<>();
     for (int i = 0; i < trace.size(); i++) {
       SmartDroneHubPort.FlightTracePoint point = trace.get(i);
       Instant pointTime =
@@ -213,7 +218,8 @@ public class FlightAirspaceMonitorService implements TelemetryFrameObserver {
               point.altitudeMeters(),
               "IMPORTED_LOG",
               pointTime,
-              batchCooldown);
+              batchCooldown,
+              batchState);
       if (saved != null) {
         recorded.add(saved);
       }
@@ -258,8 +264,9 @@ public class FlightAirspaceMonitorService implements TelemetryFrameObserver {
       Double altitudeMeters,
       String detectionSource,
       Instant observedAt,
-      Map<String, Instant> throttleMap) {
-    if (airspaceAdvisor == null) {
+      Map<String, Instant> throttleMap,
+      Map<String, ActiveZoneState> activeStateMap) {
+    if (airspaceAdvisor == null || !hasValidGps(latitude, longitude)) {
       return null;
     }
     AirspaceZoneAdvisor.AirspaceProximityAssessment assessment =
@@ -274,7 +281,8 @@ public class FlightAirspaceMonitorService implements TelemetryFrameObserver {
         detectionSource,
         observedAt,
         assessment,
-        throttleMap);
+        throttleMap,
+        activeStateMap);
   }
 
   private FlightAirspaceViolationResponse recordAssessmentIfNeeded(
@@ -287,15 +295,37 @@ public class FlightAirspaceMonitorService implements TelemetryFrameObserver {
       String detectionSource,
       Instant observedAt,
       AirspaceZoneAdvisor.AirspaceProximityAssessment assessment,
-      Map<String, Instant> throttleMap) {
+      Map<String, Instant> throttleMap,
+      Map<String, ActiveZoneState> activeStateMap) {
+    String scopeKey = scopeKey(fieldSessionId, flightId);
     String severity = resolveSeverity(assessment);
     if (severity == null || assessment.zoneCode() == null) {
+      activeStateMap.remove(scopeKey);
       return null;
     }
 
-    String cooldownKey = fieldSessionId + ":" + assessment.zoneCode() + ":" + severity;
+    ActiveZoneState nextState = new ActiveZoneState(assessment.zoneCode(), severity);
+    ActiveZoneState prevState = activeStateMap.get(scopeKey);
+    String cooldownKey = scopeKey + ":" + assessment.zoneCode() + ":" + severity;
+
+    if (nextState.equals(prevState)) {
+      throttleMap.put(cooldownKey, observedAt);
+      return null;
+    }
+
+    if (prevState != null
+        && prevState.zoneCode().equals(assessment.zoneCode())
+        && "NO_FLY_BREACH".equals(prevState.severity())
+        && "PROXIMITY_50M".equals(severity)) {
+      activeStateMap.put(scopeKey, nextState);
+      throttleMap.put(cooldownKey, observedAt);
+      return null;
+    }
+
     Instant prev = throttleMap.get(cooldownKey);
     if (prev != null && prev.plus(ALERT_COOLDOWN).isAfter(observedAt)) {
+      activeStateMap.put(scopeKey, nextState);
+      throttleMap.put(cooldownKey, observedAt);
       return null;
     }
 
@@ -306,7 +336,11 @@ public class FlightAirspaceMonitorService implements TelemetryFrameObserver {
       return null;
     }
 
+    activeStateMap.put(scopeKey, nextState);
     throttleMap.put(cooldownKey, observedAt);
+    if ("NO_FLY_BREACH".equals(severity)) {
+      throttleMap.put(scopeKey + ":" + assessment.zoneCode() + ":PROXIMITY_50M", observedAt);
+    }
     BigDecimal distanceDecimal =
         assessment.distanceToNearestNoFlyMeters() != null
             ? BigDecimal.valueOf(assessment.distanceToNearestNoFlyMeters())
@@ -377,6 +411,16 @@ public class FlightAirspaceMonitorService implements TelemetryFrameObserver {
     }
 
     return FlightAirspaceViolationResponse.from(saved);
+  }
+
+  private static String scopeKey(UUID fieldSessionId, UUID flightId) {
+    return flightId != null ? fieldSessionId + ":" + flightId : fieldSessionId.toString();
+  }
+
+  private static boolean hasValidGps(BigDecimal latitude, BigDecimal longitude) {
+    return latitude != null
+        && longitude != null
+        && !(latitude.abs().doubleValue() < 1e-6 && longitude.abs().doubleValue() < 1e-6);
   }
 
   private static String resolveSeverity(

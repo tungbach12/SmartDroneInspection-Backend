@@ -3,6 +3,7 @@ package com.smartdroneinspection.inspections;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -21,6 +22,7 @@ import com.smartdroneinspection.users.domain.User;
 import com.smartdroneinspection.users.domain.enums.UserRole;
 import com.smartdroneinspection.users.domain.enums.UserStatus;
 import com.smartdroneinspection.users.repository.UserRepository;
+import jakarta.persistence.EntityManager;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -55,6 +57,7 @@ class InspectionFieldSessionApiIntegrationTest {
   @Autowired AssetCategoryRepository categories;
   @Autowired DroneRepository drones;
   @Autowired JdbcTemplate jdbcTemplate;
+  @Autowired EntityManager entityManager;
 
   MockMvc mockMvc;
   UUID ownerCustomerId;
@@ -406,6 +409,42 @@ class InspectionFieldSessionApiIntegrationTest {
         .andExpect(status().isNotFound());
 
     assertThat(sessionCount()).isZero();
+  }
+
+  @Test
+  void deleteFlightSucceedsWhenSessionEagerlyLoadedFlightsFromPersistence() throws Exception {
+    UUID sessionId = startSession();
+    String createdBody =
+        mockMvc
+            .perform(
+                post("/api/v1/inspections/{i}/field-sessions/{s}/flights", inspectionId, sessionId)
+                    .with(inspector())
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(json(Map.of("flightLabel", "Flight 2"))))
+            .andExpect(status().isCreated())
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+    UUID flightId =
+        UUID.fromString(new ObjectMapper().readTree(createdBody).at("/data/id").asText());
+
+    entityManager.flush();
+    entityManager.clear();
+
+    mockMvc
+        .perform(
+            delete(
+                    "/api/v1/inspections/{i}/field-sessions/{s}/flights/{f}",
+                    inspectionId,
+                    sessionId,
+                    flightId)
+                .with(inspector()))
+        .andExpect(status().isNoContent());
+
+    Long remainingCount =
+        jdbcTemplate.queryForObject(
+            "SELECT count(*) FROM field_session_flights WHERE id = ?", Long.class, flightId);
+    assertThat(remainingCount).isZero();
   }
 
   @Test

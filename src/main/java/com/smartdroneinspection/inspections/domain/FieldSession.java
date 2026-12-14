@@ -335,6 +335,17 @@ public class FieldSession {
     this.updatedAt = Instant.now();
   }
 
+  public void removeFlight(UUID flightId) {
+    if (flights != null && flightId != null) {
+      flights.removeIf(candidate -> candidate != null && flightId.equals(candidate.getId()));
+    }
+    if (transientFlightReport != null
+        && flightId != null
+        && flightId.equals(transientFlightReport.getId())) {
+      this.transientFlightReport = null;
+    }
+  }
+
   public void syncFlightReportFrom(FieldSessionFlight flight) {
     if (flight == null || !flight.hasPersistedReport()) {
       clearFlightReport();
