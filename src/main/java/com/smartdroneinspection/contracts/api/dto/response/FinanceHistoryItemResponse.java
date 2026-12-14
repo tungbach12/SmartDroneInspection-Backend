@@ -28,13 +28,7 @@ public record FinanceHistoryItemResponse(
       String assetName,
       UUID inspectorId,
       String inspectorName) {
-    BigDecimal resolvedAmount = occurrence.getPaymentAmount();
-    if (resolvedAmount == null || resolvedAmount.signum() <= 0) {
-      resolvedAmount =
-          occurrence.getBalanceAmount() != null && occurrence.getBalanceAmount().signum() > 0
-              ? occurrence.getBalanceAmount()
-              : occurrence.getTotalPrice();
-    }
+    BigDecimal resolvedAmount = occurrence.getRemainingBalanceDue();
     return new FinanceHistoryItemResponse(
         occurrence.getId(),
         occurrence.getRequestId(),
@@ -59,6 +53,9 @@ public record FinanceHistoryItemResponse(
       String assetName,
       UUID customerId,
       String customerName) {
+    var payout = occurrence.getPayout();
+    boolean settled =
+        occurrence.getPayoutStatus() == ServiceRequestOccurrence.OccurrencePayoutStatus.PAID;
     return new FinanceHistoryItemResponse(
         occurrence.getId(),
         occurrence.getRequestId(),
@@ -69,10 +66,16 @@ public record FinanceHistoryItemResponse(
         customerId,
         customerName,
         occurrence.getCurrency(),
-        occurrence.getFinalPayoutAmount(),
-        occurrence.getPayoutStatus().name(),
-        occurrence.getPaymentMethod(),
-        occurrence.getPayoutReference(),
-        occurrence.getPayoutRecordedAt());
+        settled ? occurrence.getFinalPayoutAmount() : occurrence.getPayoutAdvanceAmount(),
+        settled ? "PAID" : "ADVANCED",
+        occurrence.getPayoutAdvanceAmount().signum() > 0
+            ? "MANUAL_WIRE"
+            : occurrence.getPaymentMethod(),
+        occurrence.getPayoutReference() != null
+            ? occurrence.getPayoutReference()
+            : payout == null ? null : payout.getAdvanceReference(),
+        occurrence.getPayoutRecordedAt() != null
+            ? occurrence.getPayoutRecordedAt()
+            : payout == null ? null : payout.getAdvanceRecordedAt());
   }
 }

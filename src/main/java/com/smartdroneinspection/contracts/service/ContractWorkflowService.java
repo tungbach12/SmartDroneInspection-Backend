@@ -14,6 +14,7 @@ import com.smartdroneinspection.contracts.api.dto.request.EvaluatePartnerCandida
 import com.smartdroneinspection.contracts.api.dto.request.InitiateOccurrenceRefundRequest;
 import com.smartdroneinspection.contracts.api.dto.request.IssueServiceQuoteRequest;
 import com.smartdroneinspection.contracts.api.dto.request.ReconcileRefundAllocationRequest;
+import com.smartdroneinspection.contracts.api.dto.request.RecordInspectorPayoutAdvanceRequest;
 import com.smartdroneinspection.contracts.api.dto.request.RecordInspectorReceivableRecoveryRequest;
 import com.smartdroneinspection.contracts.api.dto.request.RecordOccurrencePayoutRequest;
 import com.smartdroneinspection.contracts.api.dto.response.ContractDepositHistoryItemResponse;
@@ -395,7 +396,7 @@ public class ContractWorkflowService
         partners,
         assignment,
         objectStore,
-        new InspectionFinanceSettingsService(null, users),
+        new InspectionFinanceSettingsService(null, users, new PaymentDueProperties()),
         Optional.empty(),
         new DisabledSepayGatewayDummy(),
         new DisabledVnPayGatewayDummy(),
@@ -518,7 +519,7 @@ public class ContractWorkflowService
                   : "Every " + input.recurrenceInterval() + "-month inspection";
       String descriptionPrefix =
           selectedAssets.size() > 1 ? selectedAssets.size() + " buildings" : asset.getName();
-      description = descriptionPrefix + " · " + cadence;
+      description = descriptionPrefix + " Â· " + cadence;
     }
 
     ServiceRequest request;
@@ -1757,7 +1758,12 @@ public class ContractWorkflowService
 
     try {
       occurrence.acceptReport(versionId, customer.id());
-      occurrence.startPaymentDueWindow(paymentDueProperties.dueWindow());
+      int dueDays =
+          Optional.ofNullable(financeSettingsService)
+              .flatMap(InspectionFinanceSettingsService::findCurrentSettings)
+              .map(InspectionFinanceSettings::getPaymentDueDays)
+              .orElseGet(paymentDueProperties::defaultPaymentDueDays);
+      occurrence.startPaymentDueWindow(Duration.ofDays(dueDays));
     } catch (IllegalStateException ex) {
       throw failure(HttpStatus.CONFLICT, "REPORT_ACCEPTANCE_INVALID", ex.getMessage());
     }
@@ -1799,6 +1805,12 @@ public class ContractWorkflowService
     if (!alreadyPaid && occurrence.getPaymentStatus() != OccurrencePaymentStatus.PAYMENT_DUE) {
       throw failure(
           HttpStatus.CONFLICT, "PAYMENT_NOT_DUE", "Payment must be due before confirmation");
+    }
+    if (occurrence.hasActivePaymentOrder("SEPAY") || occurrence.hasActivePaymentOrder("VNPAY")) {
+      throw failure(
+          HttpStatus.CONFLICT,
+          "PAYMENT_ORDER_ALREADY_OPEN",
+          "Reset the active online payment order before confirming a manual transfer");
     }
     java.math.BigDecimal expectedDue = occurrence.getRemainingBalanceDue();
     if (expectedDue != null && input.amount().compareTo(expectedDue) != 0) {
@@ -1940,7 +1952,10 @@ public class ContractWorkflowService
         occurrence.getId(),
         "PAYMENT_SETTLED",
         "PAID",
-        "method=" + occurrence.getPaymentMethod() + ",amount=" + occurrence.getTotalPrice());
+        "method="
+            + occurrence.getPaymentMethod()
+            + ",amount="
+            + occurrence.getRemainingBalanceDue());
     if (events == null) {
       return;
     }
@@ -1951,7 +1966,7 @@ public class ContractWorkflowService
             occurrence.getInspectionId(),
             occurrence.getInspectorId(),
             occurrence.getPaymentReference(),
-            occurrence.getTotalPrice(),
+            occurrence.getRemainingBalanceDue(),
             occurrence.getPaymentMethod(),
             occurrence.getPaymentConfirmedAt() != null
                 ? occurrence.getPaymentConfirmedAt()
@@ -2239,6 +2254,62 @@ public class ContractWorkflowService
     return toResponse(request);
   }
 
+  /**
+   * Record an already completed platform-funded transfer, without settling the Customer invoice.
+   */
+  @Transactional
+  public OccurrenceFinanceResponse recordOccurrencePayoutAdvance(
+      UUID actorId, UUID requestId, UUID occurrenceId, RecordInspectorPayoutAdvanceRequest input) {
+    UserAccess.ActiveUser manager = requireActor(actorId, Mf2ActorPolicy.ActorKind.MANAGER);
+    ServiceRequest request = requireRequestForManagerLocked(manager, requestId);
+    requireAssignedManager(request, manager);
+    ServiceRequestOccurrence occurrence =
+        occurrences
+            .findWithLockById(occurrenceId)
+            .filter(value -> requestId.equals(value.getRequestId()))
+            .orElseThrow(
+                () ->
+                    failure(HttpStatus.NOT_FOUND, "OCCURRENCE_NOT_FOUND", "Occurrence not found"));
+    if (occurrence.getPayout() == null || occurrence.getInspectorId() == null) {
+      throw failure(
+          HttpStatus.CONFLICT,
+          "INSPECTOR_ADVANCE_UNAVAILABLE",
+          "Inspector payout is not available");
+    }
+    UserAccess.PayoutBankDetails bank =
+        users.findInspectorPayoutBankDetails(occurrence.getInspectorId()).orElse(null);
+    if (bank == null || !bank.isComplete()) {
+      throw failure(
+          HttpStatus.CONFLICT,
+          "INSPECTOR_PAYOUT_BANK_INFO_REQUIRED",
+          "Inspector must enter payout bank account details");
+    }
+    String reference = input.payoutReference().trim();
+    if (occurrences.existsPayoutAdvanceReference(reference)
+        || occurrences.existsOtherByPayoutReferenceIgnoreCase(occurrenceId, reference)) {
+      throw failure(
+          HttpStatus.CONFLICT,
+          "PAYOUT_REFERENCE_DUPLICATE",
+          "External payout reference is already used");
+    }
+    try {
+      occurrence.recordPayoutAdvance(input.amount(), reference, input.reason(), manager.id());
+    } catch (IllegalStateException ex) {
+      throw failure(HttpStatus.CONFLICT, "INSPECTOR_ADVANCE_UNAVAILABLE", ex.getMessage());
+    } catch (IllegalArgumentException ex) {
+      throw failure(HttpStatus.BAD_REQUEST, "INSPECTOR_ADVANCE_INVALID", ex.getMessage());
+    }
+    occurrences.saveAndFlush(occurrence);
+    recordFinanceAudit(
+        manager.id(),
+        "SERVICE_OCCURRENCE",
+        occurrenceId,
+        "PAYOUT_ADVANCED",
+        "RECORDED",
+        "amount=" + input.amount() + ",ref=" + reference);
+    return OccurrenceFinanceResponse.forManager(occurrence, requireReceivables(), bank);
+  }
+
   /** Manager manually records external bank transfer payout to the assigned Inspector. */
   @Transactional
   public ServiceRequestResponse recordOccurrencePayout(
@@ -2252,6 +2323,10 @@ public class ContractWorkflowService
             .orElseThrow(
                 () ->
                     failure(HttpStatus.NOT_FOUND, "OCCURRENCE_NOT_FOUND", "Occurrence not found"));
+    if (occurrence.getPayout() == null) {
+      throw failure(
+          HttpStatus.CONFLICT, "INSPECTOR_PAYOUT_UNAVAILABLE", "Inspector payout is not available");
+    }
     if (occurrence.isPayoutHeldForRefund()) {
       throw failure(
           HttpStatus.CONFLICT,
@@ -2280,8 +2355,9 @@ public class ContractWorkflowService
     String normalizedPayoutRef =
         input.payoutReference() == null ? "" : input.payoutReference().trim();
     if (!normalizedPayoutRef.isEmpty()
-        && occurrences.existsOtherByPayoutReferenceIgnoreCase(
-            occurrence.getId(), normalizedPayoutRef)) {
+        && (occurrences.existsOtherByPayoutReferenceIgnoreCase(
+                occurrence.getId(), normalizedPayoutRef)
+            || occurrences.existsPayoutAdvanceReference(normalizedPayoutRef))) {
       throw failure(
           HttpStatus.CONFLICT,
           "PAYOUT_REFERENCE_DUPLICATE",
@@ -2302,7 +2378,7 @@ public class ContractWorkflowService
               occurrence.getInspectorId(),
               request.getAssignedManagerId(),
               input.payoutReference(),
-              occurrence.getRemainingInspectorNetPayout(),
+              occurrence.getInspectorPayoutTransferDue(),
               "MANUAL_WIRE",
               false,
               Instant.now()));
@@ -2313,7 +2389,7 @@ public class ContractWorkflowService
         occurrence.getId(),
         "PAYOUT_SETTLED",
         "PAID",
-        "amount=" + occurrence.getRemainingInspectorNetPayout() + ",ref=" + normalizedPayoutRef);
+        "amount=" + occurrence.getInspectorPayoutTransferDue() + ",ref=" + normalizedPayoutRef);
     return toResponse(request);
   }
 
@@ -2691,7 +2767,7 @@ public class ContractWorkflowService
     List<ServiceRequestOccurrence> allRecords =
         payoutsScope
             ? occurrences.findAllPayoutTrackableForManager()
-            : occurrences.findAllPaidForManager();
+            : occurrences.findAllCollectedOrDisbursedForManager();
 
     var pageable = org.springframework.data.domain.PageRequest.of(page, size);
     var pageResult =
@@ -4075,11 +4151,22 @@ public class ContractWorkflowService
             .orElseThrow(
                 () ->
                     failure(HttpStatus.NOT_FOUND, "OCCURRENCE_NOT_FOUND", "Occurrence not found"));
+    if (occurrence.getPayout() == null) {
+      throw failure(
+          HttpStatus.CONFLICT, "INSPECTOR_PAYOUT_UNAVAILABLE", "Inspector payout is not available");
+    }
     if (occurrence.isPayoutHeldForRefund()) {
       throw failure(
           HttpStatus.CONFLICT,
           "PAYOUT_HELD_FOR_REFUND",
           "Inspector payout is held while a customer refund is recorded and reconciled");
+    }
+    if (occurrence.getPayoutStatus() == ServiceRequestOccurrence.OccurrencePayoutStatus.PAID
+        && occurrence.getPayoutAdvanceAmount().signum() > 0) {
+      throw failure(
+          HttpStatus.CONFLICT,
+          "PAYOUT_ALREADY_SETTLED",
+          "Inspector payout has already been completed");
     }
     if (occurrence.getPayoutStatus() == ServiceRequestOccurrence.OccurrencePayoutStatus.PAID) {
       long existingCode =
@@ -4121,7 +4208,7 @@ public class ContractWorkflowService
           "Sepay online payout is only supported for VND contracts. Currency is "
               + occurrence.getCurrency());
     }
-    long amount = toPayoutAmountVnd(occurrence.getRemainingInspectorNetPayout());
+    long amount = toPayoutAmountVnd(occurrence.getInspectorPayoutTransferDue());
     long payoutOrderCode =
         occurrence.getPayoutOrderCode() != null && occurrence.getPayoutOrderCode() > 0
             ? occurrence.getPayoutOrderCode()
@@ -4177,8 +4264,23 @@ public class ContractWorkflowService
                         "OCCURRENCE_NOT_FOUND",
                         "Occurrence with payoutOrderCode " + payoutOrderCode + " not found"));
 
+    String payoutRef =
+        (reference != null && !reference.isBlank())
+            ? reference.trim()
+            : ("SEPAY-OUT-" + payoutOrderCode);
+    java.math.BigDecimal transferAmount = java.math.BigDecimal.valueOf(amount);
     if (occurrence.getPayoutStatus() == ServiceRequestOccurrence.OccurrencePayoutStatus.PAID) {
-      return; // Idempotent no-op
+      var recorded = occurrence.getFinalPayoutAmount();
+      if (payoutRef.equals(occurrence.getPayoutReference())
+          && recorded != null
+          && transferAmount.compareTo(recorded.subtract(occurrence.getPayoutAdvanceAmount()))
+              == 0) {
+        return;
+      }
+      throw failure(
+          HttpStatus.CONFLICT,
+          "PAYOUT_ALREADY_SETTLED",
+          "Inspector payout was already completed; reconcile the incoming transfer record");
     }
     if (occurrence.isPayoutHeldForRefund()) {
       throw failure(
@@ -4198,7 +4300,7 @@ public class ContractWorkflowService
           HttpStatus.CONFLICT, "INSPECTOR_NOT_ASSIGNED", "No inspector assigned to receive payout");
     }
 
-    long expectedAmount = toPayoutAmountVnd(occurrence.getRemainingInspectorNetPayout());
+    long expectedAmount = toPayoutAmountVnd(occurrence.getInspectorPayoutTransferDue());
     if (amount != expectedAmount) {
       throw failure(
           HttpStatus.BAD_REQUEST,
@@ -4214,17 +4316,14 @@ public class ContractWorkflowService
             .findById(occurrence.getRequestId())
             .map(ServiceRequest::getAssignedManagerId)
             .orElse(null);
-    String payoutRef =
-        (reference != null && !reference.isBlank())
-            ? reference.trim()
-            : ("SEPAY-OUT-" + payoutOrderCode);
-    if (occurrences.existsOtherByPayoutReferenceIgnoreCase(occurrence.getId(), payoutRef)) {
+    if (occurrences.existsOtherByPayoutReferenceIgnoreCase(occurrence.getId(), payoutRef)
+        || occurrences.existsPayoutAdvanceReference(payoutRef)) {
       throw failure(
           HttpStatus.CONFLICT,
           "PAYOUT_REFERENCE_DUPLICATE",
           "External payout reference has already been used for another occurrence");
     }
-    occurrence.confirmSepayPayout(payoutRef, attributedManagerId);
+    occurrence.confirmSepayPayout(payoutRef, attributedManagerId, transferAmount);
     occurrences.saveAndFlush(occurrence);
     if (events != null) {
       events.publishEvent(
@@ -4235,7 +4334,7 @@ public class ContractWorkflowService
               occurrence.getInspectorId(),
               attributedManagerId,
               payoutRef,
-              occurrence.getRemainingInspectorNetPayout(),
+              transferAmount,
               "SEPAY",
               true,
               Instant.now()));
@@ -4322,15 +4421,22 @@ public class ContractWorkflowService
         && orderCode != null
         && orderCode > 0
         && "SEPAY".equalsIgnoreCase(occurrence.getPaymentMethod())) {
-      SepayGateway.SepayPaymentLink link =
-          sepayGateway.createPaymentLink(
-              orderCode,
-              toGatewayAmountVnd(occurrence.getRemainingBalanceDue()),
-              "SDI OCC " + occurrence.getOccurrenceIndex(),
-              null,
-              null,
-              null);
-      checkoutUrl = link.checkoutUrl();
+      try {
+        checkoutUrl =
+            sepayGateway
+                .createPaymentLink(
+                    orderCode,
+                    toGatewayAmountVnd(occurrence.getRemainingBalanceDue()),
+                    "SDI OCC " + occurrence.getOccurrenceIndex(),
+                    null,
+                    null,
+                    null)
+                .checkoutUrl();
+      } catch (BusinessException ex) {
+        if (!"PAYMENT_GATEWAY_DISABLED".equals(ex.code())) {
+          throw ex;
+        }
+      }
     }
     boolean includeInternalFinance = true;
     UserAccess.PayoutBankDetails bankDetails = null;

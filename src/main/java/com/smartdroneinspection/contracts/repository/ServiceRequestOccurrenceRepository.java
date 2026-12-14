@@ -49,12 +49,12 @@ public interface ServiceRequestOccurrenceRepository
       value =
           "select occurrence from ServiceRequestOccurrence occurrence "
               + "where occurrence.inspectorId = :inspectorId "
-              + "and occurrence.payout.payoutStatus = com.smartdroneinspection.contracts.domain.ServiceRequestOccurrence.OccurrencePayoutStatus.PAID "
-              + "order by occurrence.payout.payoutRecordedAt desc, occurrence.id desc",
+              + "and (occurrence.payout.payoutStatus = com.smartdroneinspection.contracts.domain.ServiceRequestOccurrence.OccurrencePayoutStatus.PAID or occurrence.payout.advanceAmount is not null) "
+              + "order by coalesce(occurrence.payout.payoutRecordedAt, occurrence.payout.advanceRecordedAt) desc, occurrence.id desc",
       countQuery =
           "select count(occurrence) from ServiceRequestOccurrence occurrence "
               + "where occurrence.inspectorId = :inspectorId "
-              + "and occurrence.payout.payoutStatus = com.smartdroneinspection.contracts.domain.ServiceRequestOccurrence.OccurrencePayoutStatus.PAID")
+              + "and (occurrence.payout.payoutStatus = com.smartdroneinspection.contracts.domain.ServiceRequestOccurrence.OccurrencePayoutStatus.PAID or occurrence.payout.advanceAmount is not null)")
   org.springframework.data.domain.Page<ServiceRequestOccurrence> pagePaidByInspector(
       @Param("inspectorId") UUID inspectorId, org.springframework.data.domain.Pageable pageable);
 
@@ -69,7 +69,7 @@ public interface ServiceRequestOccurrenceRepository
   @Query(
       "select occurrence from ServiceRequestOccurrence occurrence "
           + "where occurrence.inspectorId = :inspectorId and occurrence.id = :occurrenceId "
-          + "and occurrence.payout.payoutStatus = com.smartdroneinspection.contracts.domain.ServiceRequestOccurrence.OccurrencePayoutStatus.PAID")
+          + "and (occurrence.payout.payoutStatus = com.smartdroneinspection.contracts.domain.ServiceRequestOccurrence.OccurrencePayoutStatus.PAID or occurrence.payout.advanceAmount is not null)")
   Optional<ServiceRequestOccurrence> findPaidByInspector(
       @Param("inspectorId") UUID inspectorId, @Param("occurrenceId") UUID occurrenceId);
 
@@ -85,10 +85,10 @@ public interface ServiceRequestOccurrenceRepository
       org.springframework.data.domain.Pageable pageable);
 
   @Query(
-      "select occurrence from ServiceRequestOccurrence occurrence "
+      "select occurrence from ServiceRequestOccurrence occurrence left join occurrence.payout payout "
           + "where occurrence.payment.paymentStatus = com.smartdroneinspection.contracts.domain.ServiceRequestOccurrence.OccurrencePaymentStatus.PAID "
-          + "order by occurrence.payment.paymentConfirmedAt desc, occurrence.id desc")
-  List<ServiceRequestOccurrence> findAllPaidForManager();
+          + "or payout.advanceAmount is not null or payout.payoutStatus = com.smartdroneinspection.contracts.domain.ServiceRequestOccurrence.OccurrencePayoutStatus.PAID")
+  List<ServiceRequestOccurrence> findAllCollectedOrDisbursedForManager();
 
   @Query(
       "select occurrence from ServiceRequestOccurrence occurrence "
@@ -106,36 +106,40 @@ public interface ServiceRequestOccurrenceRepository
       @Param("occurrenceId") UUID occurrenceId, @Param("payoutReference") String payoutReference);
 
   @Query(
+      "select (count(o) > 0) from ServiceRequestOccurrence o where lower(o.payout.advanceReference) = lower(:reference)")
+  boolean existsPayoutAdvanceReference(@Param("reference") String reference);
+
+  @Query(
       value =
-          "select occurrence from ServiceRequestOccurrence occurrence "
+          "select occurrence from ServiceRequestOccurrence occurrence left join occurrence.payout payout "
               + "where occurrence.payment.paymentStatus = com.smartdroneinspection.contracts.domain.ServiceRequestOccurrence.OccurrencePaymentStatus.PAID "
-              + "or occurrence.payout.payoutStatus in ("
+              + "or payout.advanceAmount is not null or payout.payoutStatus in ("
               + "com.smartdroneinspection.contracts.domain.ServiceRequestOccurrence.OccurrencePayoutStatus.ELIGIBLE, "
               + "com.smartdroneinspection.contracts.domain.ServiceRequestOccurrence.OccurrencePayoutStatus.PAID) "
-              + "order by coalesce(occurrence.payout.payoutRecordedAt, occurrence.payment.paymentConfirmedAt, occurrence.payout.updatedAt, occurrence.updatedAt) desc, occurrence.id desc",
+              + "order by coalesce(payout.payoutRecordedAt, occurrence.payment.paymentConfirmedAt, payout.updatedAt, occurrence.updatedAt) desc, occurrence.id desc",
       countQuery =
-          "select count(occurrence) from ServiceRequestOccurrence occurrence "
+          "select count(occurrence) from ServiceRequestOccurrence occurrence left join occurrence.payout payout "
               + "where occurrence.payment.paymentStatus = com.smartdroneinspection.contracts.domain.ServiceRequestOccurrence.OccurrencePaymentStatus.PAID "
-              + "or occurrence.payout.payoutStatus in ("
+              + "or payout.advanceAmount is not null or payout.payoutStatus in ("
               + "com.smartdroneinspection.contracts.domain.ServiceRequestOccurrence.OccurrencePayoutStatus.ELIGIBLE, "
               + "com.smartdroneinspection.contracts.domain.ServiceRequestOccurrence.OccurrencePayoutStatus.PAID)")
   org.springframework.data.domain.Page<ServiceRequestOccurrence> pagePayoutTrackableForManager(
       org.springframework.data.domain.Pageable pageable);
 
   @Query(
-      "select occurrence from ServiceRequestOccurrence occurrence "
+      "select occurrence from ServiceRequestOccurrence occurrence left join occurrence.payout payout "
           + "where occurrence.payment.paymentStatus = com.smartdroneinspection.contracts.domain.ServiceRequestOccurrence.OccurrencePaymentStatus.PAID "
-          + "or occurrence.payout.payoutStatus in ("
+          + "or payout.advanceAmount is not null or payout.payoutStatus in ("
           + "com.smartdroneinspection.contracts.domain.ServiceRequestOccurrence.OccurrencePayoutStatus.ELIGIBLE, "
           + "com.smartdroneinspection.contracts.domain.ServiceRequestOccurrence.OccurrencePayoutStatus.PAID) "
-          + "order by coalesce(occurrence.payout.payoutRecordedAt, occurrence.payment.paymentConfirmedAt, occurrence.payout.updatedAt, occurrence.updatedAt) desc, occurrence.id desc")
+          + "order by coalesce(payout.payoutRecordedAt, occurrence.payment.paymentConfirmedAt, payout.updatedAt, occurrence.updatedAt) desc, occurrence.id desc")
   List<ServiceRequestOccurrence> findAllPayoutTrackableForManager();
 
   @Query(
-      "select occurrence from ServiceRequestOccurrence occurrence "
+      "select occurrence from ServiceRequestOccurrence occurrence left join occurrence.payout payout "
           + "where occurrence.id = :occurrenceId "
           + "and (occurrence.payment.paymentStatus = com.smartdroneinspection.contracts.domain.ServiceRequestOccurrence.OccurrencePaymentStatus.PAID "
-          + "or occurrence.payout.payoutStatus in ("
+          + "or payout.advanceAmount is not null or payout.payoutStatus in ("
           + "com.smartdroneinspection.contracts.domain.ServiceRequestOccurrence.OccurrencePayoutStatus.ELIGIBLE, "
           + "com.smartdroneinspection.contracts.domain.ServiceRequestOccurrence.OccurrencePayoutStatus.PAID))")
   Optional<ServiceRequestOccurrence> findFinanceHistoryByIdForManager(

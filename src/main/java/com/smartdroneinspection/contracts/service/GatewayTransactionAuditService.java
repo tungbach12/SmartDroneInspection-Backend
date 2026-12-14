@@ -86,7 +86,9 @@ public class GatewayTransactionAuditService {
          from gateway_inbound_transactions g
          left join service_request_deposits dep_req on dep_req.deposit_order_code = g.order_code
          left join service_payments sp on sp.gateway_order_code = g.order_code
-         left join service_request_occurrences occ on occ.id = sp.occurrence_id
+         left join inspector_payouts payout
+           on g.gateway = 'SEPAY' and payout.payout_order_code = g.order_code
+         left join service_request_occurrences occ on occ.id = coalesce(payout.occurrence_id, sp.occurrence_id)
         """;
 
     long total =
@@ -117,6 +119,7 @@ public class GatewayTransactionAuditService {
             select g.id, g.gateway, g.external_id, g.order_code, g.amount, g.account_number,
                    g.status, g.detail, g.received_at, g.updated_at,
                    dep_req.request_id as matched_dep_request_id,
+                   payout.occurrence_id is not null as matched_payout,
                    occ.request_id as matched_occ_request_id,
                    occ.id as matched_occurrence_id
             """
@@ -127,9 +130,12 @@ public class GatewayTransactionAuditService {
               UUID depReqId = rs.getObject("matched_dep_request_id", UUID.class);
               UUID occReqId = rs.getObject("matched_occ_request_id", UUID.class);
               UUID occId = rs.getObject("matched_occurrence_id", UUID.class);
+              boolean payoutMatched = rs.getBoolean("matched_payout");
               String targetKind =
-                  depReqId != null ? "DEPOSIT" : (occId != null ? "SETTLEMENT" : null);
-              UUID requestId = depReqId != null ? depReqId : occReqId;
+                  payoutMatched
+                      ? "PAYOUT"
+                      : depReqId != null ? "DEPOSIT" : occId != null ? "SETTLEMENT" : null;
+              UUID requestId = payoutMatched || depReqId == null ? occReqId : depReqId;
               return new GatewayTransactionAuditResponse(
                   rs.getObject("id", UUID.class),
                   rs.getString("gateway"),

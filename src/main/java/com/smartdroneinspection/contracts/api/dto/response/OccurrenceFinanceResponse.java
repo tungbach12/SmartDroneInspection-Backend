@@ -20,6 +20,7 @@ public record OccurrenceFinanceResponse(
     UUID reportAcceptedByUserId,
     UUID acceptedReportVersionId,
     OccurrencePaymentStatus paymentStatus,
+    boolean paymentOverdue,
     String paymentReference,
     BigDecimal paymentAmount,
     BigDecimal refundedAmount,
@@ -78,6 +79,16 @@ public record OccurrenceFinanceResponse(
       UUID recordedByUserId,
       Instant recordedAt) {}
 
+  public record PayoutAdvanceSummary(
+      BigDecimal amount,
+      String reference,
+      String reason,
+      Instant recordedAt,
+      UUID recordedByUserId,
+      BigDecimal recoveredAmount,
+      BigDecimal finalTransferAmount,
+      BigDecimal remainingToPay) {}
+
   public record InspectorPayoutSummary(
       UUID inspectorId,
       OccurrencePayoutStatus status,
@@ -89,7 +100,8 @@ public record OccurrenceFinanceResponse(
       String bankName,
       String bankAccountNumber,
       String bankAccountHolder,
-      String bankBranch) {
+      String bankBranch,
+      PayoutAdvanceSummary advance) {
 
     public InspectorPayoutSummary(
         UUID inspectorId,
@@ -107,6 +119,7 @@ public record OccurrenceFinanceResponse(
           recordedByUserId,
           heldForRefund,
           finalPayoutAmount,
+          null,
           null,
           null,
           null,
@@ -293,9 +306,28 @@ public record OccurrenceFinanceResponse(
         occurrence.getDepositPaidAt());
   }
 
-  private static InspectorPayoutSummary payoutSummary(
+  static InspectorPayoutSummary payoutSummary(
       ServiceRequestOccurrence occurrence,
-      com.smartdroneinspection.users.UserAccess.PayoutBankDetails bankDetails) {
+      com.smartdroneinspection.users.UserAccess.PayoutBankDetails bankDetails,
+      boolean internal) {
+    if (occurrence.getPayout() == null) return null;
+    var payout = occurrence.getPayout();
+    var advance =
+        payout.getAdvanceAmount() == null
+            ? null
+            : new PayoutAdvanceSummary(
+                payout.getAdvanceAmount(),
+                payout.getAdvanceReference(),
+                internal ? payout.getAdvanceReason() : null,
+                payout.getAdvanceRecordedAt(),
+                internal ? payout.getAdvanceRecordedByUserId() : null,
+                internal ? occurrence.getPayoutAdvanceRecoveredAmount() : null,
+                payout.getFinalPayoutAmount() == null
+                    ? null
+                    : payout.getFinalPayoutAmount().subtract(payout.getAdvanceAmount()),
+                payout.getFinalPayoutAmount() != null
+                    ? BigDecimal.ZERO
+                    : occurrence.getInspectorPayoutTransferDue());
     return new InspectorPayoutSummary(
         occurrence.getPayout().getInspectorId(),
         occurrence.getPayoutStatus(),
@@ -307,7 +339,8 @@ public record OccurrenceFinanceResponse(
         bankDetails != null ? bankDetails.bankName() : null,
         bankDetails != null ? bankDetails.accountNumber() : null,
         bankDetails != null ? bankDetails.accountHolder() : null,
-        bankDetails != null ? bankDetails.bankBranch() : null);
+        bankDetails != null ? bankDetails.bankBranch() : null,
+        advance);
   }
 
   /** Full financial view for Managers and Admins. */
@@ -335,6 +368,7 @@ public record OccurrenceFinanceResponse(
         occurrence.getReportAcceptedByUserId(),
         occurrence.getAcceptedReportVersionId(),
         occurrence.getPaymentStatus(),
+        occurrence.isPaymentOverdue(Instant.now()),
         occurrence.getPaymentReference(),
         occurrence.getPaymentAmount(),
         occurrence.getRefundedAmount(),
@@ -349,7 +383,7 @@ public record OccurrenceFinanceResponse(
         occurrence.getPayoutRecordedByUserId(),
         invoiceSummary(occurrence),
         paymentSummary(occurrence),
-        payoutSummary(occurrence, bankDetails));
+        payoutSummary(occurrence, bankDetails, true));
   }
 
   /**
@@ -370,6 +404,7 @@ public record OccurrenceFinanceResponse(
         occurrence.getReportAcceptedByUserId(),
         occurrence.getAcceptedReportVersionId(),
         occurrence.getPaymentStatus(),
+        occurrence.isPaymentOverdue(Instant.now()),
         null,
         occurrence.getPaymentAmount(),
         occurrence.getRefundedAmount(),
@@ -422,6 +457,7 @@ public record OccurrenceFinanceResponse(
         null,
         occurrence.getAcceptedReportVersionId(),
         occurrence.getPaymentStatus(),
+        occurrence.isPaymentOverdue(Instant.now()),
         null,
         occurrence.getPaymentAmount(),
         occurrence.getRefundedAmount(),
@@ -446,6 +482,6 @@ public record OccurrenceFinanceResponse(
             occurrence.getBalanceAmount(),
             occurrence.getDepositStatus(),
             occurrence.getDepositPaidAt()),
-        payoutSummary(occurrence, bankDetails));
+        payoutSummary(occurrence, bankDetails, false));
   }
 }

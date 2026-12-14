@@ -25,6 +25,23 @@ class ServiceRequestOccurrenceTest {
   private static final BigDecimal TOTAL = new BigDecimal("1000000.00");
 
   @Test
+  void overdueAdvanceRejectsLessThanFullNetPayout() {
+    ServiceRequestOccurrence occurrence = assignedOccurrence();
+    occurrence.acceptReport();
+    ReflectionTestUtils.setField(
+        ReflectionTestUtils.getField(occurrence, "payment"),
+        "paymentDueAt",
+        Instant.now().minus(Duration.ofHours(1)));
+    assertThatThrownBy(
+            () ->
+                occurrence.recordPayoutAdvance(
+                    new BigDecimal("400000"), "BANK-ADV", "Platform funds", UUID.randomUUID()))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("full Inspector net payout");
+    assertThat(occurrence.getPayoutAdvanceAmount()).isZero();
+  }
+
+  @Test
   void constructorRejectsInvalidOccurrenceDetails() {
     UUID requestId = UUID.randomUUID();
     assertThatThrownBy(() -> new ServiceRequestOccurrence(null, 1, START, END))

@@ -177,7 +177,7 @@ class FullDatabaseSchemaMigrationTest {
             "71", "72", "73", "74", "75", "76", "77", "78", "79", "80", "81", "82", "83", "84",
             "85", "86", "87", "88", "89", "90", "91", "92", "93", "94", "95", "96", "97", "98",
             "99", "100", "101", "102", "103", "104", "105", "106", "107", "108", "109", "110",
-            "111", "112");
+            "111", "112", "113", "114");
     assertColumns("platform_operations_settings", "pre_flight_validity_hours");
     assertColumns("service_request_quote_items", "asset_id", "min_photos", "min_videos");
     assertNoColumn("service_request_quote_items", "unit_label");
@@ -200,7 +200,8 @@ class FullDatabaseSchemaMigrationTest {
         "inspector_applications", "citizen_id_front_file_key", "citizen_id_back_file_key");
     assertColumns("inspector_profiles", "citizen_id_front_file_key", "citizen_id_back_file_key");
 
-    assertColumns("inspection_finance_settings", "commission_rate", "deposit_rate");
+    assertColumns(
+        "inspection_finance_settings", "commission_rate", "deposit_rate", "payment_due_days");
     assertNoColumn("inspection_finance_settings", "vat_rate");
     assertNoColumn("inspection_finance_settings", "tncn_rate");
     assertNoColumn("inspection_finance_settings", "tncn_threshold_amount");

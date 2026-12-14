@@ -30,7 +30,7 @@ class InspectionFinanceSettingsServiceTest {
   void setUp() {
     repository = mock(InspectionFinanceSettingsRepository.class);
     users = mock(UserAccess.class);
-    service = new InspectionFinanceSettingsService(repository, users);
+    service = new InspectionFinanceSettingsService(repository, users, new PaymentDueProperties());
   }
 
   @Test

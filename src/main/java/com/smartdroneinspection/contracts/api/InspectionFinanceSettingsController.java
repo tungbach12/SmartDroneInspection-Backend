@@ -39,7 +39,10 @@ public class InspectionFinanceSettingsController {
       @Valid @RequestBody UpdateInspectionFinanceSettingsRequest request) {
     return ApiResponse.success(
         financeSettings.updateSettings(
-            actorId(jwt), request.commissionRate(), request.depositRate()));
+            actorId(jwt),
+            request.commissionRate(),
+            request.depositRate(),
+            request.paymentDueDays() != null ? request.paymentDueDays().intValueExact() : null));
   }
 
   private static UUID actorId(Jwt jwt) {

@@ -217,8 +217,8 @@ class PaymentDueAndDocumentApiIntegrationTest {
     assertThat(accepted.getPaymentStatus()).isEqualTo(OccurrencePaymentStatus.PAYMENT_DUE);
     assertThat(accepted.getPaymentDueAt()).isNotNull();
     assertThat(accepted.getPaymentOverdueNotifiedAt()).isNull();
-    // Default configured window is 15 days from acceptance.
-    Instant expectedDue = Instant.now().plus(Duration.ofDays(15));
+    // Default configured window is 7 days from acceptance.
+    Instant expectedDue = Instant.now().plus(Duration.ofDays(7));
     assertThat(Duration.between(expectedDue, accepted.getPaymentDueAt()).abs())
         .isLessThan(Duration.ofMinutes(5));
 
@@ -430,8 +430,13 @@ class PaymentDueAndDocumentApiIntegrationTest {
   }
 
   private UUID createRequestWithAcceptedRevisedQuote(long acceptedPrice) throws Exception {
+    return createRequestWithAcceptedRevisedQuote(acceptedPrice, 20);
+  }
+
+  private UUID createRequestWithAcceptedRevisedQuote(long acceptedPrice, long daysFromNow)
+      throws Exception {
     ZoneId utc = ZoneId.of("UTC");
-    LocalDate requestDate = LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")).plusDays(20);
+    LocalDate requestDate = LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")).plusDays(daysFromNow);
     Instant start = requestDate.atTime(9, 0).atZone(utc).toInstant();
     Instant end = start.plus(2, ChronoUnit.HOURS);
 
@@ -640,6 +645,262 @@ class PaymentDueAndDocumentApiIntegrationTest {
                 .with(principal(customerUserId, "CUSTOMER"))
                 .param("reportVersionId", versionId.toString()))
         .andExpect(status().isOk());
+  }
+
+  @Test
+  void blocksAdvanceBeforeDeadlineAndAllowsOrdinaryPayoutAfterOnTimePayment() throws Exception {
+    configureFinance();
+    UUID requestId = createRequestWithAcceptedRevisedQuote(11_000_000);
+    UUID occurrenceId =
+        occurrences.findByRequestIdOrderByOccurrenceIndexAsc(requestId).getFirst().getId();
+    assignAndSeedPublishedReport(requestId, occurrenceId);
+    acceptReport(requestId, occurrenceId);
+    String base = "/api/v1/contracts/requests/" + requestId + "/occurrences/" + occurrenceId;
+    String advance =
+        """
+        {"amount":4000000,"payoutReference":"BANK-NO-ADV","reason":"Platform funds"}
+        """;
+    assertThat(occurrences.findById(occurrenceId).orElseThrow().getPaymentDueAt())
+        .isAfter(Instant.now());
+    mockMvc
+        .perform(get(base + "/finance").with(principal(managerUserId, "MANAGER")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.paymentOverdue").value(false));
+    mockMvc
+        .perform(
+            post(base + "/payout-advance")
+                .with(principal(managerUserId, "MANAGER"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(advance))
+        .andExpect(status().isConflict())
+        .andExpect(
+            jsonPath("$.detail")
+                .value("Customer payment must be overdue before recording an Inspector advance"));
+    mockMvc
+        .perform(
+            post(base + "/confirm-payment")
+                .with(principal(managerUserId, "MANAGER"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"paymentReference\":\"BANK-CUST-ON-TIME\",\"amount\":7700000}"))
+        .andExpect(status().isOk());
+    mockMvc
+        .perform(
+            post(base + "/record-payout")
+                .with(principal(managerUserId, "MANAGER"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"payoutReference\":\"BANK-REGULAR-PAYOUT\"}"))
+        .andExpect(status().isOk());
+    mockMvc
+        .perform(get(base + "/finance").with(principal(managerUserId, "MANAGER")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.payout.advance").doesNotExist())
+        .andExpect(jsonPath("$.data.payout.finalPayoutAmount").value(9350000));
+  }
+
+  @Test
+  void rejectsPartialAdvanceWithoutChangingCustomerInvoiceOrInspectorPayout() throws Exception {
+    configureFinance();
+    UUID requestId = createRequestWithAcceptedRevisedQuote(11_000_000);
+    UUID occurrenceId =
+        occurrences.findByRequestIdOrderByOccurrenceIndexAsc(requestId).getFirst().getId();
+    assignAndSeedPublishedReport(requestId, occurrenceId);
+    acceptReport(requestId, occurrenceId);
+    makePaymentOverdue(occurrenceId);
+    String base = "/api/v1/contracts/requests/" + requestId + "/occurrences/" + occurrenceId;
+    String advance =
+        """
+        {"amount":4000000,"payoutReference":"BANK-ADV-1","reason":"Platform funds"}
+        """;
+    mockMvc
+        .perform(
+            post(base + "/payout-advance")
+                .with(principal(customerUserId, "CUSTOMER"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(advance))
+        .andExpect(status().isForbidden());
+    mockMvc
+        .perform(
+            post(base + "/payout-advance")
+                .with(principal(managerUserId, "MANAGER"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(advance))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.detail").value("Advance must equal the full Inspector net payout"));
+    mockMvc
+        .perform(get(base + "/finance").with(principal(managerUserId, "MANAGER")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.paymentStatus").value("PAYMENT_DUE"))
+        .andExpect(jsonPath("$.data.paymentOverdue").value(true))
+        .andExpect(jsonPath("$.data.payout.advance").doesNotExist())
+        .andExpect(jsonPath("$.data.payout.finalPayoutAmount").doesNotExist());
+  }
+
+  @Test
+  void fullAdvanceDoesNotCreateAnotherPayoutAfterCustomerSettles() throws Exception {
+    configureFinance();
+    UUID requestId = createRequestWithAcceptedRevisedQuote(11_000_000);
+    UUID occurrenceId =
+        occurrences.findByRequestIdOrderByOccurrenceIndexAsc(requestId).getFirst().getId();
+    assignAndSeedPublishedReport(requestId, occurrenceId);
+    String base = "/api/v1/contracts/requests/" + requestId + "/occurrences/" + occurrenceId;
+    String advance =
+        """
+        {"amount":9350000,"payoutReference":"BANK-ADV-FULL","reason":"Platform funds"}
+        """;
+    mockMvc
+        .perform(
+            post(base + "/payout-advance")
+                .with(principal(managerUserId, "MANAGER"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(advance))
+        .andExpect(status().isConflict());
+    acceptReport(requestId, occurrenceId);
+    makePaymentOverdue(occurrenceId);
+    mockMvc
+        .perform(
+            post(base + "/payout-advance")
+                .with(principal(managerUserId, "MANAGER"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(advance.replace("9350000", "9350001")))
+        .andExpect(status().isBadRequest());
+    mockMvc
+        .perform(
+            post(base + "/payout-advance")
+                .with(principal(managerUserId, "MANAGER"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(advance))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.paymentStatus").value("PAYMENT_DUE"))
+        .andExpect(jsonPath("$.data.payoutStatus").value("PAID"))
+        .andExpect(jsonPath("$.data.payout.finalPayoutAmount").value(9350000))
+        .andExpect(jsonPath("$.data.payout.advance.recoveredAmount").value(0))
+        .andExpect(jsonPath("$.data.payout.advance.remainingToPay").value(0));
+    assertRevenueAfterAdvance(0, 3300000);
+    mockMvc
+        .perform(get(base + "/finance").with(principal(customerUserId, "CUSTOMER")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.payout").doesNotExist());
+    mockMvc
+        .perform(
+            post(base + "/confirm-payment")
+                .with(principal(managerUserId, "MANAGER"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"paymentReference\":\"BANK-CUST-FULL\",\"amount\":7700000}"))
+        .andExpect(status().isOk());
+    mockMvc
+        .perform(
+            post(base + "/record-payout")
+                .with(principal(managerUserId, "MANAGER"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"payoutReference\":\"BANK-SECOND\"}"))
+        .andExpect(status().isConflict());
+    mockMvc
+        .perform(get(base + "/finance").with(principal(managerUserId, "MANAGER")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.payout.reference").value("BANK-ADV-FULL"))
+        .andExpect(jsonPath("$.data.payout.advance.recoveredAmount").value(9350000))
+        .andExpect(jsonPath("$.data.payout.advance.finalTransferAmount").value(0));
+    assertRevenueAfterAdvance(7700000, 11000000);
+    mockMvc
+        .perform(
+            get("/api/v1/contracts/requests/finance-history/customer")
+                .with(principal(customerUserId, "CUSTOMER")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.contractDeposits[0].amount").value(3300000))
+        .andExpect(jsonPath("$.data.content[0].amount").value(7700000));
+    assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT safe_metadata->>'detail' FROM audit_events WHERE action = 'PAYMENT_SETTLED' AND aggregate_id = ?",
+                String.class,
+                occurrenceId))
+        .contains("amount=7700000");
+  }
+
+  private void assertRevenueAfterAdvance(int settlement, int collected) throws Exception {
+    mockMvc
+        .perform(
+            get("/api/v1/contracts/requests/finance-history/manager")
+                .param("scope", "REVENUE")
+                .with(principal(managerUserId, "MANAGER")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.summary.totalDepositCollected").value(3300000))
+        .andExpect(jsonPath("$.data.summary.totalSettlementCollected").value(settlement))
+        .andExpect(jsonPath("$.data.summary.totalCustomerPaid").value(collected))
+        .andExpect(jsonPath("$.data.summary.paidInspectorPayout").value(9350000));
+  }
+
+  private void makePaymentOverdue(UUID occurrenceId) {
+    assertThat(
+            jdbcTemplate.update(
+                "UPDATE service_payments SET payment_due_at = now() - interval '1 hour' WHERE occurrence_id = ?",
+                occurrenceId))
+        .isEqualTo(1);
+  }
+
+  @Test
+  void adminPaymentTermAppliesToNewAcceptancesAndKeepsExistingDeadlines() throws Exception {
+    configureFinance();
+    mockMvc
+        .perform(
+            get("/api/v1/contracts/admin/finance-settings").with(principal(adminUserId, "ADMIN")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.paymentDueDays").value(7));
+
+    UUID firstRequest = createRequestWithAcceptedRevisedQuote(11_000_000);
+    UUID first =
+        occurrences.findByRequestIdOrderByOccurrenceIndexAsc(firstRequest).getFirst().getId();
+    assignAndSeedPublishedReport(firstRequest, first);
+    acceptReport(firstRequest, first);
+    var firstInvoice = occurrences.findById(first).orElseThrow();
+    Instant originalDeadline = firstInvoice.getPaymentDueAt();
+    assertThat(Duration.between(firstInvoice.getReportAcceptedAt(), originalDeadline))
+        .isEqualTo(Duration.ofDays(7));
+
+    var settingsPath = "/api/v1/contracts/admin/finance-settings";
+    var newTerms =
+        """
+        {"commissionRate":15,"paymentDueDays":12}
+        """;
+    mockMvc
+        .perform(
+            put(settingsPath)
+                .with(principal(managerUserId, "MANAGER"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(newTerms))
+        .andExpect(status().isForbidden());
+    for (String invalid : List.of("0", "366", "7.5")) {
+      mockMvc
+          .perform(
+              put(settingsPath)
+                  .with(principal(adminUserId, "ADMIN"))
+                  .contentType(MediaType.APPLICATION_JSON)
+                  .content("{\"commissionRate\":15,\"paymentDueDays\":" + invalid + "}"))
+          .andExpect(status().isBadRequest());
+    }
+    mockMvc
+        .perform(
+            put(settingsPath)
+                .with(principal(adminUserId, "ADMIN"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(newTerms))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.paymentDueDays").value(12));
+    configureFinance(); // Updating rates without specifying the term keeps the saved term.
+    mockMvc
+        .perform(get(settingsPath).with(principal(adminUserId, "ADMIN")))
+        .andExpect(jsonPath("$.data.paymentDueDays").value(12));
+
+    UUID secondRequest = createRequestWithAcceptedRevisedQuote(11_000_000, 21);
+    UUID second =
+        occurrences.findByRequestIdOrderByOccurrenceIndexAsc(secondRequest).getFirst().getId();
+    assignAndSeedPublishedReport(secondRequest, second);
+    acceptReport(secondRequest, second);
+    var secondInvoice = occurrences.findById(second).orElseThrow();
+    assertThat(
+            Duration.between(secondInvoice.getReportAcceptedAt(), secondInvoice.getPaymentDueAt()))
+        .isEqualTo(Duration.ofDays(12));
+    assertThat(occurrences.findById(first).orElseThrow().getPaymentDueAt())
+        .isEqualTo(originalDeadline);
   }
 
   private void assertConfiguredDepositRate(int depositRate) throws Exception {

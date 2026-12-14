@@ -12,6 +12,7 @@ import jakarta.persistence.MapsId;
 import jakarta.persistence.OneToOne;
 import jakarta.persistence.Table;
 import jakarta.persistence.Version;
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.UUID;
 
@@ -49,6 +50,21 @@ public class InspectorPayout {
 
   @Column(name = "final_payout_amount", precision = 15, scale = 2)
   private java.math.BigDecimal finalPayoutAmount;
+
+  @Column(name = "advance_amount", precision = 15, scale = 2)
+  private BigDecimal advanceAmount;
+
+  @Column(name = "advance_reference", length = 255)
+  private String advanceReference;
+
+  @Column(name = "advance_reason", length = 500)
+  private String advanceReason;
+
+  @Column(name = "advance_recorded_at")
+  private Instant advanceRecordedAt;
+
+  @Column(name = "advance_recorded_by_user_id")
+  private UUID advanceRecordedByUserId;
 
   @Column(name = "payout_order_code")
   private Long payoutOrderCode;
@@ -99,6 +115,55 @@ public class InspectorPayout {
       payoutStatus = OccurrencePayoutStatus.PENDING;
     }
     updatedAt = Instant.now();
+  }
+
+  void recordAdvance(
+      BigDecimal amount, BigDecimal available, String reference, String reason, UUID managerId) {
+    if (advanceAmount != null
+        || heldForRefund
+        || payoutStatus == OccurrencePayoutStatus.PAID
+        || payoutOrderCode != null) {
+      throw new IllegalStateException("Inspector payout does not allow an advance");
+    }
+    if (amount == null
+        || amount.signum() <= 0
+        || available == null
+        || amount.compareTo(available) != 0) {
+      throw new IllegalArgumentException("Advance must equal the full Inspector net payout");
+    }
+    if (reference == null
+        || reference.isBlank()
+        || reason == null
+        || reason.isBlank()
+        || managerId == null) {
+      throw new IllegalArgumentException("Advance requires a reference, reason, and Manager");
+    }
+    advanceAmount = available;
+    advanceReference = reference.trim();
+    advanceReason = reason.trim();
+    advanceRecordedByUserId = managerId;
+    advanceRecordedAt = Instant.now();
+    recordPayout(advanceReference, managerId, available);
+  }
+
+  public BigDecimal getAdvanceAmount() {
+    return advanceAmount;
+  }
+
+  public String getAdvanceReference() {
+    return advanceReference;
+  }
+
+  public String getAdvanceReason() {
+    return advanceReason;
+  }
+
+  public Instant getAdvanceRecordedAt() {
+    return advanceRecordedAt;
+  }
+
+  public UUID getAdvanceRecordedByUserId() {
+    return advanceRecordedByUserId;
   }
 
   void recordPayout(String reference, UUID managerId, java.math.BigDecimal originalNetAmount) {
