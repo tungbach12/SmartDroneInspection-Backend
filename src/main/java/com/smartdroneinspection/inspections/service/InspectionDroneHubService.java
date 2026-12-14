@@ -217,6 +217,7 @@ public class InspectionDroneHubService {
       return;
     }
     FieldSessionFlight flight = requireSessionFlight(inspectionId, sessionId, flightId);
+    scope.session().removeFlight(flightId);
     flights.delete(flight);
     flights.flush();
     List<FieldSessionFlight> remaining =
