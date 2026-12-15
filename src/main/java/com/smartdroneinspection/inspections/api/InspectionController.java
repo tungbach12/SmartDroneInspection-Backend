@@ -28,6 +28,7 @@ import com.smartdroneinspection.inspections.api.dto.response.EvidenceResponse;
 import com.smartdroneinspection.inspections.api.dto.response.EvidenceUploadSessionResponse;
 import com.smartdroneinspection.inspections.api.dto.response.FindingPageResponse;
 import com.smartdroneinspection.inspections.api.dto.response.FindingResponse;
+import com.smartdroneinspection.inspections.api.dto.response.FlightPermitExtractionResponse;
 import com.smartdroneinspection.inspections.api.dto.response.InspectionReportResponse;
 import com.smartdroneinspection.inspections.api.dto.response.InspectionResponse;
 import com.smartdroneinspection.inspections.api.dto.response.InspectionScheduleAvailabilityResponse;
@@ -43,6 +44,7 @@ import com.smartdroneinspection.inspections.domain.enums.FindingSeverity;
 import com.smartdroneinspection.inspections.service.EvidenceService;
 import com.smartdroneinspection.inspections.service.EvidenceUploadSessionService;
 import com.smartdroneinspection.inspections.service.FindingService;
+import com.smartdroneinspection.inspections.service.FlightPermitExtractionService;
 import com.smartdroneinspection.inspections.service.HistoricalCaseService;
 import com.smartdroneinspection.inspections.service.InspectionCreationService;
 import com.smartdroneinspection.inspections.service.InspectionWorkflowService;
@@ -111,6 +113,7 @@ public class InspectionController {
   private final Optional<ReinspectionVerificationService> reinspectionVerificationService;
   private final PaymentDocumentService paymentDocumentService;
   private final Optional<HistoricalCaseService> historicalCaseService;
+  private final Optional<FlightPermitExtractionService> permitExtractionService;
 
   public InspectionController(
       EvidenceService evidenceService,
@@ -201,7 +204,6 @@ public class InspectionController {
         Optional.empty());
   }
 
-  @org.springframework.beans.factory.annotation.Autowired
   public InspectionController(
       EvidenceService evidenceService,
       FindingService findingService,
@@ -215,6 +217,36 @@ public class InspectionController {
       Optional<ReinspectionVerificationService> reinspectionVerificationService,
       PaymentDocumentService paymentDocumentService,
       Optional<HistoricalCaseService> historicalCaseService) {
+    this(
+        evidenceService,
+        findingService,
+        reportService,
+        workflowService,
+        creationService,
+        reportAcceptancePort,
+        uploadSessionService,
+        mediaTicketService,
+        reinspectionVerificationService,
+        paymentDocumentService,
+        historicalCaseService,
+        Optional.empty());
+  }
+
+  @org.springframework.beans.factory.annotation.Autowired
+  public InspectionController(
+      EvidenceService evidenceService,
+      FindingService findingService,
+      ReportService reportService,
+      InspectionWorkflowService workflowService,
+      InspectionCreationService creationService,
+      java.util.Optional<com.smartdroneinspection.shared.api.InspectionReportAcceptancePort>
+          reportAcceptancePort,
+      Optional<EvidenceUploadSessionService> uploadSessionService,
+      Optional<MediaTicketService> mediaTicketService,
+      Optional<ReinspectionVerificationService> reinspectionVerificationService,
+      PaymentDocumentService paymentDocumentService,
+      Optional<HistoricalCaseService> historicalCaseService,
+      Optional<FlightPermitExtractionService> permitExtractionService) {
     this.evidenceService = evidenceService;
     this.findingService = findingService;
     this.reportService = reportService;
@@ -230,6 +262,22 @@ public class InspectionController {
     this.paymentDocumentService = paymentDocumentService;
     this.historicalCaseService =
         historicalCaseService != null ? historicalCaseService : Optional.empty();
+    this.permitExtractionService =
+        permitExtractionService != null ? permitExtractionService : Optional.empty();
+  }
+
+  @PostMapping(path = "/flight-permit/extract", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+  @PreAuthorize("hasRole('INSPECTOR')")
+  public ApiResponse<FlightPermitExtractionResponse> extractFlightPermit(
+      @AuthenticationPrincipal Jwt jwt,
+      @PathVariable UUID inspectionId,
+      @RequestParam("file") MultipartFile file,
+      @RequestParam(value = "ocrText", required = false) String ocrText) {
+    return ApiResponse.success(
+        permitExtractionService
+            .orElseThrow(
+                () -> new IllegalStateException("FlightPermitExtractionService is not configured"))
+            .extract(actorId(jwt), inspectionId, file, ocrText));
   }
 
   @PostMapping(path = "/flight-permit", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)

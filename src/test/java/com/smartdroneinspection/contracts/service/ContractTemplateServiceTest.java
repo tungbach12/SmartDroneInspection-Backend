@@ -26,6 +26,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -319,6 +320,80 @@ class ContractTemplateServiceTest {
         .isEqualTo("Quét mặt dựng (ảnh tối thiểu: 4, video tối thiểu: 1)");
     assertThat(ContractTemplateService.formatLinePrice("", legacySizedLine))
         .isEqualTo("Quét mặt dựng: 450 × 10000 VND = 4500000 VND");
+  }
+
+  @Test
+  void softDeletesInactiveTemplateVersionWhileProtectingActiveAndHistoricalReferences()
+      throws Exception {
+    UUID admin = user(UserRole.ADMIN);
+    UUID manager = user(UserRole.MANAGER);
+    byte[] docx = new DocxTemplateProcessor().createBlankDocx("Contract template");
+
+    var activeVersion =
+        service.upload(
+            admin,
+            RequestType.ONE_TIME,
+            "Active v1",
+            null,
+            true,
+            new MockMultipartFile("file", "v1.docx", DocxTemplateProcessor.CONTENT_TYPE, docx));
+    var inactiveVersion =
+        service.upload(
+            admin,
+            RequestType.ONE_TIME,
+            "Draft v2",
+            "Old note",
+            false,
+            new MockMultipartFile("file", "v2.docx", DocxTemplateProcessor.CONTENT_TYPE, docx));
+
+    assertThatThrownBy(() -> service.delete(manager, inactiveVersion.id()))
+        .isInstanceOfSatisfying(
+            BusinessException.class, error -> assertThat(error.code()).isEqualTo("FORBIDDEN"));
+    assertThatThrownBy(() -> service.delete(admin, activeVersion.id()))
+        .isInstanceOfSatisfying(
+            BusinessException.class,
+            error -> assertThat(error.code()).isEqualTo("CONTRACT_TEMPLATE_ACTIVE"));
+
+    service.delete(admin, inactiveVersion.id());
+
+    assertThat(service.list(admin, RequestType.ONE_TIME))
+        .extracting(ContractTemplateService.TemplateVersion::id)
+        .contains(activeVersion.id())
+        .doesNotContain(inactiveVersion.id());
+    assertThatThrownBy(() -> service.activate(admin, inactiveVersion.id()))
+        .isInstanceOfSatisfying(
+            BusinessException.class,
+            error -> assertThat(error.code()).isEqualTo("CONTRACT_TEMPLATE_NOT_FOUND"));
+    assertThatThrownBy(() -> service.templateFile(admin, inactiveVersion.id()))
+        .isInstanceOfSatisfying(
+            BusinessException.class,
+            error -> assertThat(error.code()).isEqualTo("CONTRACT_TEMPLATE_NOT_FOUND"));
+
+    var deletedMeta =
+        db.sql(
+                """
+            SELECT deleted_at IS NOT NULL AS deleted, deleted_by_user_id
+            FROM contract_template_versions
+            WHERE id = :id
+            """)
+            .param("id", inactiveVersion.id())
+            .query(
+                (rs, rowNum) ->
+                    Map.entry(
+                        rs.getBoolean("deleted"), rs.getObject("deleted_by_user_id", UUID.class)))
+            .single();
+    assertThat(deletedMeta.getKey()).isTrue();
+    assertThat(deletedMeta.getValue()).isEqualTo(admin);
+
+    var nextVersion =
+        service.upload(
+            admin,
+            RequestType.ONE_TIME,
+            "Replacement v3",
+            null,
+            false,
+            new MockMultipartFile("file", "v3.docx", DocxTemplateProcessor.CONTENT_TYPE, docx));
+    assertThat(nextVersion.versionNo()).isEqualTo(inactiveVersion.versionNo() + 1);
   }
 
   private UUID user(UserRole role) {

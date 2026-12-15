@@ -27,6 +27,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import javax.imageio.ImageIO;
 import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.rendering.ImageType;
 import org.apache.pdfbox.rendering.PDFRenderer;
 import org.apache.pdfbox.text.PDFTextStripper;
 import org.slf4j.Logger;
@@ -50,7 +51,7 @@ public class DroneSpecExtractionService {
           Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
   private static final Pattern REG_NO_PATTERN =
       Pattern.compile(
-          "(?:registration(?:\\s*(?:no|number|#))?|certificate(?:\\s*(?:no|number|#))?|số\\s*(?:đăng\\s*ký|dk|hiệu)|số\\s*giấy\\s*(?:chứng\\s*nhận|phép))\\s*[:\\-]?\\s*([A-Z0-9Đđ][A-Z0-9\\-/]{2,31})",
+          "(?:registration(?:\\s*(?:no\\.?|number|#))?(?:\\s*\\([^)]+\\))?|certificate(?:\\s*(?:no\\.?|number|#))?|số\\s*(?:đăng\\s*ký|dk|hiệu)(?:\\s*\\([^)]+\\))?|số\\s*giấy\\s*(?:chứng\\s*nhận|phép))\\s*[:\\-]\\s*([A-Z0-9Đđ][A-Z0-9Đđ\\-/]*\\d[A-Z0-9\\-/]{0,31})",
           Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
   private static final Pattern EXPIRY_PATTERN =
       Pattern.compile(
@@ -116,17 +117,8 @@ public class DroneSpecExtractionService {
     List<String> notices = new ArrayList<>();
 
     String extractedDocText = "";
-    byte[] visionImage = upload.content();
-    String visionContentType = upload.contentType();
     if (isPdf) {
-      PdfInspection pdf = inspectPdf(upload.content(), visionPort.isPresent());
-      extractedDocText = pdf.text();
-      if (pdf.pageOnePng() != null) {
-        visionImage = pdf.pageOnePng();
-        visionContentType = "image/png";
-      } else if (visionPort.isPresent()) {
-        notices.add("Could not render PDF page for visual inspection; using embedded PDF text.");
-      }
+      extractedDocText = extractPdfText(upload.content());
     } else if (isDocx) {
       extractedDocText = DocxTextExtractor.extractText(upload.content());
     }
@@ -137,17 +129,27 @@ public class DroneSpecExtractionService {
             ? extractedDocText
             : (clientOcrText == null ? "" : clientOcrText.trim());
     ExtractedSpecs textExtracted = parseTextSpecs(documentText);
+    Optional<DronePresetResponse> preMatchedPreset =
+        DroneSpecCatalog.findBestMatch(textExtracted.model(), documentText, filename);
 
     ExtractedSpecs visionExtracted = null;
     boolean visionSucceeded = false;
-    if (visionPort.isPresent() && !isDocx && !"application/pdf".equals(visionContentType)) {
-      try {
-        visionExtracted = visionPort.get().extract(visionImage, visionContentType, documentText);
-        visionSucceeded = true;
-      } catch (IOException ex) {
-        log.warn("Vision drone spec extraction degraded gracefully: {}", ex.getMessage());
-        notices.add(
-            "Vision AI extraction unavailable right now; fell back to text & catalog matching.");
+    if (visionPort.isPresent()
+        && !isDocx
+        && !hasCompleteCoreSpecs(textExtracted, preMatchedPreset.orElse(null))) {
+      byte[] visionImage = isPdf ? renderPdfFirstPageJpeg(upload.content()) : upload.content();
+      String visionContentType = isPdf ? "image/jpeg" : upload.contentType();
+      if (visionImage == null) {
+        notices.add("Could not render PDF page for visual inspection; using embedded PDF text.");
+      } else {
+        try {
+          visionExtracted = visionPort.get().extract(visionImage, visionContentType, documentText);
+          visionSucceeded = true;
+        } catch (IOException ex) {
+          log.warn("Vision drone spec extraction degraded gracefully: {}", ex.getMessage());
+          notices.add(
+              "Vision AI extraction unavailable right now; fell back to text & catalog matching.");
+        }
       }
     }
 
@@ -155,7 +157,9 @@ public class DroneSpecExtractionService {
         firstNonBlank(
             visionExtracted == null ? null : visionExtracted.model(), textExtracted.model());
     Optional<DronePresetResponse> preset =
-        DroneSpecCatalog.findBestMatch(model, documentText, filename);
+        model != null && !model.equals(textExtracted.model())
+            ? DroneSpecCatalog.findBestMatch(model, documentText, filename)
+            : preMatchedPreset;
 
     String finalModel = firstNonBlank(model, preset.map(DronePresetResponse::model).orElse(null));
     String manufacturer =
@@ -285,20 +289,21 @@ public class DroneSpecExtractionService {
       return new ExtractedSpecs(
           null, null, null, null, null, null, null, null, null, null, null, List.of());
     }
-    String model = captureGroup(MODEL_PATTERN, rawText);
-    String manufacturer = captureGroup(MANUFACTURER_PATTERN, rawText);
-    String serial = captureGroup(SERIAL_PATTERN, rawText);
-    String regNo = captureGroup(REG_NO_PATTERN, rawText);
-    LocalDate expiry = parseDate(captureGroup(EXPIRY_PATTERN, rawText));
-    BigDecimal mtow = parseMtow(rawText);
-    Integer flightTime = parseInteger(captureGroup(FLIGHT_TIME_PATTERN, rawText));
-    BigDecimal wind = parseDecimal(captureGroup(WIND_PATTERN, rawText));
-    BigDecimal altitude = parseDecimal(captureGroup(ALTITUDE_PATTERN, rawText));
-    String zoom = captureGroup(ZOOM_PATTERN, rawText);
-    String camera = captureGroup(CAMERA_PATTERN, rawText);
+    String normalizedText = rawText.replace('\u00AD', '-').replace('\u00A0', ' ');
+    String model = captureGroup(MODEL_PATTERN, normalizedText);
+    String manufacturer = captureGroup(MANUFACTURER_PATTERN, normalizedText);
+    String serial = captureGroup(SERIAL_PATTERN, normalizedText);
+    String regNo = captureGroup(REG_NO_PATTERN, normalizedText);
+    LocalDate expiry = parseDate(captureGroup(EXPIRY_PATTERN, normalizedText));
+    BigDecimal mtow = parseMtow(normalizedText);
+    Integer flightTime = parseInteger(captureGroup(FLIGHT_TIME_PATTERN, normalizedText));
+    BigDecimal wind = parseDecimal(captureGroup(WIND_PATTERN, normalizedText));
+    BigDecimal altitude = parseDecimal(captureGroup(ALTITUDE_PATTERN, normalizedText));
+    String zoom = captureGroup(ZOOM_PATTERN, normalizedText);
+    String camera = captureGroup(CAMERA_PATTERN, normalizedText);
 
     List<String> features = new ArrayList<>();
-    String lower = rawText.toLowerCase(Locale.ROOT);
+    String lower = normalizedText.toLowerCase(Locale.ROOT);
     if (lower.contains("rtk")) features.add("RTK_POSITIONING");
     if (lower.contains("thermal") || lower.contains("camera nhiệt")) features.add("THERMAL_CAMERA");
     if (lower.contains("lidar")) features.add("LIDAR_SCANNER");
@@ -333,19 +338,47 @@ public class DroneSpecExtractionService {
         List.copyOf(features));
   }
 
-  private PdfInspection inspectPdf(byte[] pdfBytes, boolean renderPageForVision) {
+  private static boolean hasCompleteCoreSpecs(
+      ExtractedSpecs textExtracted, DronePresetResponse preset) {
+    String model = firstNonBlank(textExtracted.model(), preset == null ? null : preset.model());
+    String manufacturer =
+        firstNonBlank(textExtracted.manufacturer(), preset == null ? null : preset.manufacturer());
+    BigDecimal mtow =
+        firstPositive(textExtracted.mtowKg(), preset == null ? null : preset.mtowKg());
+    return model != null
+        && manufacturer != null
+        && firstNonBlank(textExtracted.serialNumber()) != null
+        && firstNonBlank(textExtracted.registrationNumber()) != null
+        && textExtracted.registrationExpiresAt() != null
+        && mtow != null;
+  }
+
+  private String extractPdfText(byte[] pdfBytes) {
     try (PDDocument doc = PDDocument.load(pdfBytes)) {
-      String text = doc.getNumberOfPages() > 0 ? new PDFTextStripper().getText(doc) : "";
-      byte[] png = null;
-      if (renderPageForVision && doc.getNumberOfPages() > 0) {
-        BufferedImage image = new PDFRenderer(doc).renderImageWithDPI(0, 180);
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        ImageIO.write(image, "png", out);
-        png = out.toByteArray();
+      if (doc.getNumberOfPages() <= 0) {
+        return "";
       }
-      return new PdfInspection(text == null ? "" : text, png);
+      PDFTextStripper stripper = new PDFTextStripper();
+      stripper.setStartPage(1);
+      stripper.setEndPage(Math.min(2, doc.getNumberOfPages()));
+      String text = stripper.getText(doc);
+      return text == null ? "" : text;
     } catch (IOException | RuntimeException ex) {
-      return new PdfInspection("", null);
+      return "";
+    }
+  }
+
+  private byte[] renderPdfFirstPageJpeg(byte[] pdfBytes) {
+    try (PDDocument doc = PDDocument.load(pdfBytes)) {
+      if (doc.getNumberOfPages() <= 0) {
+        return null;
+      }
+      BufferedImage image = new PDFRenderer(doc).renderImageWithDPI(0, 130, ImageType.RGB);
+      ByteArrayOutputStream out = new ByteArrayOutputStream();
+      ImageIO.write(image, "jpg", out);
+      return out.toByteArray();
+    } catch (IOException | RuntimeException ex) {
+      return null;
     }
   }
 
@@ -455,6 +488,4 @@ public class DroneSpecExtractionService {
     }
     return null;
   }
-
-  private record PdfInspection(String text, byte[] pageOnePng) {}
 }

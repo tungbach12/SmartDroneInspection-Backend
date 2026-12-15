@@ -4,7 +4,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.smartdroneinspection.shared.api.DroneSpecVisionPort;
@@ -65,6 +68,57 @@ class DroneSpecExtractionServiceTest {
     assertThat(result.features()).contains("RTK_POSITIONING", "THERMAL_CAMERA");
     assertThat(result.suggestedFields())
         .contains("droneName", "serialNumber", "registrationNumber", "registrationExpiresAt");
+  }
+
+  @Test
+  void skipsVisionCallWhenCompleteDigitalPdfIsProvidedAndFallsBackToJpegWhenIncomplete()
+      throws Exception {
+    UserAccess users = activeInspector();
+    DroneSpecVisionPort vision = mock(DroneSpecVisionPort.class);
+    when(vision.extract(any(), anyString(), anyString()))
+        .thenReturn(
+            new ExtractedSpecs(
+                "DJI Matrice 350 RTK",
+                "DJI",
+                "DJI-M350-OCR-01",
+                "VN-DRN-2026-0099",
+                LocalDate.of(2028, 12, 31),
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                List.of("RTK_POSITIONING")));
+    DroneSpecExtractionService service = new DroneSpecExtractionService(users, Optional.of(vision));
+
+    byte[] completePdf =
+        buildPdf(
+            "UAV Registration Certificate",
+            "Drone Model: DJI Matrice 350 RTK",
+            "Manufacturer: DJI",
+            "Serial Number: DJI-M350-SG-0021",
+            "Registration Number: VN-DRN-2026-0021",
+            "Expiry Date: 2028-12-31",
+            "MTOW: 9.20 kg");
+    var fastResult =
+        service.extract(
+            INSPECTOR_ID,
+            new MockMultipartFile("file", "specs.pdf", "application/pdf", completePdf));
+
+    assertThat(fastResult.extractionSource()).isEqualTo("PDF_TEXT_AND_PRESET");
+    assertThat(fastResult.serialNumber()).isEqualTo("DJI-M350-SG-0021");
+    assertThat(fastResult.registrationNumber()).isEqualTo("VN-DRN-2026-0021");
+    verifyNoInteractions(vision);
+
+    byte[] sparsePdf = buildPdf("Scan sample page without serial or registration");
+    var fallbackResult =
+        service.extract(
+            INSPECTOR_ID, new MockMultipartFile("file", "scan.pdf", "application/pdf", sparsePdf));
+
+    assertThat(fallbackResult.extractionSource()).isEqualTo("VISION_AND_PRESET");
+    assertThat(fallbackResult.serialNumber()).isEqualTo("DJI-M350-OCR-01");
+    verify(vision).extract(any(), eq("image/jpeg"), anyString());
   }
 
   @Test
