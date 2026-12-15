@@ -519,7 +519,7 @@ public class ContractWorkflowService
                   : "Every " + input.recurrenceInterval() + "-month inspection";
       String descriptionPrefix =
           selectedAssets.size() > 1 ? selectedAssets.size() + " buildings" : asset.getName();
-      description = descriptionPrefix + " Â· " + cadence;
+      description = descriptionPrefix + " · " + cadence;
     }
 
     ServiceRequest request;
