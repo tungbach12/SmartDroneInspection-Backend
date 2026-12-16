@@ -113,7 +113,6 @@ class ContractDepositReceiptRendererTest {
     ServiceRequestQuote quote =
         new ServiceRequestQuote(
             requestId,
-            description,
             Instant.parse("2027-03-15T01:00:00Z"),
             Instant.parse("2027-03-15T03:00:00Z"),
             contractTotal,

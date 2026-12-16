@@ -252,9 +252,7 @@ class InspectionRecoveryFlowIntegrationTest {
     requests.saveAndFlush(request);
     BigDecimal price = new BigDecimal("10000000");
     ServiceRequestQuote quote =
-        quotes.saveAndFlush(
-            new ServiceRequestQuote(
-                request.getId(), "Bridge inspection", start, end, price, managerId));
+        quotes.saveAndFlush(new ServiceRequestQuote(request.getId(), start, end, price, managerId));
     request.acceptQuote(quote, customerId);
     request.recordSignedContract("contracts/signed.pdf");
     request.initializeDepositTerms(BigDecimal.ZERO, price);

@@ -21,7 +21,6 @@ import java.util.UUID;
  * uniform/shared items.
  */
 public record IssueServiceQuoteRequest(
-    @NotBlank @Size(max = 4000) String scopeSnapshot,
     @NotNull Instant firstOccurrenceStartAt,
     @NotNull Instant firstOccurrenceEndAt,
     @DecimalMin(value = "0.01") BigDecimal pricePerOccurrenceVnd,
@@ -85,13 +84,11 @@ public record IssueServiceQuoteRequest(
   }
 
   public IssueServiceQuoteRequest(
-      String scopeSnapshot,
       Instant firstOccurrenceStartAt,
       Instant firstOccurrenceEndAt,
       BigDecimal pricePerOccurrenceVnd,
       BigDecimal pricePerOccurrenceUsd) {
     this(
-        scopeSnapshot,
         firstOccurrenceStartAt,
         firstOccurrenceEndAt,
         pricePerOccurrenceVnd,
@@ -102,14 +99,12 @@ public record IssueServiceQuoteRequest(
   }
 
   public IssueServiceQuoteRequest(
-      String scopeSnapshot,
       Instant firstOccurrenceStartAt,
       Instant firstOccurrenceEndAt,
       BigDecimal pricePerOccurrenceVnd,
       BigDecimal pricePerOccurrenceUsd,
       List<String> requiredDroneFeatureCodes) {
     this(
-        scopeSnapshot,
         firstOccurrenceStartAt,
         firstOccurrenceEndAt,
         pricePerOccurrenceVnd,
@@ -120,7 +115,6 @@ public record IssueServiceQuoteRequest(
   }
 
   public IssueServiceQuoteRequest(
-      String scopeSnapshot,
       Instant firstOccurrenceStartAt,
       Instant firstOccurrenceEndAt,
       BigDecimal pricePerOccurrenceVnd,
@@ -128,7 +122,6 @@ public record IssueServiceQuoteRequest(
       List<String> requiredDroneFeatureCodes,
       List<String> inspectionItems) {
     this(
-        scopeSnapshot,
         firstOccurrenceStartAt,
         firstOccurrenceEndAt,
         pricePerOccurrenceVnd,

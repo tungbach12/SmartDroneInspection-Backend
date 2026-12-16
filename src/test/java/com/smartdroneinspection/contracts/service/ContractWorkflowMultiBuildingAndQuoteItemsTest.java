@@ -354,7 +354,6 @@ class ContractWorkflowMultiBuildingAndQuoteItemsTest {
 
     IssueServiceQuoteRequest quoteInput =
         new IssueServiceQuoteRequest(
-            "3 buildings itemized scope",
             firstStart,
             firstEnd,
             null,
@@ -526,7 +525,6 @@ class ContractWorkflowMultiBuildingAndQuoteItemsTest {
     ServiceRequestQuote quote =
         new ServiceRequestQuote(
             req.getId(),
-            "Scope",
             Instant.now().plusSeconds(86400L * 25),
             Instant.now().plusSeconds(86400L * 25 + 3600),
             new BigDecimal("2000000"),
@@ -652,7 +650,6 @@ class ContractWorkflowMultiBuildingAndQuoteItemsTest {
 
     IssueServiceQuoteRequest quoteInput =
         new IssueServiceQuoteRequest(
-            "3 buildings distinct sizing",
             firstStart,
             firstEnd,
             null,
@@ -740,7 +737,6 @@ class ContractWorkflowMultiBuildingAndQuoteItemsTest {
 
     IssueServiceQuoteRequest foreignAssetQuote =
         new IssueServiceQuoteRequest(
-            "Invalid asset",
             firstStart,
             firstEnd,
             null,
@@ -757,7 +753,6 @@ class ContractWorkflowMultiBuildingAndQuoteItemsTest {
 
     IssueServiceQuoteRequest missingSecondBuildingQuote =
         new IssueServiceQuoteRequest(
-            "Missing building 2",
             firstStart,
             firstEnd,
             null,
@@ -805,7 +800,6 @@ class ContractWorkflowMultiBuildingAndQuoteItemsTest {
 
     IssueServiceQuoteRequest quoteInput =
         new IssueServiceQuoteRequest(
-            "3 buildings isolated checkpoints",
             firstStart,
             firstEnd,
             null,
@@ -997,7 +991,6 @@ class ContractWorkflowMultiBuildingAndQuoteItemsTest {
             managerId,
             created.id(),
             new IssueServiceQuoteRequest(
-                "3 buildings · Inspection",
                 firstStart,
                 firstEnd,
                 null,

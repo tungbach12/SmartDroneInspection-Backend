@@ -26,9 +26,6 @@ public class ServiceRequestQuote {
   @Column(name = "request_id", nullable = false)
   private UUID requestId;
 
-  @Column(name = "scope_snapshot", nullable = false, length = 4000)
-  private String scopeSnapshot;
-
   @Column(name = "first_occurrence_start_at", nullable = false)
   private Instant firstOccurrenceStartAt;
 
@@ -62,14 +59,12 @@ public class ServiceRequestQuote {
 
   public ServiceRequestQuote(
       UUID requestId,
-      String scopeSnapshot,
       Instant firstOccurrenceStartAt,
       Instant firstOccurrenceEndAt,
       BigDecimal pricePerOccurrenceVnd,
       UUID issuedByUserId) {
     this(
         requestId,
-        scopeSnapshot,
         firstOccurrenceStartAt,
         firstOccurrenceEndAt,
         pricePerOccurrenceVnd,
@@ -79,7 +74,6 @@ public class ServiceRequestQuote {
 
   public ServiceRequestQuote(
       UUID requestId,
-      String scopeSnapshot,
       Instant firstOccurrenceStartAt,
       Instant firstOccurrenceEndAt,
       BigDecimal pricePerOccurrenceVnd,
@@ -87,13 +81,11 @@ public class ServiceRequestQuote {
       UUID issuedByUserId) {
     validate(
         requestId,
-        scopeSnapshot,
         firstOccurrenceStartAt,
         firstOccurrenceEndAt,
         pricePerOccurrenceVnd,
         issuedByUserId);
     this.requestId = requestId;
-    this.scopeSnapshot = scopeSnapshot.trim();
     this.firstOccurrenceStartAt = firstOccurrenceStartAt;
     this.firstOccurrenceEndAt = firstOccurrenceEndAt;
     this.pricePerOccurrenceVnd = normalizePrice(pricePerOccurrenceVnd);
@@ -103,13 +95,11 @@ public class ServiceRequestQuote {
   }
 
   public void revise(
-      String scopeSnapshot,
       Instant firstOccurrenceStartAt,
       Instant firstOccurrenceEndAt,
       BigDecimal pricePerOccurrenceVnd,
       UUID editorUserId) {
     revise(
-        scopeSnapshot,
         firstOccurrenceStartAt,
         firstOccurrenceEndAt,
         pricePerOccurrenceVnd,
@@ -118,7 +108,6 @@ public class ServiceRequestQuote {
   }
 
   public void revise(
-      String scopeSnapshot,
       Instant firstOccurrenceStartAt,
       Instant firstOccurrenceEndAt,
       BigDecimal pricePerOccurrenceVnd,
@@ -126,12 +115,10 @@ public class ServiceRequestQuote {
       UUID editorUserId) {
     validate(
         requestId,
-        scopeSnapshot,
         firstOccurrenceStartAt,
         firstOccurrenceEndAt,
         pricePerOccurrenceVnd,
         editorUserId);
-    this.scopeSnapshot = scopeSnapshot.trim();
     this.firstOccurrenceStartAt = firstOccurrenceStartAt;
     this.firstOccurrenceEndAt = firstOccurrenceEndAt;
     this.pricePerOccurrenceVnd = normalizePrice(pricePerOccurrenceVnd);
@@ -143,14 +130,11 @@ public class ServiceRequestQuote {
 
   private static void validate(
       UUID requestId,
-      String scopeSnapshot,
       Instant firstOccurrenceStartAt,
       Instant firstOccurrenceEndAt,
       BigDecimal pricePerOccurrenceVnd,
       UUID editorUserId) {
     if (requestId == null
-        || scopeSnapshot == null
-        || scopeSnapshot.isBlank()
         || firstOccurrenceStartAt == null
         || firstOccurrenceEndAt == null
         || !firstOccurrenceEndAt.isAfter(firstOccurrenceStartAt)
@@ -189,10 +173,6 @@ public class ServiceRequestQuote {
 
   public UUID getRequestId() {
     return requestId;
-  }
-
-  public String getScopeSnapshot() {
-    return scopeSnapshot;
   }
 
   public Instant getFirstOccurrenceStartAt() {

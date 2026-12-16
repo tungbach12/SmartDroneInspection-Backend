@@ -50,7 +50,6 @@ class ContractStatementRendererTest {
     ServiceRequestQuote quote =
         new ServiceRequestQuote(
             requestId,
-            "Quarterly bridge audit",
             Instant.parse("2027-04-01T01:00:00Z"),
             Instant.parse("2027-04-01T03:00:00Z"),
             contractTotal,

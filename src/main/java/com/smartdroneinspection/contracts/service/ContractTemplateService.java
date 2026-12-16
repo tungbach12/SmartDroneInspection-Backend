@@ -571,7 +571,7 @@ public class ContractTemplateService {
         Map.entry("firstOccurrence", first),
         Map.entry("recurrenceSchedule", schedule),
         Map.entry("requestId", details.id().toString()),
-        Map.entry("scope", text(quote.scopeSnapshot())));
+        Map.entry("scope", items.isBlank() ? text(details.description()) : items));
   }
 
   private static String assetPrefix(Map<UUID, String> names, UUID id) {

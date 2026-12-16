@@ -244,7 +244,6 @@ class ConnectedMainFlowE2eIntegrationTest {
                 .content(
                     objectMapper.writeValueAsString(
                         Map.of(
-                            "scopeSnapshot", "Inspect listed bridge components",
                             "firstOccurrenceStartAt", plannedStart,
                             "firstOccurrenceEndAt", plannedEnd,
                             "inspectorId", inspectorId,

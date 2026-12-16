@@ -533,7 +533,6 @@ class PaymentDueAndDocumentApiIntegrationTest {
   private String quoteBody(Instant start, Instant end, long price) {
     return objectMapper.writeValueAsString(
         Map.of(
-            "scopeSnapshot", "Visual structural check",
             "firstOccurrenceStartAt", start,
             "firstOccurrenceEndAt", end,
             "inspectorId", inspectorUserId,

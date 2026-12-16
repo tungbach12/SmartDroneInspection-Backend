@@ -177,7 +177,7 @@ class FullDatabaseSchemaMigrationTest {
             "71", "72", "73", "74", "75", "76", "77", "78", "79", "80", "81", "82", "83", "84",
             "85", "86", "87", "88", "89", "90", "91", "92", "93", "94", "95", "96", "97", "98",
             "99", "100", "101", "102", "103", "104", "105", "106", "107", "108", "109", "110",
-            "111", "112", "113", "114", "115");
+            "111", "112", "113", "114", "115", "116");
     assertColumns("contract_template_versions", "deleted_at", "deleted_by_user_id");
     assertColumns("platform_operations_settings", "pre_flight_validity_hours");
     assertColumns("service_request_quote_items", "asset_id", "min_photos", "min_videos");
@@ -549,7 +549,7 @@ class FullDatabaseSchemaMigrationTest {
             String.class);
     assertThat(quoteColumns)
         .contains("request_id", "updated_at", "updated_by_user_id", "row_version")
-        .doesNotContain("version_no");
+        .doesNotContain("version_no", "scope_snapshot");
 
     List<String> requestColumns =
         jdbcTemplate.queryForList(
@@ -687,6 +687,7 @@ class FullDatabaseSchemaMigrationTest {
     assertNoColumn("service_request_partner_messages", "has_attachments");
     assertNoColumn("service_request_quotes", "inspector_id");
     assertNoColumn("service_request_quotes", "drone_id");
+    assertNoColumn("service_request_quotes", "scope_snapshot");
     assertColumns("platform_ai_settings", "updated_by_user_id");
     assertNoColumn("platform_ai_settings", "updated_by");
     assertColumns("historical_finding_cases", "owner_customer_id");
