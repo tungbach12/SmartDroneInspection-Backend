@@ -246,7 +246,7 @@ public class ServiceRequestOccurrence {
     validatePayment(reference, amount);
     payment.confirm(
         reference, payment.getPaymentMethod() != null ? payment.getPaymentMethod() : "MANUAL_WIRE");
-    if (!payout.isHeldForRefund()) {
+    if (payout != null && !payout.isHeldForRefund()) {
       payout.markEligible();
     }
     updatedAt = payment.getPaymentConfirmedAt();
@@ -269,7 +269,7 @@ public class ServiceRequestOccurrence {
   public void confirmOnlinePayment(String reference, BigDecimal amount, String method) {
     validatePayment(reference, amount);
     payment.confirm(reference, method);
-    if (!payout.isHeldForRefund()) {
+    if (payout != null && !payout.isHeldForRefund()) {
       payout.markEligible();
     }
     updatedAt = payment.getPaymentConfirmedAt();
@@ -379,8 +379,8 @@ public class ServiceRequestOccurrence {
           "Completed allocation differs from the initiated receivable/platform plan");
     }
     if (payout.getPayoutStatus() != OccurrencePayoutStatus.PAID
-        && getRemainingInspectorNetPayout() != null
-        && normalizedInspectorReduction.compareTo(getRemainingInspectorNetPayout()) > 0) {
+        && getInspectorPayoutTransferDue() != null
+        && normalizedInspectorReduction.compareTo(getInspectorPayoutTransferDue()) > 0) {
       throw new IllegalArgumentException("Refund cannot exceed the unpaid Inspector payout");
     }
     payment.completeRefund(
@@ -621,7 +621,7 @@ public class ServiceRequestOccurrence {
   }
 
   public boolean isPayoutHeldForRefund() {
-    return payout.isHeldForRefund();
+    return payout != null && payout.isHeldForRefund();
   }
 
   public void clearUnpaidPaymentOrder(long orderCode, String method) {
@@ -685,6 +685,46 @@ public class ServiceRequestOccurrence {
     }
   }
 
+  public void recordPayoutAdvance(
+      BigDecimal amount, String reference, String reason, UUID managerId) {
+    if (status != OccurrenceStatus.ASSIGNED
+        || getReportAcceptedAt() == null
+        || getPaymentStatus() != OccurrencePaymentStatus.PAYMENT_DUE
+        || inspectorId == null
+        || payout == null) {
+      throw new IllegalStateException(
+          "Advance requires an accepted, unpaid report with an assigned Inspector");
+    }
+    if (!isPaymentOverdue(Instant.now())) {
+      throw new IllegalStateException(
+          "Customer payment must be overdue before recording an Inspector advance");
+    }
+    BigDecimal netPayout = getRemainingInspectorNetPayout();
+    BigDecimal fullTransfer =
+        netPayout == null ? null : netPayout.setScale(0, java.math.RoundingMode.HALF_UP);
+    payout.recordAdvance(amount, fullTransfer, reference, reason, managerId);
+    updatedAt = payout.getAdvanceRecordedAt();
+  }
+
+  public BigDecimal getPayoutAdvanceAmount() {
+    return payout == null || payout.getAdvanceAmount() == null
+        ? BigDecimal.ZERO
+        : payout.getAdvanceAmount();
+  }
+
+  public BigDecimal getInspectorPayoutTransferDue() {
+    BigDecimal remaining = getRemainingInspectorNetPayout();
+    return remaining == null
+        ? null
+        : remaining.subtract(getPayoutAdvanceAmount()).max(BigDecimal.ZERO);
+  }
+
+  public BigDecimal getPayoutAdvanceRecoveredAmount() {
+    return getPaymentStatus() == OccurrencePaymentStatus.PAID
+        ? getPayoutAdvanceAmount()
+        : BigDecimal.ZERO;
+  }
+
   public void recordPayout(String reference, UUID managerUserId) {
     if (reference == null || reference.isBlank()) {
       throw new IllegalArgumentException("Payout reference is required");
@@ -697,6 +737,11 @@ public class ServiceRequestOccurrence {
     }
     if (inspectorId == null) {
       throw new IllegalStateException("No inspector assigned to receive payout");
+    }
+    if (payout.getAdvanceReference() != null
+        && reference.trim().equalsIgnoreCase(payout.getAdvanceReference())) {
+      throw new IllegalArgumentException(
+          "Final payout must use a different transfer reference from the advance");
     }
     payout.recordPayout(reference, managerUserId, getRemainingInspectorNetPayout());
     updatedAt = payout.getPayoutRecordedAt();
@@ -711,7 +756,8 @@ public class ServiceRequestOccurrence {
     updatedAt = Instant.now();
   }
 
-  public void confirmSepayPayout(String reference, UUID attributedManagerId) {
+  public void confirmSepayPayout(
+      String reference, UUID attributedManagerId, BigDecimal transferAmount) {
     if (reference == null || reference.isBlank()) {
       throw new IllegalArgumentException("Payout reference is required");
     }
@@ -725,7 +771,7 @@ public class ServiceRequestOccurrence {
       throw new IllegalStateException("No inspector assigned to receive payout");
     }
     payout.confirmSepayWebhookPayout(
-        reference, attributedManagerId, getRemainingInspectorNetPayout());
+        reference, attributedManagerId, getPayoutAdvanceAmount().add(transferAmount));
     updatedAt = payout.getPayoutRecordedAt();
   }
 
@@ -843,7 +889,8 @@ public class ServiceRequestOccurrence {
     if (status != OccurrenceStatus.ASSIGNED) {
       return;
     }
-    if (payout.getPayoutStatus() == OccurrencePayoutStatus.PAID) {
+    if (payout.getPayoutStatus() == OccurrencePayoutStatus.PAID
+        || getPayoutAdvanceAmount().signum() > 0) {
       throw new IllegalStateException(
           "Cannot reassign occurrence after inspector payout has been recorded");
     }
@@ -1014,23 +1061,23 @@ public class ServiceRequestOccurrence {
   }
 
   public OccurrencePayoutStatus getPayoutStatus() {
-    return payout.getPayoutStatus();
+    return payout == null ? null : payout.getPayoutStatus();
   }
 
   public String getPayoutReference() {
-    return payout.getPayoutReference();
+    return payout == null ? null : payout.getPayoutReference();
   }
 
   public BigDecimal getFinalPayoutAmount() {
-    return payout.getFinalPayoutAmount();
+    return payout == null ? null : payout.getFinalPayoutAmount();
   }
 
   public UUID getPayoutRecordedByUserId() {
-    return null;
+    return payout == null ? null : payout.getPayoutRecordedByUserId();
   }
 
   public Instant getPayoutRecordedAt() {
-    return payout.getPayoutRecordedAt();
+    return payout == null ? null : payout.getPayoutRecordedAt();
   }
 
   public ServiceInvoice getInvoice() {

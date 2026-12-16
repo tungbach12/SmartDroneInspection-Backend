@@ -12,6 +12,7 @@ import com.smartdroneinspection.contracts.api.dto.request.EvaluatePartnerCandida
 import com.smartdroneinspection.contracts.api.dto.request.InitiateOccurrenceRefundRequest;
 import com.smartdroneinspection.contracts.api.dto.request.IssueServiceQuoteRequest;
 import com.smartdroneinspection.contracts.api.dto.request.ReconcileRefundAllocationRequest;
+import com.smartdroneinspection.contracts.api.dto.request.RecordInspectorPayoutAdvanceRequest;
 import com.smartdroneinspection.contracts.api.dto.request.RecordInspectorReceivableRecoveryRequest;
 import com.smartdroneinspection.contracts.api.dto.request.RecordOccurrencePayoutRequest;
 import com.smartdroneinspection.contracts.api.dto.request.UpdateServiceRequestInspectionItemsRequest;
@@ -424,6 +425,16 @@ public class ContractWorkflowController {
       @PathVariable UUID occurrenceId) {
     return ApiResponse.success(
         workflow.cancelUnpaidPaymentOrder(actorId(jwt), requestId, occurrenceId));
+  }
+
+  @PostMapping("/{requestId}/occurrences/{occurrenceId}/payout-advance")
+  public ApiResponse<OccurrenceFinanceResponse> recordOccurrencePayoutAdvance(
+      @AuthenticationPrincipal Jwt jwt,
+      @PathVariable UUID requestId,
+      @PathVariable UUID occurrenceId,
+      @Valid @RequestBody RecordInspectorPayoutAdvanceRequest request) {
+    return ApiResponse.success(
+        workflow.recordOccurrencePayoutAdvance(actorId(jwt), requestId, occurrenceId, request));
   }
 
   @PostMapping("/{requestId}/occurrences/{occurrenceId}/record-payout")

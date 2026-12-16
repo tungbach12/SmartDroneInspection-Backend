@@ -10,7 +10,7 @@ import java.time.Instant;
 import java.util.UUID;
 
 /**
- * Inspection service settlement and contract deposit rates configured by Admin.
+ * Inspection finance terms configured by Admin.
  *
  * <ul>
  *   <li>Platform commission rate (percentage deducted from Customer order total)
@@ -30,6 +30,9 @@ public class InspectionFinanceSettings {
 
   @Column(name = "deposit_rate", nullable = false, precision = 5, scale = 2)
   private BigDecimal depositRate = DEFAULT_DEPOSIT_RATE;
+
+  @Column(name = "payment_due_days")
+  private Integer paymentDueDays;
 
   @Column(name = "updated_by_user_id")
   private UUID updatedByUserId;
@@ -53,7 +56,18 @@ public class InspectionFinanceSettings {
   }
 
   public void updateRates(BigDecimal commissionRate, BigDecimal depositRate, UUID updatedByUserId) {
+    updateTerms(commissionRate, depositRate, null, updatedByUserId);
+  }
+
+  public void updateTerms(
+      BigDecimal commissionRate,
+      BigDecimal depositRate,
+      Integer paymentDueDays,
+      UUID updatedByUserId) {
     validateRate("commissionRate", commissionRate);
+    if (paymentDueDays != null && (paymentDueDays < 1 || paymentDueDays > 365)) {
+      throw new IllegalArgumentException("Payment term must be between 1 and 365 days");
+    }
     BigDecimal resolvedDepositRate =
         depositRate != null
             ? depositRate
@@ -61,6 +75,9 @@ public class InspectionFinanceSettings {
     validateRate("depositRate", resolvedDepositRate);
     this.commissionRate = commissionRate.setScale(2, java.math.RoundingMode.HALF_UP);
     this.depositRate = resolvedDepositRate.setScale(2, java.math.RoundingMode.HALF_UP);
+    if (paymentDueDays != null) {
+      this.paymentDueDays = paymentDueDays;
+    }
     this.updatedByUserId = updatedByUserId;
     this.updatedAt = Instant.now();
   }
@@ -88,6 +105,10 @@ public class InspectionFinanceSettings {
 
   public BigDecimal getDepositRate() {
     return depositRate != null ? depositRate : DEFAULT_DEPOSIT_RATE;
+  }
+
+  public Integer getPaymentDueDays() {
+    return paymentDueDays;
   }
 
   public UUID getUpdatedByUserId() {

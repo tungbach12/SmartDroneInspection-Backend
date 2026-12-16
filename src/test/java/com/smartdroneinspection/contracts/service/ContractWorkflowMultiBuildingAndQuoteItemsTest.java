@@ -562,7 +562,7 @@ class ContractWorkflowMultiBuildingAndQuoteItemsTest {
     when(occurrences.findPendingOrDueByCustomer(customerId)).thenReturn(List.of(occDue));
     when(occurrences.pagePaidByCustomer(eq(customerId), any()))
         .thenReturn(new org.springframework.data.domain.PageImpl<>(List.of(occPaid)));
-    when(occurrences.findAllPaidForManager()).thenReturn(List.of(occPaid));
+    when(occurrences.findAllCollectedOrDisbursedForManager()).thenReturn(List.of(occPaid));
     when(occurrences.pagePaidForManager(any()))
         .thenReturn(new org.springframework.data.domain.PageImpl<>(List.of(occPaid)));
     when(requests.findByOwnerCustomerIdAndDepositStatusOrderByDepositConfirmedAtDesc(

@@ -21,6 +21,41 @@ class OccurrenceFinanceResponseTest {
   private static final BigDecimal TOTAL = new BigDecimal("1000000.00");
 
   @Test
+  void legacyInvoiceCanBeSettledAndReadWithoutInventingAnInspectorPayout() {
+    Instant start = Instant.parse("2027-01-01T08:00:00Z");
+    var occurrence =
+        new ServiceRequestOccurrence(UUID.randomUUID(), 1, start, start.plusSeconds(3600));
+    occurrence.snapshotFinance(TOTAL, new BigDecimal("15"));
+    occurrence.acceptReport();
+    ReflectionTestUtils.setField(occurrence, "payout", null);
+
+    occurrence.confirmPayment("LEGACY-WIRE", TOTAL, UUID.randomUUID());
+
+    var finance =
+        OccurrenceFinanceResponse.forManager(occurrence, mock(InspectorReceivableRepository.class));
+    assertThat(finance.paymentStatus())
+        .isEqualTo(ServiceRequestOccurrence.OccurrencePaymentStatus.PAID);
+    assertThat(finance.payout()).isNull();
+    assertThat(ServiceRequestOccurrenceResponse.from(occurrence).payout()).isNull();
+    var summary = ManagerFinanceHistoryResponse.summarize(List.of(occurrence));
+    assertThat(summary.totalCustomerPaid()).isEqualByComparingTo(TOTAL);
+    assertThat(summary.paidInspectorPayout()).isZero();
+    assertThat(summary.pendingInspectorPayout()).isZero();
+  }
+
+  @Test
+  void legacyPaidPayoutWithoutAnAmountDoesNotBecomeAnAdvanceOrInventCash() {
+    var occurrence = paidFixture().occurrence();
+    ReflectionTestUtils.setField(occurrence.getPayout(), "finalPayoutAmount", null);
+
+    var item = FinanceHistoryItemResponse.inspector(occurrence, null, null, null, null, null);
+    assertThat(item.status()).isEqualTo("PAID");
+    assertThat(item.amount()).isNull();
+    assertThat(ManagerFinanceHistoryResponse.summarize(List.of(occurrence)).paidInspectorPayout())
+        .isZero();
+  }
+
+  @Test
   void managerViewIncludesRefundsReceivablesAndPayoutBreakdown() {
     Fixture fixture = paidFixture();
 

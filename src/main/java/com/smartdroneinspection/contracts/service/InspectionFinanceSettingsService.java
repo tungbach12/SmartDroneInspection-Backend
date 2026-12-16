@@ -14,7 +14,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Service managing platform-wide inspection commission and contract deposit rates.
+ * Service managing platform-wide inspection finance terms.
  *
  * <p>Commission rate configured here is snapshotted onto inspection occurrences and deducted
  * directly from the Customer order total.
@@ -24,11 +24,15 @@ public class InspectionFinanceSettingsService {
 
   private final InspectionFinanceSettingsRepository repository;
   private final UserAccess users;
+  private final PaymentDueProperties paymentDueProperties;
 
   public InspectionFinanceSettingsService(
-      InspectionFinanceSettingsRepository repository, UserAccess users) {
+      InspectionFinanceSettingsRepository repository,
+      UserAccess users,
+      PaymentDueProperties paymentDueProperties) {
     this.repository = repository;
     this.users = users;
+    this.paymentDueProperties = paymentDueProperties;
   }
 
   @Transactional(readOnly = true)
@@ -36,8 +40,14 @@ public class InspectionFinanceSettingsService {
     requireAdmin(actorId);
     return repository
         .findCurrentSettings()
-        .map(InspectionFinanceSettingsResponse::from)
-        .orElseGet(InspectionFinanceSettingsResponse::unconfigured);
+        .map(
+            settings ->
+                InspectionFinanceSettingsResponse.from(
+                    settings, paymentDueProperties.defaultPaymentDueDays()))
+        .orElseGet(
+            () ->
+                InspectionFinanceSettingsResponse.unconfigured(
+                    paymentDueProperties.defaultPaymentDueDays()));
   }
 
   @Transactional
@@ -48,14 +58,20 @@ public class InspectionFinanceSettingsService {
   @Transactional
   public InspectionFinanceSettingsResponse updateSettings(
       UUID actorId, BigDecimal commissionRate, BigDecimal depositRate) {
+    return updateSettings(actorId, commissionRate, depositRate, null);
+  }
+
+  @Transactional
+  public InspectionFinanceSettingsResponse updateSettings(
+      UUID actorId, BigDecimal commissionRate, BigDecimal depositRate, Integer paymentDueDays) {
     requireAdmin(actorId);
     InspectionFinanceSettings settings = repository.findCurrentSettings().orElse(null);
     if (settings == null) {
       settings = new InspectionFinanceSettings(commissionRate, depositRate, actorId);
-    } else {
-      settings.updateRates(commissionRate, depositRate, actorId);
     }
-    return InspectionFinanceSettingsResponse.from(repository.saveAndFlush(settings));
+    settings.updateTerms(commissionRate, depositRate, paymentDueDays, actorId);
+    return InspectionFinanceSettingsResponse.from(
+        repository.saveAndFlush(settings), paymentDueProperties.defaultPaymentDueDays());
   }
 
   @Transactional(readOnly = true)
@@ -80,7 +96,7 @@ public class InspectionFinanceSettingsService {
 
   @Transactional(readOnly = true)
   public Optional<InspectionFinanceSettings> findCurrentSettings() {
-    return repository.findCurrentSettings();
+    return repository == null ? Optional.empty() : repository.findCurrentSettings();
   }
 
   private void requireAdmin(UUID actorId) {

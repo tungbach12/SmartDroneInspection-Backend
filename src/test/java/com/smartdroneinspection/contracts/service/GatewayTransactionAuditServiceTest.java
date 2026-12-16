@@ -89,6 +89,11 @@ class GatewayTransactionAuditServiceTest {
       var mapped = mapperCaptor.getValue().mapRow(rs, 0);
       assertThat(mapped.matchedTargetKind()).isEqualTo("SETTLEMENT");
       assertThat(mapped.matchedOccurrenceId()).isEqualTo(occId);
+      when(rs.getBoolean("matched_payout")).thenReturn(true);
+      var payout = mapperCaptor.getValue().mapRow(rs, 0);
+      assertThat(payout.matchedTargetKind()).isEqualTo("PAYOUT");
+      assertThat(payout.matchedRequestId()).isEqualTo(reqId);
+      assertThat(payout.matchedOccurrenceId()).isEqualTo(occId);
     } catch (java.sql.SQLException ex) {
       throw new AssertionError(ex);
     }

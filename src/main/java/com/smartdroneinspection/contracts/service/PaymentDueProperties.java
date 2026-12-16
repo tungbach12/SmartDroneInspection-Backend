@@ -15,15 +15,21 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  */
 @ConfigurationProperties("app.payment-due")
 public record PaymentDueProperties(
-    @DefaultValue("15d") Duration dueWindow, @DefaultValue("true") boolean enabled) {
+    @DefaultValue("7d") Duration dueWindow, @DefaultValue("true") boolean enabled) {
 
   public PaymentDueProperties() {
-    this(Duration.ofDays(15), true);
+    this(Duration.ofDays(7), true);
   }
 
   public PaymentDueProperties {
     if (dueWindow == null || dueWindow.isNegative() || dueWindow.isZero()) {
-      dueWindow = Duration.ofDays(15);
+      dueWindow = Duration.ofDays(7);
     }
+  }
+
+  public int defaultPaymentDueDays() {
+    long wholeDays = dueWindow.toDays();
+    long roundedDays = dueWindow.equals(Duration.ofDays(wholeDays)) ? wholeDays : wholeDays + 1;
+    return (int) Math.clamp(roundedDays, 1, 365);
   }
 }

@@ -186,11 +186,9 @@ public record ManagerFinanceHistoryResponse(
       BigDecimal grossCommission = nonNullZero(occurrence.getCommissionAmount());
       BigDecimal commissionReduction = completedCommissionReduction(occurrence);
       BigDecimal netCommission = grossCommission.subtract(commissionReduction).max(BigDecimal.ZERO);
-      BigDecimal inspectorNet = resolveInspectorNetPayout(occurrence);
-      Instant payoutUpdatedAt =
-          occurrence.getPayout() != null
-              ? occurrence.getPayout().getUpdatedAt()
-              : occurrence.getUpdatedAt();
+      var payout = occurrence.getPayout();
+      BigDecimal inspectorNet = payout == null ? null : resolveInspectorNetPayout(occurrence);
+      Instant payoutUpdatedAt = payout == null ? null : payout.getUpdatedAt();
 
       return new ManagerFinanceHistoryItem(
           occurrence.getId(),
@@ -218,7 +216,7 @@ public record ManagerFinanceHistoryResponse(
           occurrence.getPaymentMethod(),
           occurrence.getPaymentReference(),
           occurrence.getPaymentConfirmedAt(),
-          occurrence.getPayoutStatus().name(),
+          payout == null ? null : payout.getPayoutStatus().name(),
           occurrence.getPayoutReference(),
           occurrence.getPayoutRecordedAt(),
           payoutUpdatedAt);
@@ -291,12 +289,18 @@ public record ManagerFinanceHistoryResponse(
         totalRefunded = totalRefunded.add(refunded);
         totalCommission = totalCommission.add(netComm);
       }
+      if (occ.getPayout() == null) {
+        continue;
+      }
       BigDecimal inspectorNet = resolveInspectorNetPayout(occ);
       totalInspector = totalInspector.add(inspectorNet);
       if (occ.getPayoutStatus() == OccurrencePayoutStatus.PAID) {
-        paidInspector = paidInspector.add(inspectorNet);
+        paidInspector = paidInspector.add(nonNullZero(occ.getFinalPayoutAmount()));
       } else {
-        pendingInspector = pendingInspector.add(inspectorNet);
+        paidInspector = paidInspector.add(occ.getPayoutAdvanceAmount());
+        pendingInspector =
+            pendingInspector.add(
+                inspectorNet.subtract(occ.getPayoutAdvanceAmount()).max(BigDecimal.ZERO));
       }
     }
 

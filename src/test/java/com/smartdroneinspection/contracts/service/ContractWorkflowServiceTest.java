@@ -907,7 +907,7 @@ class ContractWorkflowServiceTest {
     var page =
         new org.springframework.data.domain.PageImpl<ServiceRequestOccurrence>(
             List.of(paidOccurrence), pageable, 1);
-    when(occurrences.findAllPaidForManager()).thenReturn(List.of(paidOccurrence));
+    when(occurrences.findAllCollectedOrDisbursedForManager()).thenReturn(List.of(paidOccurrence));
     when(occurrences.pagePaidForManager(pageable)).thenReturn(page);
     when(requests.findById(requestId))
         .thenReturn(
@@ -1006,7 +1006,7 @@ class ContractWorkflowServiceTest {
     settledOcc1.confirmOnlinePayment("VNP-BAL-7M", new BigDecimal("7000000.00"), "VNPAY");
 
     var pageable = org.springframework.data.domain.PageRequest.of(0, 20);
-    when(occurrences.findAllPaidForManager()).thenReturn(List.of(settledOcc1));
+    when(occurrences.findAllCollectedOrDisbursedForManager()).thenReturn(List.of(settledOcc1));
     when(occurrences.pagePaidForManager(pageable))
         .thenReturn(
             new org.springframework.data.domain.PageImpl<>(List.of(settledOcc1), pageable, 1));
@@ -2703,6 +2703,30 @@ class ContractWorkflowServiceTest {
   }
 
   @Test
+  void manualConfirmationRequiresClearingAnOpenOnlineOrder() {
+    UUID requestId = UUID.randomUUID();
+    UUID occurrenceId = UUID.randomUUID();
+    var request = requestWithId(requestId, LocalDate.of(2027, 2, 1), LocalDate.of(2027, 2, 10));
+    var occurrence =
+        new ServiceRequestOccurrence(requestId, 1, Instant.now(), Instant.now().plusSeconds(3600));
+    occurrence.snapshotFinance(new BigDecimal("11000000"), new BigDecimal("15"));
+    occurrence.acceptReport();
+    occurrence.assignSepayOrder(12345L);
+    when(requests.findWithLockById(requestId)).thenReturn(Optional.of(request));
+    when(occurrences.findWithLockById(occurrenceId)).thenReturn(Optional.of(occurrence));
+    var input = new ConfirmOccurrencePaymentRequest("WIRE-1", new BigDecimal("11000000"), null);
+
+    assertThatThrownBy(
+            () -> service.confirmOccurrencePayment(managerId, requestId, occurrenceId, input))
+        .isInstanceOfSatisfying(
+            BusinessException.class,
+            error -> assertThat(error.code()).isEqualTo("PAYMENT_ORDER_ALREADY_OPEN"));
+    assertThat(occurrence.getPaymentStatus())
+        .isEqualTo(ServiceRequestOccurrence.OccurrencePaymentStatus.PAYMENT_DUE);
+    assertThat(occurrence.getGatewayOrderCode()).isEqualTo(12345L);
+  }
+
+  @Test
   @DisplayName("Manager confirms exact matching payment amount; mismatched amount is rejected")
   void managerPaymentConfirmationRequiresMatchingAmount() {
     UUID requestId = UUID.randomUUID();
@@ -2940,8 +2964,12 @@ class ContractWorkflowServiceTest {
     assertThat(occurrence.getPayout().getPayoutRecordedByUserId()).isEqualTo(managerId);
     assertThat(service.requiresPayoutBeforePublish(inspectionId)).isFalse();
 
-    // Idempotent duplicate webhook
+    assertThat(occurrence.getFinalPayoutAmount()).isEqualByComparingTo("10200003");
+    service.applySepayWebhookPayout(checkout.orderCode(), 10200003L, "FT261124-AUTO");
     service.applySepayWebhookPayout(checkout.orderCode(), 8345455L, "FT261124-AUTO");
+    service.applySepayWebhookPayout(checkout.orderCode(), 10200003L, "OTHER-TRANSFER");
+    assertThat(occurrence.getPayoutReference()).isEqualTo("FT261124-AUTO");
+    assertThat(occurrence.getFinalPayoutAmount()).isEqualByComparingTo("10200003");
   }
 
   @Test
@@ -3701,7 +3729,7 @@ class ContractWorkflowServiceTest {
     assertThat(customerHistory.contractDeposits().getFirst().receiptFileName())
         .startsWith("contract-deposit-receipt-");
 
-    when(occurrences.findAllPaidForManager()).thenReturn(List.of());
+    when(occurrences.findAllCollectedOrDisbursedForManager()).thenReturn(List.of());
     when(occurrences.pagePaidForManager(any()))
         .thenReturn(org.springframework.data.domain.Page.empty());
     when(requests.findByDepositStatusOrderByDepositConfirmedAtDesc(
@@ -4113,6 +4141,29 @@ class ContractWorkflowServiceTest {
     assertThat(managerStatus.commissionAmount()).isNotNull();
     assertThat(managerStatus.inspectorNetPayout()).isNotNull();
     assertThat(managerStatus.payoutHeldForRefund()).isTrue();
+  }
+
+  @Test
+  void unpaidSepayInvoiceIsReadableWhenCheckoutIsDisabled() {
+    UUID inspectionId = UUID.randomUUID();
+    var occurrence =
+        new ServiceRequestOccurrence(
+            UUID.randomUUID(), 1, Instant.now(), Instant.now().plusSeconds(3600));
+    occurrence.snapshotFinance(new BigDecimal("5000000"), BigDecimal.ZERO);
+    occurrence.acceptReport();
+    occurrence.assignSepayOrder(12345L);
+    when(occurrences.findByInspectionId(inspectionId)).thenReturn(Optional.of(occurrence));
+    when(sepayGateway.createPaymentLink(anyLong(), anyLong(), anyString(), any(), any(), any()))
+        .thenThrow(
+            new BusinessException(
+                HttpStatus.SERVICE_UNAVAILABLE, "PAYMENT_GATEWAY_DISABLED", "Checkout disabled"));
+
+    var details = service.getPaymentStatus(null, inspectionId);
+
+    assertThat(details.paid()).isFalse();
+    assertThat(details.paymentStatus()).isEqualTo("PAYMENT_DUE");
+    assertThat(details.orderCode()).isEqualTo(12345L);
+    assertThat(details.checkoutUrl()).isNull();
   }
 
   @Test

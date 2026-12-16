@@ -136,7 +136,7 @@ app:
     resolved-validity: ${REINSPECTION_RESOLVED_VALIDITY:90d}
   payment-due:
     enabled: ${PAYMENT_DUE_ENABLED:true}
-    due-window: ${PAYMENT_DUE_WINDOW:15d}
+    due-window: ${PAYMENT_DUE_WINDOW:7d}
     expiry-cron: ${PAYMENT_DUE_EXPIRY_CRON:0 15 8 * * *}
   auth-retention:
     enabled: ${AUTH_RETENTION_ENABLED:true}
