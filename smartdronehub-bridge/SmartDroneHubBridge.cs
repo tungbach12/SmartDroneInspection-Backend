@@ -1675,7 +1675,7 @@ namespace SmartDroneHubBridge
         {
             return "{"
                 + "\"installed\":true,"
-                + "\"version\":\"1.0.5\","
+                + "\"version\":\"1.0.6\","
                 + "\"mavlinkConnected\":" + (snap.Connected ? "true" : "false") + ","
                 + "\"signalState\":" + Escape(snap.SignalState) + ","
                 + "\"mavlinkSource\":" + Escape(snap.SourceLabel) + ","
@@ -1802,6 +1802,7 @@ namespace SmartDroneHubBridge
         private readonly ToolStripMenuItem _serialMenuItem;
         private readonly ToolStripMenuItem _udpTargetMenuItem;
         private readonly ToolStripMenuItem _autoStartItem;
+        private readonly ToolStripMenuItem _disconnectItem;
         private readonly System.Windows.Forms.Timer _uiTimer;
         private readonly TelemetryState _telemetry = new TelemetryState();
         private readonly CancellationTokenSource _shutdownCts = new CancellationTokenSource();
@@ -1846,8 +1847,9 @@ namespace SmartDroneHubBridge
             _autoStartItem.Checked = InstallHelper.IsAutoStartEnabled();
             _autoStartItem.Click += OnToggleAutoStart;
 
-            ToolStripMenuItem disconnectItem = new ToolStripMenuItem("Stop Active Stream");
-            disconnectItem.Click += delegate { StopStream(); };
+            _disconnectItem = new ToolStripMenuItem("Stop Active Stream");
+            _disconnectItem.Enabled = false;
+            _disconnectItem.Click += delegate { StopStream(); };
 
             ToolStripMenuItem openPortalItem = new ToolStripMenuItem("Open SmartDroneInspection Web");
             openPortalItem.Click += delegate
@@ -1865,7 +1867,7 @@ namespace SmartDroneHubBridge
             menu.Items.Add(_serialMenuItem);
             menu.Items.Add(_udpTargetMenuItem);
             menu.Items.Add(_autoStartItem);
-            menu.Items.Add(disconnectItem);
+            menu.Items.Add(_disconnectItem);
             menu.Items.Add(openPortalItem);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(exitItem);
@@ -2351,12 +2353,9 @@ namespace SmartDroneHubBridge
                     string[] lines = headerText.Split(new string[] { "\r\n" }, StringSplitOptions.None);
                     if (lines.Length == 0) return;
 
-                    string[] reqLine = lines[0].Split(' ');
-                    if (reqLine.Length < 2) return;
-                    string method = reqLine[0].Trim();
-                    string rawTarget = reqLine[1].Trim();
-                    int qIdx = rawTarget.IndexOf('?');
-                    string path = qIdx >= 0 ? rawTarget.Substring(0, qIdx) : rawTarget;
+                    string method;
+                    string path;
+                    if (!TryParseHttpRequestTarget(lines[0], out method, out path)) return;
 
                     string origin = null;
                     int contentLength = 0;
@@ -2625,11 +2624,28 @@ namespace SmartDroneHubBridge
             }
         }
 
-        private static string GetQueryParam(string query, string key)
+        internal static bool TryParseHttpRequestTarget(string requestLine, out string method, out string path)
+        {
+            method = null;
+            path = null;
+            if (string.IsNullOrEmpty(requestLine)) return false;
+            // Use char[] overload so both .NET Framework 4.x and Mono resolve Split(params char[]).
+            string[] reqLine = requestLine.Split(new char[] { ' ' });
+            if (reqLine.Length < 2) return false;
+            method = reqLine[0].Trim();
+            string rawTarget = reqLine[1].Trim();
+            if (string.IsNullOrEmpty(method) || string.IsNullOrEmpty(rawTarget)) return false;
+            int qIdx = rawTarget.IndexOf('?');
+            path = qIdx >= 0 ? rawTarget.Substring(0, qIdx) : rawTarget;
+            return true;
+        }
+
+        internal static string GetQueryParam(string query, string key)
         {
             if (string.IsNullOrEmpty(query)) return null;
             string q = query.StartsWith("?", StringComparison.Ordinal) ? query.Substring(1) : query;
-            string[] pairs = q.Split('&');
+            // Use char[] overload so both .NET Framework 4.x and Mono resolve Split(params char[]).
+            string[] pairs = q.Split(new char[] { '&' });
             for (int i = 0; i < pairs.Length; i++)
             {
                 int eq = pairs[i].IndexOf('=');
@@ -2682,6 +2698,7 @@ namespace SmartDroneHubBridge
                 }
                 _wsConnected = false;
                 _isStreaming = false;
+                _lastConnectionError = null;
             }
         }
 
@@ -2984,6 +3001,8 @@ namespace SmartDroneHubBridge
                 _trayIcon.Icon = nextState == 2 ? _iconGreen : (nextState == 1 ? _iconAmber : _iconGray);
             }
 
+            _disconnectItem.Enabled = _isStreaming;
+
             string statusErr = ResolveStatusError();
             if (webActive)
             {
@@ -3007,9 +3026,18 @@ namespace SmartDroneHubBridge
             }
             else if (snap.Connected)
             {
-                _statusItem.Text = degraded
-                    ? "Status: Weak drone signal (" + (snap.SourceLabel ?? "MAVLink") + ")"
-                    : "Status: Drone ready (" + (snap.SourceLabel ?? "MAVLink") + ")";
+                string readyPrefix = degraded
+                    ? "Weak drone signal (" + (snap.SourceLabel ?? "MAVLink") + ")"
+                    : "Drone ready (" + (snap.SourceLabel ?? "MAVLink") + ")";
+                if (!string.IsNullOrEmpty(statusErr))
+                {
+                    string compact = statusErr.Length > 48 ? statusErr.Substring(0, 45) + "..." : statusErr;
+                    _statusItem.Text = "Status: " + readyPrefix + " — " + compact;
+                }
+                else
+                {
+                    _statusItem.Text = "Status: " + readyPrefix;
+                }
             }
             else if (!string.IsNullOrEmpty(statusErr))
             {
@@ -3037,7 +3065,9 @@ namespace SmartDroneHubBridge
                 ? (degraded ? "SmartDroneHub: Weak Signal" : "SmartDroneHub: Streaming")
                 : (_isStreaming
                     ? (!string.IsNullOrEmpty(statusErr) ? "SmartDroneHub: Web Error" : "SmartDroneHub: Connecting...")
-                    : (snap.Connected ? "SmartDroneHub: Drone Ready" : "SmartDroneHub: Waiting"));
+                    : (!string.IsNullOrEmpty(statusErr)
+                        ? "SmartDroneHub: Web Error"
+                        : (snap.Connected ? "SmartDroneHub: Drone Ready" : "SmartDroneHub: Waiting")));
             _trayIcon.Text = tip.Length > 63 ? tip.Substring(0, 63) : tip;
         }
 
@@ -3372,6 +3402,16 @@ namespace SmartDroneHubBridge
             if (!SecurityPolicy.IsRejectedWebSocketError(new Exception("The server returned status code '401' when status code '101' was expected."))) return 68;
             if (!SecurityPolicy.IsRejectedWebSocketError(new Exception("The remote server returned an error: (403) Forbidden."))) return 70;
             if (SecurityPolicy.IsRejectedWebSocketError(new TimeoutException("Timed out after 4000ms"))) return 69;
+
+            // 8. Validate deep-link query parsing & TCP HTTP fallback request-line parsing (.NET 4.x compatibility)
+            Uri deepLinkUri = new Uri("smartdronehub://connect?ticket=tk-deep&wsUrl=ws%3A%2F%2F100.76.210.67%3A3000%2Fapi%2Fv1%2Fws%2Ftelemetry");
+            if (BridgeApplicationContext.GetQueryParam(deepLinkUri.Query, "ticket") != "tk-deep") return 71;
+            if (BridgeApplicationContext.GetQueryParam(deepLinkUri.Query, "wsUrl") != "ws://100.76.210.67:3000/api/v1/ws/telemetry") return 72;
+            string reqMethod;
+            string reqPath;
+            if (!BridgeApplicationContext.TryParseHttpRequestTarget("POST /connect?foo=1 HTTP/1.1", out reqMethod, out reqPath)
+                || reqMethod != "POST"
+                || reqPath != "/connect") return 73;
 
             Console.WriteLine("SELF_TEST_OK");
             return 0;
