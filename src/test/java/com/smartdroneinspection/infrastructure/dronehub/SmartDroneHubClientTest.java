@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.smartdroneinspection.inspections.spi.SmartDroneHubPort;
+import com.smartdroneinspection.shared.exception.BusinessException;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -13,6 +14,7 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
 import org.springframework.web.client.RestClient;
 
 class SmartDroneHubClientTest {
@@ -111,6 +113,35 @@ class SmartDroneHubClientTest {
     assertThatThrownBy(() -> port.missionTelemetry(UUID.randomUUID(), UUID.randomUUID()))
         .isInstanceOf(SmartDroneHubUnavailableException.class)
         .hasMessageContaining("HTTP 404");
+  }
+
+  @Test
+  void mapsHubConflictResponseToConflictBusinessException() throws Exception {
+    startServer(
+        exchange ->
+            respond(
+                exchange,
+                409,
+                "{\"detail\":\"The single telemetry stream is already assigned to an active field session\"}"));
+    SmartDroneHubPort port = client();
+    assertThatThrownBy(
+            () ->
+                port.createMission(
+                    new SmartDroneHubPort.MissionRequest(
+                        UUID.randomUUID(),
+                        UUID.randomUUID(),
+                        "Bridge",
+                        null,
+                        null,
+                        List.of(),
+                        "AUTO")))
+        .isInstanceOfSatisfying(
+            BusinessException.class,
+            ex -> {
+              assertThat(ex.status()).isEqualTo(HttpStatus.CONFLICT);
+              assertThat(ex.code()).isEqualTo("SMARTDRONEHUB_CONFLICT");
+              assertThat(ex.getMessage()).contains("already assigned to an active field session");
+            });
   }
 
   @Test

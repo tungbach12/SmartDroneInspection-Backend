@@ -1,9 +1,14 @@
 package com.smartdroneinspection.infrastructure.dronehub;
 
 import com.smartdroneinspection.inspections.spi.SmartDroneHubPort;
+import com.smartdroneinspection.shared.exception.BusinessException;
 import java.time.Instant;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.springframework.core.ParameterizedTypeReference;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
@@ -229,10 +234,31 @@ public class SmartDroneHubClient implements SmartDroneHubPort {
       java.math.BigDecimal longitude,
       String locationDescription) {}
 
-  private static SmartDroneHubUnavailableException mapped(RestClientResponseException exception) {
+  private static final Pattern DETAIL_PATTERN =
+      Pattern.compile("\"detail\"\\s*:\\s*\"((?:\\\\.|[^\"])*)\"");
+
+  private static BusinessException mapped(RestClientResponseException exception) {
     HttpStatusCode status = exception.getStatusCode();
+    if (status.value() == 409) {
+      String detail =
+          extractDetail(exception.getResponseBodyAsString())
+              .orElse("Telemetry stream is already assigned to another active field session.");
+      return new BusinessException(HttpStatus.CONFLICT, "SMARTDRONEHUB_CONFLICT", detail);
+    }
     String detail = "SmartDroneHub request was rejected (HTTP " + status.value() + ")";
     return new SmartDroneHubUnavailableException(detail, exception);
+  }
+
+  private static Optional<String> extractDetail(String body) {
+    if (body == null || body.isBlank()) {
+      return Optional.empty();
+    }
+    Matcher matcher = DETAIL_PATTERN.matcher(body);
+    if (!matcher.find()) {
+      return Optional.empty();
+    }
+    String value = matcher.group(1).replace("\\\"", "\"").trim();
+    return value.isEmpty() ? Optional.empty() : Optional.of(value);
   }
 
   private record Envelope<T>(boolean success, String message, T data) {}

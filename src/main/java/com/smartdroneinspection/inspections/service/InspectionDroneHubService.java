@@ -280,6 +280,7 @@ public class InspectionDroneHubService {
                 () ->
                     failure(HttpStatus.NOT_FOUND, "INSPECTION_NOT_FOUND", "Inspection not found."));
     UUID hubSlotId = flightId != null ? flightId : sessionId;
+    releaseUnrecordedSiblingSlots(inspectionId, sessionId, hubSlotId);
     SmartDroneHubPort.MissionRequest request =
         new SmartDroneHubPort.MissionRequest(
             inspectionId,
@@ -316,6 +317,7 @@ public class InspectionDroneHubService {
       requireSessionFlight(inspectionId, sessionId, flightId);
     }
     UUID hubSlotId = flightId != null ? flightId : sessionId;
+    releaseUnrecordedSiblingSlots(inspectionId, sessionId, hubSlotId);
     return hub.issueBridgeTicket(actorId, inspectionId, hubSlotId);
   }
 
@@ -602,7 +604,15 @@ public class InspectionDroneHubService {
           "Live telemetry is available only while the Inspector session is active.");
     }
     UUID hubSlotId = flightId != null ? flightId : sessionId;
-    SmartDroneHubPort.Telemetry raw = hub.missionTelemetry(inspectionId, hubSlotId);
+    SmartDroneHubPort.Telemetry raw;
+    try {
+      raw = hub.missionTelemetry(inspectionId, hubSlotId);
+    } catch (BusinessException exception) {
+      if (isMissingHubMission(exception)) {
+        return null;
+      }
+      throw exception;
+    }
     if (raw != null
         && !"MISSION_PLANNER_MAVLINK".equals(raw.telemetrySource())
         && raw.connected()
@@ -1258,6 +1268,26 @@ public class InspectionDroneHubService {
                 * Math.sin(dLon / 2)
                 * Math.sin(dLon / 2);
     return 2 * earth * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  }
+
+  private void releaseUnrecordedSiblingSlots(UUID inspectionId, UUID sessionId, UUID hubSlotId) {
+    if (flights == null || hub == null || sessionId == null) {
+      return;
+    }
+    for (FieldSessionFlight sibling :
+        flights.findByFieldSessionIdOrderByFlightNumberAsc(sessionId)) {
+      if (sibling.getId() != null
+          && !sibling.getId().equals(hubSlotId)
+          && !sibling.hasPersistedReport()) {
+        clearHubSlotQuietly(inspectionId, sibling.getId());
+      }
+    }
+  }
+
+  private static boolean isMissingHubMission(BusinessException exception) {
+    return HttpStatus.BAD_GATEWAY.equals(exception.status())
+        && exception.getMessage() != null
+        && exception.getMessage().contains("HTTP 404");
   }
 
   private static BusinessException failure(HttpStatus status, String code, String detail) {

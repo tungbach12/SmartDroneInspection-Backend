@@ -249,3 +249,26 @@ def test_can_restart_live_mission_after_flight_report_completed():
         assert restarted.status_code == 200
         assert restarted.json()["message"] == "Success"
         assert restarted.json()["data"]["distanceFlownMeters"] == 0.0
+
+
+def test_idle_unconnected_mavlink_slot_is_replaced_when_switching_flights():
+    first = payload("AUTO")
+    second = payload("AUTO")
+    with TestClient(hub.app) as client:
+        assert client.post("/api/v1/missions", json=first).status_code == 200
+        switched = client.post("/api/v1/missions", json=second)
+        assert switched.status_code == 200
+        assert (
+            client.get(
+                f"/api/v1/missions/{first['inspectionId']}"
+                f"/field-sessions/{first['fieldSessionId']}/telemetry"
+            ).status_code
+            == 404
+        )
+        assert (
+            client.get(
+                f"/api/v1/missions/{second['inspectionId']}"
+                f"/field-sessions/{second['fieldSessionId']}/telemetry"
+            ).status_code
+            == 200
+        )

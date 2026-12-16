@@ -551,11 +551,21 @@ async def create_mission(request: MissionCreate) -> dict[str, Any]:
     if source == "MAVLINK":
         if explicit_mavlink and not snapshot["connected"]:
             raise HTTPException(status_code=503, detail="No fresh MAVLink telemetry is connected")
-        if active_missions:
+        blocking_missions = [
+            active
+            for active in active_missions
+            if snapshot["connected"]
+            or active.source != "MAVLINK"
+            or active.state != MissionState.READY
+        ]
+        if blocking_missions:
             raise HTTPException(
                 status_code=409,
                 detail="The single telemetry stream is already assigned to an active field session",
             )
+        for key, active in list(missions.items()):
+            if active in active_missions and key != mission_key:
+                missions.pop(key, None)
     elif any(active.source == "MAVLINK" for active in active_missions):
         raise HTTPException(
             status_code=409,

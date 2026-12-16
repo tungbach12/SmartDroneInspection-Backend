@@ -236,6 +236,50 @@ class MultiFlightSessionServiceTest {
     verify(hub).clearMission(inspectionId, sessionId);
   }
 
+  @Test
+  void startReleasesUnrecordedSiblingFlightSlotsBeforeCreatingMission() {
+    UUID flight1Id = UUID.randomUUID();
+    UUID flight2Id = UUID.randomUUID();
+    UUID flight3Id = UUID.randomUUID();
+    FieldSessionFlight recorded =
+        new FieldSessionFlight(sessionId, inspectionId, 1, LocalDate.of(2026, 11, 23), "Flight #1");
+    recorded.recordReport(
+        "MISSION_PLANNER_MAVLINK",
+        Instant.parse("2026-11-23T08:00:00Z"),
+        Instant.parse("2026-11-23T08:05:00Z"),
+        300,
+        420.0,
+        45.0,
+        98,
+        74,
+        "READY",
+        "Done",
+        "[]");
+    FieldSessionFlight idleSibling =
+        new FieldSessionFlight(sessionId, inspectionId, 2, LocalDate.of(2026, 11, 23), "Flight #2");
+    FieldSessionFlight thirdRecorded =
+        new FieldSessionFlight(sessionId, inspectionId, 3, LocalDate.of(2026, 11, 23), "Flight #3");
+    thirdRecorded.recordReport(
+        "IMPORTED_LOG_CSV", null, null, 120, 100.0, 25.0, null, null, "UNKNOWN", "Imported", "[]");
+    setFlightId(recorded, flight1Id);
+    setFlightId(idleSibling, flight2Id);
+    setFlightId(thirdRecorded, flight3Id);
+
+    when(flights.findByIdAndFieldSessionIdAndInspectionId(flight1Id, sessionId, inspectionId))
+        .thenReturn(Optional.of(recorded));
+    when(flights.findByFieldSessionIdOrderByFlightNumberAsc(sessionId))
+        .thenReturn(java.util.List.of(recorded, idleSibling, thirdRecorded));
+    SmartDroneHubPort.Mission mission = mock(SmartDroneHubPort.Mission.class);
+    when(hub.createMission(any())).thenReturn(mission);
+
+    service.start(actorId, inspectionId, sessionId, "AUTO", flight1Id);
+
+    verify(hub).clearMission(inspectionId, flight2Id);
+    verify(hub, never()).clearMission(inspectionId, flight1Id);
+    verify(hub, never()).clearMission(inspectionId, flight3Id);
+    verify(hub).createMission(any());
+  }
+
   private static void setFlightId(FieldSessionFlight flight, UUID id) {
     try {
       var field = FieldSessionFlight.class.getDeclaredField("id");
