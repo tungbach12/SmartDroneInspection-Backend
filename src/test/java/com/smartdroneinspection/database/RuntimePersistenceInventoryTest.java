@@ -104,6 +104,8 @@ class RuntimePersistenceInventoryTest {
           "audit_events",
           "notifications",
           "platform_ai_settings",
+          "contract_template_versions",
+          "service_request_contract_drafts",
           "service_requests",
           "service_request_deposits",
           "service_request_assets",
@@ -167,7 +169,7 @@ class RuntimePersistenceInventoryTest {
             .stream()
             .collect(Collectors.toSet());
 
-    assertThat(TARGET_APPLICATION_TABLES).hasSize(57);
+    assertThat(TARGET_APPLICATION_TABLES).hasSize(59);
     assertThat(RUNTIME_ENTITY_TABLES).hasSize(56);
     assertThat(actualApplicationTables)
         .containsExactlyInAnyOrderElementsOf(TARGET_APPLICATION_TABLES);
