@@ -373,7 +373,6 @@ class ServiceRequestLifecycleTest {
     ServiceRequestQuote quote =
         new ServiceRequestQuote(
             requestId,
-            "Scope",
             Instant.parse("2027-02-01T09:00:00Z"),
             Instant.parse("2027-02-01T11:00:00Z"),
             new BigDecimal("100.00"),

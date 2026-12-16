@@ -296,7 +296,6 @@ class InspectionFinanceApiIntegrationTest {
                 .content(
                     objectMapper.writeValueAsString(
                         Map.of(
-                            "scopeSnapshot", "Visual structural check",
                             "firstOccurrenceStartAt", start,
                             "firstOccurrenceEndAt", end,
                             "inspectorId", inspectorUserId,

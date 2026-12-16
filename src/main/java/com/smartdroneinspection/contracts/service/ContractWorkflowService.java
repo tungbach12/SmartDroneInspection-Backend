@@ -1169,7 +1169,6 @@ public class ContractWorkflowService
         quote =
             new ServiceRequestQuote(
                 requestId,
-                input.scopeSnapshot(),
                 input.firstOccurrenceStartAt(),
                 input.firstOccurrenceEndAt(),
                 quoteUnitPrice,
@@ -1178,7 +1177,6 @@ public class ContractWorkflowService
         quotes.saveAndFlush(quote);
       } else {
         existing.revise(
-            input.scopeSnapshot(),
             input.firstOccurrenceStartAt(),
             input.firstOccurrenceEndAt(),
             quoteUnitPrice,
@@ -5139,7 +5137,7 @@ public class ContractWorkflowService
           (actor_user_id, action, aggregate_type, aggregate_id,
            before_status, after_status, aggregate_version, safe_metadata, created_at)
         VALUES (?, 'MF2_QUOTE_SAVED', 'SERVICE_REQUEST', ?, ?, ?, ?,
-          jsonb_build_object('quoteId', ?::text, 'scopeSnapshot', ?::text,
+          jsonb_build_object('quoteId', ?::text,
             'firstOccurrenceStartAt', ?::text, 'firstOccurrenceEndAt', ?::text,
             'inspectorId', ?::text, 'droneId', ?::text,
             'pricePerOccurrenceVnd', ?::text, 'previousPricePerOccurrenceVnd', ?::text,
@@ -5151,7 +5149,6 @@ public class ContractWorkflowService
         request.getStatus().name(),
         quote.getRowVersion(),
         quote.getId().toString(),
-        quote.getScopeSnapshot(),
         quote.getFirstOccurrenceStartAt().toString(),
         quote.getFirstOccurrenceEndAt().toString(),
         quote.getInspectorId() == null ? null : quote.getInspectorId().toString(),
@@ -5173,7 +5170,7 @@ public class ContractWorkflowService
            before_status, after_status, aggregate_version, safe_metadata, created_at)
         VALUES (?, 'MF2_QUOTE_ACCEPTED', 'SERVICE_REQUEST', ?, 'QUOTED', 'ACCEPTED', ?,
           jsonb_build_object('quoteId', ?::text, 'acceptedAt', ?::text,
-            'scopeSnapshot', ?::text, 'firstOccurrenceStartAt', ?::text,
+            'firstOccurrenceStartAt', ?::text,
             'firstOccurrenceEndAt', ?::text, 'inspectorId', ?::text,
             'droneId', ?::text, 'pricePerOccurrenceVnd', ?::text), CURRENT_TIMESTAMP)
         """,
@@ -5182,7 +5179,6 @@ public class ContractWorkflowService
         quote.getRowVersion(),
         quote.getId().toString(),
         request.getAcceptedAt() == null ? null : request.getAcceptedAt().toString(),
-        quote.getScopeSnapshot(),
         quote.getFirstOccurrenceStartAt().toString(),
         quote.getFirstOccurrenceEndAt().toString(),
         quote.getInspectorId() == null ? null : quote.getInspectorId().toString(),

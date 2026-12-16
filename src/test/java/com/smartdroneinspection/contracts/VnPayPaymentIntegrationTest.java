@@ -424,7 +424,6 @@ class VnPayPaymentIntegrationTest {
                 .content(
                     objectMapper.writeValueAsString(
                         Map.of(
-                            "scopeSnapshot", "Tower inspection quote",
                             "firstOccurrenceStartAt", start,
                             "firstOccurrenceEndAt", end,
                             "inspectorId", inspectorUserId,

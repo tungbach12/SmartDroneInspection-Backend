@@ -9,7 +9,6 @@ import java.util.UUID;
 
 public record ServiceRequestQuoteResponse(
     UUID id,
-    String scopeSnapshot,
     Instant firstOccurrenceStartAt,
     Instant firstOccurrenceEndAt,
     /** Legacy Inspector recorded on quotes issued before assignment moved to dispatch. */
@@ -85,7 +84,6 @@ public record ServiceRequestQuoteResponse(
 
   public ServiceRequestQuoteResponse(
       UUID id,
-      String scopeSnapshot,
       Instant firstOccurrenceStartAt,
       Instant firstOccurrenceEndAt,
       UUID inspectorId,
@@ -101,7 +99,6 @@ public record ServiceRequestQuoteResponse(
       List<String> requiredDroneFeatureCodes) {
     this(
         id,
-        scopeSnapshot,
         firstOccurrenceStartAt,
         firstOccurrenceEndAt,
         inspectorId,
@@ -123,7 +120,6 @@ public record ServiceRequestQuoteResponse(
 
   public ServiceRequestQuoteResponse(
       UUID id,
-      String scopeSnapshot,
       Instant firstOccurrenceStartAt,
       Instant firstOccurrenceEndAt,
       UUID inspectorId,
@@ -140,7 +136,6 @@ public record ServiceRequestQuoteResponse(
       List<QuoteLineItemResponse> lineItems) {
     this(
         id,
-        scopeSnapshot,
         firstOccurrenceStartAt,
         firstOccurrenceEndAt,
         inspectorId,
@@ -179,7 +174,6 @@ public record ServiceRequestQuoteResponse(
         items == null ? List.of() : items.stream().map(QuoteLineItemResponse::from).toList();
     return new ServiceRequestQuoteResponse(
         quote.getId(),
-        quote.getScopeSnapshot(),
         quote.getFirstOccurrenceStartAt(),
         quote.getFirstOccurrenceEndAt(),
         quote.getInspectorId(),

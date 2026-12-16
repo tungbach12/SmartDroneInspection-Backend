@@ -349,12 +349,36 @@ namespace SmartDroneHubBridge
 
     internal static class SecurityPolicy
     {
-        private static readonly HashSet<string> AllowedWsHosts = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        private const string ProductionHost = "smartdroneinspection.duckdns.org";
+
+        public static bool IsTailscaleOrLocalHost(string host)
         {
-            "smartdroneinspection.duckdns.org",
-            "localhost",
-            "127.0.0.1"
-        };
+            if (string.IsNullOrEmpty(host))
+            {
+                return false;
+            }
+            string trimmed = host.Trim();
+            if (string.Equals(trimmed, "localhost", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(trimmed, "127.0.0.1", StringComparison.Ordinal))
+            {
+                return true;
+            }
+            if (trimmed.EndsWith(".ts.net", StringComparison.OrdinalIgnoreCase) && trimmed.Length > 7)
+            {
+                return true;
+            }
+            IPAddress ip;
+            if (IPAddress.TryParse(trimmed, out ip) && ip.AddressFamily == AddressFamily.InterNetwork)
+            {
+                byte[] bytes = ip.GetAddressBytes();
+                // Tailscale CGNAT range: 100.64.0.0/10 (100.64.0.0 - 100.127.255.255)
+                if (bytes.Length == 4 && bytes[0] == 100 && bytes[1] >= 64 && bytes[1] <= 127)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
 
         public static bool IsAllowedOrigin(string origin)
         {
@@ -373,12 +397,11 @@ namespace SmartDroneHubBridge
             {
                 return false;
             }
-            if (string.Equals(parsed.Host, "smartdroneinspection.duckdns.org", StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(parsed.Host, ProductionHost, StringComparison.OrdinalIgnoreCase))
             {
                 return isHttps || isHttp;
             }
-            return string.Equals(parsed.Host, "localhost", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(parsed.Host, "127.0.0.1", StringComparison.Ordinal);
+            return IsTailscaleOrLocalHost(parsed.Host);
         }
 
         public static string ValidateAndBuildWsUri(string rawWsUrl, string ticket, string resumeToken)
@@ -389,17 +412,18 @@ namespace SmartDroneHubBridge
             {
                 return null;
             }
-            if (!AllowedWsHosts.Contains(parsed.Host))
+            bool isProd = string.Equals(parsed.Host, ProductionHost, StringComparison.OrdinalIgnoreCase);
+            bool isTrustedDevOrTailscale = IsTailscaleOrLocalHost(parsed.Host);
+            if (!isProd && !isTrustedDevOrTailscale)
             {
                 return null;
             }
-            bool isLocal = string.Equals(parsed.Host, "localhost", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(parsed.Host, "127.0.0.1", StringComparison.Ordinal);
-            if (!isLocal && !string.Equals(parsed.Scheme, "wss", StringComparison.OrdinalIgnoreCase))
+            if (isProd && !string.Equals(parsed.Scheme, "wss", StringComparison.OrdinalIgnoreCase))
             {
                 return null;
             }
-            if (isLocal && !string.Equals(parsed.Scheme, "ws", StringComparison.OrdinalIgnoreCase)
+            if (isTrustedDevOrTailscale
+                && !string.Equals(parsed.Scheme, "ws", StringComparison.OrdinalIgnoreCase)
                 && !string.Equals(parsed.Scheme, "wss", StringComparison.OrdinalIgnoreCase))
             {
                 return null;
@@ -419,6 +443,36 @@ namespace SmartDroneHubBridge
                 return null;
             }
             return cleanBase + "?ticket=" + Uri.EscapeDataString(ticket);
+        }
+
+        public static bool IsRejectedWebSocketError(Exception ex)
+        {
+            Exception cur = ex;
+            for (int depth = 0; cur != null && depth < 8; depth++, cur = cur.InnerException)
+            {
+                WebException webEx = cur as WebException;
+                if (webEx != null)
+                {
+                    HttpWebResponse httpResp = webEx.Response as HttpWebResponse;
+                    if (httpResp != null)
+                    {
+                        int code = (int)httpResp.StatusCode;
+                        if (code == 400 || code == 401 || code == 403 || code == 404)
+                        {
+                            return true;
+                        }
+                    }
+                }
+
+                string msg = cur.Message ?? "";
+                if (Regex.IsMatch(msg, @"(?:status(?:\s+code)?\s*[:=]?\s*'?|HTTP/[\d.]+\s+|\()(400|401|403|404)\b", RegexOptions.IgnoreCase)
+                    || msg.IndexOf("Unauthorized", StringComparison.OrdinalIgnoreCase) >= 0
+                    || msg.IndexOf("Forbidden", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    return true;
+                }
+            }
+            return false;
         }
     }
 
@@ -1621,7 +1675,7 @@ namespace SmartDroneHubBridge
         {
             return "{"
                 + "\"installed\":true,"
-                + "\"version\":\"1.0.4\","
+                + "\"version\":\"1.0.5\","
                 + "\"mavlinkConnected\":" + (snap.Connected ? "true" : "false") + ","
                 + "\"signalState\":" + Escape(snap.SignalState) + ","
                 + "\"mavlinkSource\":" + Escape(snap.SourceLabel) + ","
@@ -1755,7 +1809,9 @@ namespace SmartDroneHubBridge
 
         private CancellationTokenSource _streamCts;
         private HttpListener _httpListener;
+        private TcpListener _tcpFallbackListener;
         private volatile bool _isStreaming;
+        private volatile bool _wsConnected;
         private volatile bool _shutdownRequested;
         private volatile string _selectedSerialPort;
         private volatile string _configuredUdpTarget;
@@ -2218,6 +2274,7 @@ namespace SmartDroneHubBridge
             }
             catch
             {
+                RunTcpFallbackHttpServer(token);
                 return;
             }
 
@@ -2237,6 +2294,146 @@ namespace SmartDroneHubBridge
             try { listener.Stop(); } catch { }
         }
 
+        private void RunTcpFallbackHttpServer(CancellationToken token)
+        {
+            TcpListener tcp = null;
+            try
+            {
+                tcp = new TcpListener(IPAddress.Loopback, 18551);
+                tcp.Start();
+                _tcpFallbackListener = tcp;
+            }
+            catch
+            {
+                return;
+            }
+
+            while (!token.IsCancellationRequested)
+            {
+                try
+                {
+                    TcpClient client = tcp.AcceptTcpClient();
+                    Task.Run(delegate { HandleTcpHttpClient(client); });
+                }
+                catch
+                {
+                    if (token.IsCancellationRequested) break;
+                    Thread.Sleep(500);
+                }
+            }
+            try { tcp.Stop(); } catch { }
+        }
+
+        private void HandleTcpHttpClient(TcpClient client)
+        {
+            try
+            {
+                client.ReceiveTimeout = 3000;
+                client.SendTimeout = 3000;
+                using (client)
+                using (NetworkStream stream = client.GetStream())
+                {
+                    byte[] buffer = new byte[65536];
+                    int totalRead = 0;
+                    int headerEnd = -1;
+                    while (totalRead < buffer.Length)
+                    {
+                        int n = stream.Read(buffer, totalRead, buffer.Length - totalRead);
+                        if (n <= 0) break;
+                        totalRead += n;
+                        string soFar = Encoding.UTF8.GetString(buffer, 0, totalRead);
+                        headerEnd = soFar.IndexOf("\r\n\r\n", StringComparison.Ordinal);
+                        if (headerEnd >= 0) break;
+                    }
+                    if (headerEnd < 0) return;
+
+                    string headerText = Encoding.UTF8.GetString(buffer, 0, headerEnd);
+                    string[] lines = headerText.Split(new string[] { "\r\n" }, StringSplitOptions.None);
+                    if (lines.Length == 0) return;
+
+                    string[] reqLine = lines[0].Split(' ');
+                    if (reqLine.Length < 2) return;
+                    string method = reqLine[0].Trim();
+                    string rawTarget = reqLine[1].Trim();
+                    int qIdx = rawTarget.IndexOf('?');
+                    string path = qIdx >= 0 ? rawTarget.Substring(0, qIdx) : rawTarget;
+
+                    string origin = null;
+                    int contentLength = 0;
+                    for (int i = 1; i < lines.Length; i++)
+                    {
+                        int colon = lines[i].IndexOf(':');
+                        if (colon <= 0) continue;
+                        string name = lines[i].Substring(0, colon).Trim();
+                        string val = lines[i].Substring(colon + 1).Trim();
+                        if (string.Equals(name, "Origin", StringComparison.OrdinalIgnoreCase))
+                        {
+                            origin = val;
+                        }
+                        else if (string.Equals(name, "Content-Length", StringComparison.OrdinalIgnoreCase))
+                        {
+                            int parsedLen;
+                            if (int.TryParse(val, NumberStyles.Integer, CultureInfo.InvariantCulture, out parsedLen) && parsedLen > 0)
+                            {
+                                contentLength = Math.Min(parsedLen, 65536);
+                            }
+                        }
+                    }
+
+                    int bodyStart = headerEnd + 4;
+                    while (contentLength > 0 && (totalRead - bodyStart) < contentLength && totalRead < buffer.Length)
+                    {
+                        int n = stream.Read(buffer, totalRead, buffer.Length - totalRead);
+                        if (n <= 0) break;
+                        totalRead += n;
+                    }
+                    int bodyBytes = Math.Max(0, Math.Min(contentLength, totalRead - bodyStart));
+                    string reqBody = bodyBytes > 0 ? Encoding.UTF8.GetString(buffer, bodyStart, bodyBytes) : "";
+
+                    int statusCode;
+                    string jsonBody;
+                    ProcessLocalHttpEndpoint(method, path, origin, reqBody, out statusCode, out jsonBody);
+                    WriteTcpHttpResponse(stream, statusCode, origin, jsonBody);
+                }
+            }
+            catch
+            {
+            }
+        }
+
+        private static void WriteTcpHttpResponse(NetworkStream stream, int statusCode, string origin, string jsonBody)
+        {
+            byte[] payload = string.IsNullOrEmpty(jsonBody) ? new byte[0] : Encoding.UTF8.GetBytes(jsonBody);
+            string reason = statusCode == 200 ? "OK"
+                : (statusCode == 202 ? "Accepted"
+                : (statusCode == 204 ? "No Content"
+                : (statusCode == 400 ? "Bad Request"
+                : (statusCode == 403 ? "Forbidden" : "Not Found"))));
+            StringBuilder sb = new StringBuilder();
+            sb.Append("HTTP/1.1 ").Append(statusCode).Append(' ').Append(reason).Append("\r\n");
+            if (SecurityPolicy.IsAllowedOrigin(origin))
+            {
+                sb.Append("Access-Control-Allow-Origin: ").Append(origin).Append("\r\n");
+                sb.Append("Vary: Origin\r\n");
+            }
+            sb.Append("Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n");
+            sb.Append("Access-Control-Allow-Headers: Content-Type\r\n");
+            sb.Append("Access-Control-Allow-Private-Network: true\r\n");
+            if (payload.Length > 0)
+            {
+                sb.Append("Content-Type: application/json; charset=utf-8\r\n");
+            }
+            sb.Append("Content-Length: ").Append(payload.Length).Append("\r\n");
+            sb.Append("Connection: close\r\n\r\n");
+            byte[] headerBytes = Encoding.ASCII.GetBytes(sb.ToString());
+            stream.Write(headerBytes, 0, headerBytes.Length);
+            if (payload.Length > 0)
+            {
+                stream.Write(payload, 0, payload.Length);
+            }
+            stream.Flush();
+        }
+
         private void HandleHttpRequest(HttpListenerContext ctx)
         {
             HttpListenerRequest req = ctx.Request;
@@ -2253,88 +2450,109 @@ namespace SmartDroneHubBridge
                 resp.Headers["Access-Control-Allow-Headers"] = "Content-Type";
                 resp.Headers["Access-Control-Allow-Private-Network"] = "true";
 
-                if (string.Equals(req.HttpMethod, "OPTIONS", StringComparison.OrdinalIgnoreCase))
+                string path = req.Url != null ? req.Url.AbsolutePath : "/";
+                string reqBody = "";
+                if (string.Equals(req.HttpMethod, "POST", StringComparison.OrdinalIgnoreCase))
+                {
+                    using (StreamReader reader = new StreamReader(req.InputStream, Encoding.UTF8))
+                    {
+                        reqBody = reader.ReadToEnd();
+                    }
+                }
+
+                int statusCode;
+                string jsonBody;
+                ProcessLocalHttpEndpoint(req.HttpMethod, path, origin, reqBody, out statusCode, out jsonBody);
+                if (statusCode == 204)
                 {
                     resp.StatusCode = 204;
                     resp.Close();
                     return;
                 }
-
-                string path = req.Url != null ? req.Url.AbsolutePath : "/";
-                if (string.Equals(req.HttpMethod, "GET", StringComparison.OrdinalIgnoreCase)
-                    && string.Equals(path, "/status", StringComparison.OrdinalIgnoreCase))
-                {
-                    string body = JsonHelper.BuildStatusJson(_telemetry.Snapshot(), _isStreaming, _selectedSerialPort, _configuredUdpTarget, ResolveStatusError());
-                    WriteJson(resp, 200, body);
-                    return;
-                }
-
-                if (string.Equals(req.HttpMethod, "POST", StringComparison.OrdinalIgnoreCase)
-                    && string.Equals(path, "/serial", StringComparison.OrdinalIgnoreCase))
-                {
-                    if (!string.IsNullOrEmpty(origin) && !SecurityPolicy.IsAllowedOrigin(origin))
-                    {
-                        WriteJson(resp, 403, "{\"error\":\"ORIGIN_FORBIDDEN\"}");
-                        return;
-                    }
-                    string reqBody;
-                    using (StreamReader reader = new StreamReader(req.InputStream, Encoding.UTF8))
-                    {
-                        reqBody = reader.ReadToEnd();
-                    }
-                    string requestedPort = JsonHelper.ExtractJsonString(reqBody, "port");
-                    string normalizedPort;
-                    if (!SerialHelper.TryParsePortName(requestedPort, out normalizedPort))
-                    {
-                        WriteJson(resp, 400, "{\"error\":\"INVALID_SERIAL_PORT\"}");
-                        return;
-                    }
-                    SelectSerialPort(normalizedPort);
-                    string statusBody = JsonHelper.BuildStatusJson(_telemetry.Snapshot(), _isStreaming, _selectedSerialPort, _configuredUdpTarget, ResolveStatusError());
-                    WriteJson(resp, 200, statusBody);
-                    return;
-                }
-
-                if (string.Equals(req.HttpMethod, "POST", StringComparison.OrdinalIgnoreCase)
-                    && string.Equals(path, "/connect", StringComparison.OrdinalIgnoreCase))
-                {
-                    if (!string.IsNullOrEmpty(origin) && !SecurityPolicy.IsAllowedOrigin(origin))
-                    {
-                        WriteJson(resp, 403, "{\"error\":\"ORIGIN_FORBIDDEN\"}");
-                        return;
-                    }
-                    string body;
-                    using (StreamReader reader = new StreamReader(req.InputStream, Encoding.UTF8))
-                    {
-                        body = reader.ReadToEnd();
-                    }
-                    string ticket = JsonHelper.ExtractJsonString(body, "ticket");
-                    string wsUrl = JsonHelper.ExtractJsonString(body, "wsUrl");
-                    string fullWsUri = SecurityPolicy.ValidateAndBuildWsUri(wsUrl, ticket, null);
-                    if (string.IsNullOrEmpty(fullWsUri))
-                    {
-                        WriteJson(resp, 400, "{\"error\":\"INVALID_BRIDGE_REQUEST\"}");
-                        return;
-                    }
-                    StartStream(wsUrl, ticket);
-                    WriteJson(resp, 202, "{\"accepted\":true}");
-                    return;
-                }
-
-                if (string.Equals(req.HttpMethod, "POST", StringComparison.OrdinalIgnoreCase)
-                    && string.Equals(path, "/disconnect", StringComparison.OrdinalIgnoreCase))
-                {
-                    StopStream();
-                    WriteJson(resp, 200, "{\"disconnected\":true}");
-                    return;
-                }
-
-                WriteJson(resp, 404, "{\"error\":\"NOT_FOUND\"}");
+                WriteJson(resp, statusCode, jsonBody);
             }
             catch
             {
                 try { resp.StatusCode = 500; resp.Close(); } catch { }
             }
+        }
+
+        private void ProcessLocalHttpEndpoint(string method, string path, string origin, string reqBody, out int statusCode, out string jsonBody)
+        {
+            if (string.Equals(method, "OPTIONS", StringComparison.OrdinalIgnoreCase))
+            {
+                statusCode = 204;
+                jsonBody = null;
+                return;
+            }
+
+            bool webStreaming = _isStreaming && _wsConnected;
+            if (string.Equals(method, "GET", StringComparison.OrdinalIgnoreCase)
+                && string.Equals(path, "/status", StringComparison.OrdinalIgnoreCase))
+            {
+                statusCode = 200;
+                jsonBody = JsonHelper.BuildStatusJson(_telemetry.Snapshot(), webStreaming, _selectedSerialPort, _configuredUdpTarget, ResolveStatusError());
+                return;
+            }
+
+            if (string.Equals(method, "POST", StringComparison.OrdinalIgnoreCase)
+                && string.Equals(path, "/serial", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!string.IsNullOrEmpty(origin) && !SecurityPolicy.IsAllowedOrigin(origin))
+                {
+                    statusCode = 403;
+                    jsonBody = "{\"error\":\"ORIGIN_FORBIDDEN\"}";
+                    return;
+                }
+                string requestedPort = JsonHelper.ExtractJsonString(reqBody, "port");
+                string normalizedPort;
+                if (!SerialHelper.TryParsePortName(requestedPort, out normalizedPort))
+                {
+                    statusCode = 400;
+                    jsonBody = "{\"error\":\"INVALID_SERIAL_PORT\"}";
+                    return;
+                }
+                SelectSerialPort(normalizedPort);
+                statusCode = 200;
+                jsonBody = JsonHelper.BuildStatusJson(_telemetry.Snapshot(), webStreaming, _selectedSerialPort, _configuredUdpTarget, ResolveStatusError());
+                return;
+            }
+
+            if (string.Equals(method, "POST", StringComparison.OrdinalIgnoreCase)
+                && string.Equals(path, "/connect", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!string.IsNullOrEmpty(origin) && !SecurityPolicy.IsAllowedOrigin(origin))
+                {
+                    statusCode = 403;
+                    jsonBody = "{\"error\":\"ORIGIN_FORBIDDEN\"}";
+                    return;
+                }
+                string ticket = JsonHelper.ExtractJsonString(reqBody, "ticket");
+                string wsUrl = JsonHelper.ExtractJsonString(reqBody, "wsUrl");
+                string fullWsUri = SecurityPolicy.ValidateAndBuildWsUri(wsUrl, ticket, null);
+                if (string.IsNullOrEmpty(fullWsUri))
+                {
+                    statusCode = 400;
+                    jsonBody = "{\"error\":\"INVALID_BRIDGE_REQUEST\"}";
+                    return;
+                }
+                StartStream(wsUrl, ticket);
+                statusCode = 202;
+                jsonBody = "{\"accepted\":true}";
+                return;
+            }
+
+            if (string.Equals(method, "POST", StringComparison.OrdinalIgnoreCase)
+                && string.Equals(path, "/disconnect", StringComparison.OrdinalIgnoreCase))
+            {
+                StopStream();
+                statusCode = 200;
+                jsonBody = "{\"disconnected\":true}";
+                return;
+            }
+
+            statusCode = 404;
+            jsonBody = "{\"error\":\"NOT_FOUND\"}";
         }
 
         private static void WriteJson(HttpListenerResponse resp, int status, string json)
@@ -2444,6 +2662,7 @@ namespace SmartDroneHubBridge
                 }
                 _streamCts = CancellationTokenSource.CreateLinkedTokenSource(_shutdownCts.Token);
                 streamCts = _streamCts;
+                _wsConnected = false;
                 _isStreaming = true;
                 _lastConnectionError = null;
             }
@@ -2461,6 +2680,7 @@ namespace SmartDroneHubBridge
                     _streamCts.Dispose();
                     _streamCts = null;
                 }
+                _wsConnected = false;
                 _isStreaming = false;
             }
         }
@@ -2470,6 +2690,7 @@ namespace SmartDroneHubBridge
             string resumeToken = null;
             bool usedInitialTicket = false;
             bool sessionEnded = false;
+            int consecutiveFailures = 0;
 
             while (!token.IsCancellationRequested && !sessionEnded)
             {
@@ -2486,38 +2707,55 @@ namespace SmartDroneHubBridge
                 ClientWebSocket ws = new ClientWebSocket();
                 try
                 {
+                    Uri wsUri = new Uri(connectUri);
                     ws.Options.KeepAliveInterval = TimeSpan.FromSeconds(20);
-                    ws.ConnectAsync(new Uri(connectUri), token).GetAwaiter().GetResult();
+                    if (SecurityPolicy.IsTailscaleOrLocalHost(wsUri.Host))
+                    {
+                        try { ws.Options.Proxy = null; } catch { }
+                    }
+                    ws.ConnectAsync(wsUri, token).GetAwaiter().GetResult();
+                    _wsConnected = true;
                     _lastConnectionError = null;
-                    ShowBalloon("Connected to SmartDroneInspection", "Streaming live MAVLink telemetry securely over HTTPS/WSS.");
+                    consecutiveFailures = 0;
+                    ShowBalloon("Connected to SmartDroneInspection", "Streaming live MAVLink telemetry securely over WebSocket.");
 
                     Task receiveTask = Task.Run(delegate
                     {
-                        byte[] recvBuf = new byte[4096];
-                        while (ws.State == WebSocketState.Open && !token.IsCancellationRequested)
+                        try
                         {
-                            ArraySegment<byte> seg = new ArraySegment<byte>(recvBuf);
-                            WebSocketReceiveResult res = ws.ReceiveAsync(seg, token).GetAwaiter().GetResult();
-                            if (res.MessageType == WebSocketMessageType.Close)
+                            byte[] recvBuf = new byte[4096];
+                            while (ws.State == WebSocketState.Open && !token.IsCancellationRequested)
                             {
-                                break;
-                            }
-                            string text = Encoding.UTF8.GetString(recvBuf, 0, res.Count);
-                            string msgType = JsonHelper.ExtractJsonString(text, "type");
-                            if (string.Equals(msgType, "CONNECTED", StringComparison.OrdinalIgnoreCase))
-                            {
-                                string rt = JsonHelper.ExtractJsonString(text, "resumeToken");
-                                if (!string.IsNullOrEmpty(rt))
+                                ArraySegment<byte> seg = new ArraySegment<byte>(recvBuf);
+                                WebSocketReceiveResult res = ws.ReceiveAsync(seg, token).GetAwaiter().GetResult();
+                                if (res.MessageType == WebSocketMessageType.Close)
                                 {
-                                    resumeToken = rt;
+                                    break;
+                                }
+                                string text = Encoding.UTF8.GetString(recvBuf, 0, res.Count);
+                                string msgType = JsonHelper.ExtractJsonString(text, "type");
+                                if (string.Equals(msgType, "CONNECTED", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    string rt = JsonHelper.ExtractJsonString(text, "resumeToken");
+                                    if (!string.IsNullOrEmpty(rt))
+                                    {
+                                        resumeToken = rt;
+                                    }
+                                }
+                                else if (string.Equals(msgType, "SESSION_COMPLETED", StringComparison.OrdinalIgnoreCase)
+                                    || string.Equals(msgType, "SESSION_REPLACED", StringComparison.OrdinalIgnoreCase)
+                                    || string.Equals(msgType, "SESSION_CLEARED", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    sessionEnded = true;
+                                    break;
                                 }
                             }
-                            else if (string.Equals(msgType, "SESSION_COMPLETED", StringComparison.OrdinalIgnoreCase)
-                                || string.Equals(msgType, "SESSION_REPLACED", StringComparison.OrdinalIgnoreCase)
-                                || string.Equals(msgType, "SESSION_CLEARED", StringComparison.OrdinalIgnoreCase))
+                        }
+                        catch (Exception recvEx)
+                        {
+                            if (!token.IsCancellationRequested && !sessionEnded)
                             {
-                                sessionEnded = true;
-                                break;
+                                _lastConnectionError = recvEx.Message;
                             }
                         }
                     });
@@ -2551,14 +2789,31 @@ namespace SmartDroneHubBridge
                 }
                 catch (Exception ex)
                 {
+                    _wsConnected = false;
                     if (!token.IsCancellationRequested && !sessionEnded)
                     {
+                        consecutiveFailures++;
+                        if (SecurityPolicy.IsRejectedWebSocketError(ex))
+                        {
+                            resumeToken = null;
+                            _lastConnectionError = "Web session expired or rejected. Click Open/Pair Bridge in browser.";
+                            ShowBalloon("SmartDroneHub Bridge disconnected", "Web session expired or rejected. Click Open/Pair Bridge in the browser.");
+                            break;
+                        }
+                        if (!string.IsNullOrEmpty(resumeToken) && consecutiveFailures >= 30)
+                        {
+                            resumeToken = null;
+                            _lastConnectionError = "Lost connection to web session. Click Open/Pair Bridge in browser.";
+                            ShowBalloon("SmartDroneHub Bridge disconnected", "Could not reach the web session. Click Open/Pair Bridge in the browser.");
+                            break;
+                        }
                         _lastConnectionError = ex.Message;
                         Thread.Sleep(2000);
                     }
                 }
                 finally
                 {
+                    _wsConnected = false;
                     try { ws.Dispose(); } catch { }
                 }
 
@@ -2572,6 +2827,7 @@ namespace SmartDroneHubBridge
             {
                 if (_streamCts != null && _streamCts.Token == token)
                 {
+                    _wsConnected = false;
                     _isStreaming = false;
                 }
             }
@@ -2720,7 +2976,8 @@ namespace SmartDroneHubBridge
         {
             TelemetrySnapshot snap = _telemetry.Snapshot();
             bool degraded = string.Equals(snap.SignalState, "DEGRADED", StringComparison.OrdinalIgnoreCase);
-            int nextState = (_isStreaming && snap.Connected && !degraded) ? 2 : (snap.Connected ? 1 : 0);
+            bool webActive = _isStreaming && _wsConnected;
+            int nextState = (webActive && snap.Connected && !degraded) ? 2 : (snap.Connected ? 1 : 0);
             if (nextState != _lastTrayState)
             {
                 _lastTrayState = nextState;
@@ -2728,13 +2985,25 @@ namespace SmartDroneHubBridge
             }
 
             string statusErr = ResolveStatusError();
-            if (_isStreaming)
+            if (webActive)
             {
                 _statusItem.Text = snap.Connected
                     ? (degraded
                         ? "Status: Weak signal, holding last telemetry (" + (snap.SourceLabel ?? "MAVLink") + ")"
                         : "Status: Streaming live (" + (snap.SourceLabel ?? "MAVLink") + ")")
                     : "Status: Connected to Web, waiting for Drone heartbeat";
+            }
+            else if (_isStreaming)
+            {
+                if (!string.IsNullOrEmpty(statusErr))
+                {
+                    string compact = statusErr.Length > 66 ? statusErr.Substring(0, 63) + "..." : statusErr;
+                    _statusItem.Text = "Status: Web error - " + compact;
+                }
+                else
+                {
+                    _statusItem.Text = "Status: Connecting to web session...";
+                }
             }
             else if (snap.Connected)
             {
@@ -2764,9 +3033,11 @@ namespace SmartDroneHubBridge
                 _telemetryItem.Text = "Telemetry: —";
             }
 
-            string tip = _isStreaming
+            string tip = webActive
                 ? (degraded ? "SmartDroneHub: Weak Signal" : "SmartDroneHub: Streaming")
-                : (snap.Connected ? "SmartDroneHub: Drone Ready" : "SmartDroneHub: Waiting");
+                : (_isStreaming
+                    ? (!string.IsNullOrEmpty(statusErr) ? "SmartDroneHub: Web Error" : "SmartDroneHub: Connecting...")
+                    : (snap.Connected ? "SmartDroneHub: Drone Ready" : "SmartDroneHub: Waiting"));
             _trayIcon.Text = tip.Length > 63 ? tip.Substring(0, 63) : tip;
         }
 
@@ -2798,6 +3069,11 @@ namespace SmartDroneHubBridge
             {
                 try { listener.Stop(); } catch { }
             }
+            TcpListener tcp = _tcpFallbackListener;
+            if (tcp != null)
+            {
+                try { tcp.Stop(); } catch { }
+            }
         }
 
         private void OnExit(object sender, EventArgs e)
@@ -2809,6 +3085,11 @@ namespace SmartDroneHubBridge
             if (listener != null)
             {
                 try { listener.Stop(); } catch { }
+            }
+            TcpListener tcp = _tcpFallbackListener;
+            if (tcp != null)
+            {
+                try { tcp.Stop(); } catch { }
             }
             _uiTimer.Stop();
             _trayIcon.Visible = false;
@@ -2851,6 +3132,12 @@ namespace SmartDroneHubBridge
             if (okResume != "wss://smartdroneinspection.duckdns.org/api/v1/ws/telemetry?resumeToken=rt-2") return 11;
             if (SecurityPolicy.ValidateAndBuildWsUri("wss://evil.example.com/api/v1/ws/telemetry", "tk-1", null) != null) return 12;
             if (SecurityPolicy.ValidateAndBuildWsUri("ws://smartdroneinspection.duckdns.org/api/v1/ws/telemetry", "tk-1", null) != null) return 13;
+            if (!SecurityPolicy.IsAllowedOrigin("http://100.76.210.67:3000")) return 14;
+            if (!SecurityPolicy.IsAllowedOrigin("https://main.tailnet.ts.net")) return 15;
+            if (SecurityPolicy.IsAllowedOrigin("http://100.128.0.1:3000")) return 16;
+            if (SecurityPolicy.IsAllowedOrigin("http://100.63.255.254:3000")) return 17;
+            string okTailscale = SecurityPolicy.ValidateAndBuildWsUri("ws://100.76.210.67:3000/api/v1/ws/telemetry", "tk-ts", null);
+            if (okTailscale != "ws://100.76.210.67:3000/api/v1/ws/telemetry?ticket=tk-ts") return 18;
 
             // 2. Validate MAVLink v1 GCS ignore + v2 zero-trimmed HEARTBEAT + GLOBAL_POSITION_INT + SYS_STATUS
             TelemetryState state = new TelemetryState();
@@ -3081,6 +3368,10 @@ namespace SmartDroneHubBridge
             if (SerialHelper.TryParsePortName("../evil", out parsedBad)) return 43;
             string busyMsg = SerialHelper.FormatSerialError("COM5", new UnauthorizedAccessException("Access denied"));
             if (!busyMsg.Contains("COM5") || !busyMsg.Contains("Mission Planner")) return 44;
+
+            if (!SecurityPolicy.IsRejectedWebSocketError(new Exception("The server returned status code '401' when status code '101' was expected."))) return 68;
+            if (!SecurityPolicy.IsRejectedWebSocketError(new Exception("The remote server returned an error: (403) Forbidden."))) return 70;
+            if (SecurityPolicy.IsRejectedWebSocketError(new TimeoutException("Timed out after 4000ms"))) return 69;
 
             Console.WriteLine("SELF_TEST_OK");
             return 0;

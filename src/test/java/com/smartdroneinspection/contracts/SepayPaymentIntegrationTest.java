@@ -474,7 +474,6 @@ class SepayPaymentIntegrationTest {
                 .content(
                     objectMapper.writeValueAsString(
                         Map.of(
-                            "scopeSnapshot", "Visual check",
                             "firstOccurrenceStartAt", start,
                             "firstOccurrenceEndAt", end,
                             "inspectorId", inspectorUserId,
@@ -642,7 +641,6 @@ class SepayPaymentIntegrationTest {
                 .content(
                     objectMapper.writeValueAsString(
                         Map.of(
-                            "scopeSnapshot", "Tower inspection quote",
                             "firstOccurrenceStartAt", start,
                             "firstOccurrenceEndAt", end,
                             "inspectorId", inspectorUserId,

@@ -982,7 +982,6 @@ class ContractWorkflowServiceTest {
     ServiceRequestQuote quote =
         new ServiceRequestQuote(
             requestId,
-            "10-flight bridge maintenance",
             Instant.parse("2027-02-01T09:00:00Z"),
             Instant.parse("2027-02-01T11:00:00Z"),
             new BigDecimal("10000000"),
@@ -2549,7 +2548,6 @@ class ContractWorkflowServiceTest {
 
     IssueServiceQuoteRequest vndQuote =
         new IssueServiceQuoteRequest(
-            "Bridge inspection",
             Instant.parse("2027-02-01T09:00:00Z"),
             Instant.parse("2027-02-01T11:00:00Z"),
             new BigDecimal("11000000.00"),
@@ -2571,7 +2569,6 @@ class ContractWorkflowServiceTest {
     ServiceRequestQuote quote =
         new ServiceRequestQuote(
             requestId,
-            "Bridge inspection",
             Instant.parse("2027-02-01T09:00:00Z"),
             Instant.parse("2027-02-01T11:00:00Z"),
             new BigDecimal("11000000.00"),
@@ -3512,14 +3509,12 @@ class ContractWorkflowServiceTest {
   }
 
   private IssueServiceQuoteRequest quote(Instant start, Instant end) {
-    return new IssueServiceQuoteRequest(
-        "Visual inspection scope", start, end, null, new BigDecimal("150.00"));
+    return new IssueServiceQuoteRequest(start, end, null, new BigDecimal("150.00"));
   }
 
   private ServiceRequestQuote quoteEntity(UUID requestId, Instant start, Instant end) {
     ServiceRequestQuote quote =
-        new ServiceRequestQuote(
-            requestId, "Bridge scope", start, end, new BigDecimal("150.00"), managerId);
+        new ServiceRequestQuote(requestId, start, end, new BigDecimal("150.00"), managerId);
     ReflectionTestUtils.setField(quote, "id", UUID.randomUUID());
     return quote;
   }
@@ -3575,7 +3570,6 @@ class ContractWorkflowServiceTest {
     ServiceRequestQuote acceptedQuote =
         new ServiceRequestQuote(
             requestId,
-            "3-flight recurring",
             Instant.parse("2027-02-01T09:00:00Z"),
             Instant.parse("2027-02-01T10:00:00Z"),
             new BigDecimal("10000000"),
@@ -3662,7 +3656,6 @@ class ContractWorkflowServiceTest {
     ServiceRequestQuote acceptedQuote =
         new ServiceRequestQuote(
             requestId,
-            "Bridge",
             Instant.parse("2027-02-01T08:00:00Z"),
             Instant.parse("2027-02-01T17:00:00Z"),
             new BigDecimal("10000000"),
@@ -3768,7 +3761,6 @@ class ContractWorkflowServiceTest {
     ServiceRequestQuote acceptedQuote =
         new ServiceRequestQuote(
             requestId,
-            "Two-flight recurring",
             Instant.parse("2027-02-01T09:00:00Z"),
             Instant.parse("2027-02-01T11:00:00Z"),
             new BigDecimal("10000000"),
@@ -3823,7 +3815,6 @@ class ContractWorkflowServiceTest {
     ServiceRequestQuote acceptedQuote =
         new ServiceRequestQuote(
             requestId,
-            "Four-flight recurring",
             Instant.parse("2027-01-31T08:00:00Z"),
             Instant.parse("2027-01-31T10:00:00Z"),
             new BigDecimal("10000000"),
@@ -4229,8 +4220,7 @@ class ContractWorkflowServiceTest {
         requestWithId(requestId, LocalDate.of(2027, 2, 1), LocalDate.of(2027, 2, 1));
     request.markQuoted();
     ServiceRequestQuote acceptedQuote =
-        new ServiceRequestQuote(
-            requestId, "Single flight", start, end, new BigDecimal("5000000"), managerId);
+        new ServiceRequestQuote(requestId, start, end, new BigDecimal("5000000"), managerId);
     ReflectionTestUtils.setField(acceptedQuote, "id", UUID.randomUUID());
     request.acceptQuote(acceptedQuote, customerId);
     request.recordSignedContract("contracts/requests/" + requestId + "/signed.pdf");
@@ -4269,8 +4259,7 @@ class ContractWorkflowServiceTest {
         requestWithId(requestId, LocalDate.of(2027, 2, 1), LocalDate.of(2027, 2, 1));
     request.markQuoted();
     ServiceRequestQuote acceptedQuote =
-        new ServiceRequestQuote(
-            requestId, "Single flight", start, end, new BigDecimal("5000000"), managerId);
+        new ServiceRequestQuote(requestId, start, end, new BigDecimal("5000000"), managerId);
     ReflectionTestUtils.setField(acceptedQuote, "id", UUID.randomUUID());
     request.acceptQuote(acceptedQuote, customerId);
     request.recordSignedContract("contracts/requests/" + requestId + "/signed.pdf");

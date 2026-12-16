@@ -588,7 +588,6 @@ public class ServiceRequest {
     // chosen at dispatch and confirmed by the Inspector afterwards.
     Map<String, Object> terms = new LinkedHashMap<>();
     terms.put("quoteId", quote.getId());
-    terms.put("scopeSnapshot", quote.getScopeSnapshot());
     terms.put("firstOccurrenceStartAt", quote.getFirstOccurrenceStartAt());
     terms.put("firstOccurrenceEndAt", quote.getFirstOccurrenceEndAt());
     terms.put("pricePerOccurrenceVnd", quote.getPricePerOccurrenceVnd());

@@ -139,7 +139,6 @@ class ContractTemplateServiceTest {
         quotes.saveAndFlush(
             new ServiceRequestQuote(
                 requestId,
-                "Survey piers",
                 Instant.parse("2027-01-13T02:00:00Z"),
                 Instant.parse("2027-01-13T04:00:00Z"),
                 new BigDecimal("1000000"),

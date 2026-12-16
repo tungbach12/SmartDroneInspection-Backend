@@ -417,6 +417,9 @@ public class InspectionFieldSessionController {
 
   private static SmartDroneHubTelemetryResponse telemetryResponse(
       SmartDroneHubPort.Telemetry value) {
+    if (value == null) {
+      return null;
+    }
     return new SmartDroneHubTelemetryResponse(
         value.inspectionId(),
         value.fieldSessionId(),

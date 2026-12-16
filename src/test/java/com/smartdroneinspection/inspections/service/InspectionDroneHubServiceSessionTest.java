@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -126,6 +128,27 @@ class InspectionDroneHubServiceSessionTest {
     when(hub.missionTelemetry(inspectionId, sessionId)).thenReturn(telemetry);
 
     assertThat(service.telemetry(actorId, inspectionId, sessionId)).isSameAs(telemetry);
+
+    doThrow(
+            new BusinessException(
+                org.springframework.http.HttpStatus.BAD_GATEWAY,
+                "SMARTDRONEHUB_UNAVAILABLE",
+                "SmartDroneHub request was rejected (HTTP 404)"))
+        .when(hub)
+        .missionTelemetry(inspectionId, sessionId);
+    assertThat(service.telemetry(actorId, inspectionId, sessionId)).isNull();
+
+    doThrow(
+            new BusinessException(
+                org.springframework.http.HttpStatus.BAD_GATEWAY,
+                "SMARTDRONEHUB_UNAVAILABLE",
+                "SmartDroneHub request was rejected (HTTP 503)"))
+        .when(hub)
+        .missionTelemetry(inspectionId, sessionId);
+    assertBusinessCode(
+        () -> service.telemetry(actorId, inspectionId, sessionId), "SMARTDRONEHUB_UNAVAILABLE");
+
+    doReturn(telemetry).when(hub).missionTelemetry(inspectionId, sessionId);
 
     session = new FieldSession(inspectionId, FieldSession.FIELD_COMPLETED, Instant.now());
     when(sessions.findByIdAndInspectionId(sessionId, inspectionId))
