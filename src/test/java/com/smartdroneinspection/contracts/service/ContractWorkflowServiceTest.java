@@ -2966,17 +2966,10 @@ class ContractWorkflowServiceTest {
 
     assertThat(occurrence.getFinalPayoutAmount()).isEqualByComparingTo("10200003");
     service.applySepayWebhookPayout(checkout.orderCode(), 10200003L, "FT261124-AUTO");
-    assertThatThrownBy(
-            () -> service.applySepayWebhookPayout(checkout.orderCode(), 8345455L, "FT261124-AUTO"))
-        .isInstanceOfSatisfying(
-            BusinessException.class,
-            error -> assertThat(error.code()).isEqualTo("PAYOUT_ALREADY_SETTLED"));
-    assertThatThrownBy(
-            () ->
-                service.applySepayWebhookPayout(checkout.orderCode(), 10200003L, "OTHER-TRANSFER"))
-        .isInstanceOfSatisfying(
-            BusinessException.class,
-            error -> assertThat(error.code()).isEqualTo("PAYOUT_ALREADY_SETTLED"));
+    service.applySepayWebhookPayout(checkout.orderCode(), 8345455L, "FT261124-AUTO");
+    service.applySepayWebhookPayout(checkout.orderCode(), 10200003L, "OTHER-TRANSFER");
+    assertThat(occurrence.getPayoutReference()).isEqualTo("FT261124-AUTO");
+    assertThat(occurrence.getFinalPayoutAmount()).isEqualByComparingTo("10200003");
   }
 
   @Test

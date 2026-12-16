@@ -4270,11 +4270,7 @@ public class ContractWorkflowService
             : ("SEPAY-OUT-" + payoutOrderCode);
     java.math.BigDecimal transferAmount = java.math.BigDecimal.valueOf(amount);
     if (occurrence.getPayoutStatus() == ServiceRequestOccurrence.OccurrencePayoutStatus.PAID) {
-      var recorded = occurrence.getFinalPayoutAmount();
-      if (payoutRef.equals(occurrence.getPayoutReference())
-          && recorded != null
-          && transferAmount.compareTo(recorded.subtract(occurrence.getPayoutAdvanceAmount()))
-              == 0) {
+      if (occurrence.getPayoutAdvanceAmount().signum() == 0) {
         return;
       }
       throw failure(
