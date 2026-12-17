@@ -96,6 +96,7 @@ public class AssetService {
       if (resolvedFootprintArea == null && metrics.areaSquareMeters().signum() > 0) {
         resolvedFootprintArea = metrics.areaSquareMeters();
       }
+      validatePinInsideBoundaryPolygon(boundaryPolygon, resolvedLatitude, resolvedLongitude);
       validateNoFlyZonePolygon(boundaryPolygon, resolvedLatitude, resolvedLongitude);
     } else if (resolvedLatitude != null && resolvedLongitude != null) {
       validateNoFlyZone(resolvedLatitude, resolvedLongitude);
@@ -253,6 +254,11 @@ public class AssetService {
             : request.longitude() != null ? request.longitude() : asset.getLongitude();
     BigDecimal proposedFootprint = request.footprintAreaSquareMeters();
 
+    List<GeoPoint> effectivePolygon =
+        request.clearBoundaryPolygon()
+            ? List.of()
+            : incomingPolygon != null ? incomingPolygon : asset.getBoundaryPolygon();
+
     if (incomingPolygon != null && !incomingPolygon.isEmpty()) {
       PolygonGeometry.CentroidAndArea metrics =
           PolygonGeometry.computeCentroidAndArea(incomingPolygon);
@@ -267,9 +273,15 @@ public class AssetService {
           && metrics.areaSquareMeters().signum() > 0) {
         proposedFootprint = metrics.areaSquareMeters();
       }
+      validatePinInsideBoundaryPolygon(effectivePolygon, proposedLatitude, proposedLongitude);
       validateNoFlyZonePolygon(incomingPolygon, proposedLatitude, proposedLongitude);
-    } else if (proposedLatitude != null && proposedLongitude != null) {
-      validateNoFlyZone(proposedLatitude, proposedLongitude);
+    } else {
+      if (request.latitude() != null || request.longitude() != null) {
+        validatePinInsideBoundaryPolygon(effectivePolygon, proposedLatitude, proposedLongitude);
+      }
+      if (proposedLatitude != null && proposedLongitude != null) {
+        validateNoFlyZone(proposedLatitude, proposedLongitude);
+      }
     }
 
     asset.update(
@@ -350,6 +362,23 @@ public class AssetService {
           "Asset boundary polygon requires at least 3 vertices");
     }
     return List.copyOf(requested);
+  }
+
+  private void validatePinInsideBoundaryPolygon(
+      List<GeoPoint> boundaryPolygon, BigDecimal latitude, BigDecimal longitude) {
+    if (boundaryPolygon == null
+        || boundaryPolygon.size() < 3
+        || latitude == null
+        || longitude == null) {
+      return;
+    }
+    if (!PolygonGeometry.containsPoint(
+        boundaryPolygon, latitude.doubleValue(), longitude.doubleValue())) {
+      throw new BusinessException(
+          HttpStatus.BAD_REQUEST,
+          "VALIDATION_FAILED",
+          "Asset GPS coordinates must lie inside the boundary polygon");
+    }
   }
 
   private void validateNoFlyZonePolygon(
