@@ -331,6 +331,46 @@ class AssetServiceTest {
         .isInstanceOf(BusinessException.class)
         .satisfies(
             ex -> assertThat(((BusinessException) ex).code()).isEqualTo("NO_FLY_ZONE_RESTRICTION"));
+
+    CreateAssetRequest outsidePinReq =
+        new CreateAssetRequest(
+            "POLY-OUT",
+            "Disjoint Pin Block",
+            null,
+            categoryId,
+            "HCMC",
+            BigDecimal.valueOf(10.5600),
+            BigDecimal.valueOf(106.8600),
+            null,
+            List.of(),
+            null,
+            null,
+            clearPoly);
+    assertThatThrownBy(() -> service.create(actorId, outsidePinReq))
+        .isInstanceOf(BusinessException.class)
+        .satisfies(
+            ex -> assertThat(((BusinessException) ex).code()).isEqualTo("VALIDATION_FAILED"));
+  }
+
+  @Test
+  void updateAssetRejectsCoordinatesOutsideBoundaryPolygon() {
+    List<GeoPoint> existingPoly =
+        List.of(
+            new GeoPoint(10.5500, 106.8500),
+            new GeoPoint(10.5510, 106.8500),
+            new GeoPoint(10.5510, 106.8510),
+            new GeoPoint(10.5500, 106.8510));
+    Asset asset = ownedAsset();
+    asset.setBoundaryPolygon(existingPoly);
+    when(assets.findByIdAndOwnerCustomerId(assetId, actorId)).thenReturn(Optional.of(asset));
+
+    UpdateAssetRequest movePinOutside =
+        new UpdateAssetRequest(
+            null, null, null, BigDecimal.valueOf(10.5600), BigDecimal.valueOf(106.8600), null);
+    assertThatThrownBy(() -> service.update(actorId, assetId, movePinOutside))
+        .isInstanceOf(BusinessException.class)
+        .satisfies(
+            ex -> assertThat(((BusinessException) ex).code()).isEqualTo("VALIDATION_FAILED"));
   }
 
   private Asset ownedAsset() {
