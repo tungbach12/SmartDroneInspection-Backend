@@ -241,4 +241,48 @@ class InspectionFieldSessionControllerFlightLogTest {
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.data.ticket").value("tk-flight"));
   }
+
+  @Test
+  void abortsSingleFlightAndValidatesReason() throws Exception {
+    UUID flightId = UUID.randomUUID();
+    when(droneHub.abortFlight(inspectorId, inspectionId, sessionId, flightId, "Motor warning"))
+        .thenReturn(
+            new SmartDroneHubPort.FlightReport(
+                inspectionId,
+                flightId,
+                "MISSION_PLANNER_MAVLINK",
+                Instant.parse("2026-12-17T09:00:00Z"),
+                Instant.parse("2026-12-17T09:01:00Z"),
+                60,
+                80.0,
+                22.0,
+                95,
+                88,
+                "ABORTED",
+                "Aborted in flight: Motor warning"));
+
+    mockMvc
+        .perform(
+            post(
+                    "/api/v1/inspections/{id}/field-sessions/{sessionId}/flights/{flightId}/abort",
+                    inspectionId,
+                    sessionId,
+                    flightId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"reason\":\"Motor warning\"}"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.fieldSessionId").value(flightId.toString()))
+        .andExpect(jsonPath("$.data.finalState").value("ABORTED"));
+
+    mockMvc
+        .perform(
+            post(
+                    "/api/v1/inspections/{id}/field-sessions/{sessionId}/flights/{flightId}/abort",
+                    inspectionId,
+                    sessionId,
+                    flightId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"reason\":\"   \"}"))
+        .andExpect(status().isBadRequest());
+  }
 }

@@ -2,6 +2,7 @@ package com.smartdroneinspection.inspections.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -278,6 +279,170 @@ class MultiFlightSessionServiceTest {
     verify(hub, never()).clearMission(inspectionId, flight1Id);
     verify(hub, never()).clearMission(inspectionId, flight3Id);
     verify(hub).createMission(any());
+  }
+
+  @Test
+  void continuesFlightNumberingAcrossReportedFlightsAndIgnoresEmptyAbortedStubs() {
+    UUID prevReportedSessionId = UUID.randomUUID();
+    UUID prevEmptyAbortedSessionId = UUID.randomUUID();
+    UUID newFlightId = UUID.randomUUID();
+
+    FieldSessionFlight prev1 =
+        new FieldSessionFlight(
+            prevReportedSessionId, inspectionId, 1, LocalDate.of(2026, 12, 7), null);
+    prev1.recordReport(
+        "MISSION_PLANNER_MAVLINK",
+        Instant.parse("2026-12-07T08:00:00Z"),
+        Instant.parse("2026-12-07T08:05:00Z"),
+        300,
+        250.0,
+        40.0,
+        95,
+        80,
+        "LANDED",
+        "Flight 1",
+        "[]");
+    FieldSessionFlight prev2 =
+        new FieldSessionFlight(
+            prevReportedSessionId, inspectionId, 2, LocalDate.of(2026, 12, 7), null);
+    prev2.recordReport(
+        "MISSION_PLANNER_MAVLINK",
+        Instant.parse("2026-12-07T08:15:00Z"),
+        Instant.parse("2026-12-07T08:20:00Z"),
+        300,
+        280.0,
+        42.0,
+        92,
+        77,
+        "LANDED",
+        "Flight 2",
+        "[]");
+    FieldSessionFlight prev3 =
+        new FieldSessionFlight(
+            prevReportedSessionId, inspectionId, 3, LocalDate.of(2026, 12, 7), null);
+    prev3.recordReport(
+        "MISSION_PLANNER_MAVLINK",
+        Instant.parse("2026-12-07T08:30:00Z"),
+        Instant.parse("2026-12-07T08:35:00Z"),
+        300,
+        290.0,
+        44.0,
+        90,
+        75,
+        "LANDED",
+        "Flight 3",
+        "[]");
+    FieldSessionFlight prev4EmptyStub =
+        new FieldSessionFlight(
+            prevReportedSessionId, inspectionId, 4, LocalDate.of(2026, 12, 7), null);
+    FieldSessionFlight abortedSessionEmptyStub =
+        new FieldSessionFlight(
+            prevEmptyAbortedSessionId, inspectionId, 5, LocalDate.of(2026, 12, 16), null);
+
+    when(flights.findTopByFieldSessionIdOrderByFlightNumberDesc(sessionId))
+        .thenReturn(Optional.empty());
+    when(flights.findByInspectionIdOrderByFlightDateAscStartedAtAscFlightNumberAsc(inspectionId))
+        .thenReturn(
+            java.util.List.of(prev1, prev2, prev3, prev4EmptyStub, abortedSessionEmptyStub));
+    when(flights.saveAndFlush(any(FieldSessionFlight.class)))
+        .thenAnswer(
+            inv -> {
+              FieldSessionFlight arg = inv.getArgument(0);
+              setFlightId(arg, newFlightId);
+              return arg;
+            });
+
+    int initialNumber =
+        InspectionFieldSessionService.resolveNextFlightNumber(flights, inspectionId, sessionId);
+    assertThat(initialNumber).isEqualTo(4);
+
+    var created = service.createFlight(actorId, inspectionId, sessionId, null);
+    assertThat(created.flightNumber()).isEqualTo(4);
+    assertThat(created.flightLabel()).isEqualTo("Flight #4");
+  }
+
+  @Test
+  void abortFlightRecordsAbortedStateAndKeepsSessionOpen() {
+    UUID flight3Id = UUID.randomUUID();
+    UUID flight4Id = UUID.randomUUID();
+    FieldSessionFlight flight3 =
+        new FieldSessionFlight(sessionId, inspectionId, 3, LocalDate.of(2026, 12, 17), null);
+    flight3.recordReport(
+        "MISSION_PLANNER_MAVLINK",
+        Instant.parse("2026-12-17T08:00:00Z"),
+        Instant.parse("2026-12-17T08:05:00Z"),
+        300,
+        240.0,
+        40.0,
+        95,
+        80,
+        "LANDED",
+        "Flight 3 completed",
+        "[]");
+    FieldSessionFlight flight4 =
+        new FieldSessionFlight(sessionId, inspectionId, 4, LocalDate.of(2026, 12, 17), null);
+    setFlightId(flight3, flight3Id);
+    setFlightId(flight4, flight4Id);
+
+    when(flights.findByIdAndFieldSessionIdAndInspectionId(flight4Id, sessionId, inspectionId))
+        .thenReturn(Optional.of(flight4));
+    when(flights.saveAndFlush(any(FieldSessionFlight.class))).thenAnswer(inv -> inv.getArgument(0));
+
+    Instant tStart = Instant.parse("2026-12-17T09:00:00Z");
+    Instant tEnd = Instant.parse("2026-12-17T09:01:30Z");
+    when(hub.flightReport(eq(inspectionId), eq(flight4Id), any(Instant.class)))
+        .thenReturn(
+            new SmartDroneHubPort.FlightReport(
+                inspectionId,
+                flight4Id,
+                "MISSION_PLANNER_MAVLINK",
+                tStart,
+                tEnd,
+                90,
+                112.5,
+                28.0,
+                91,
+                84,
+                "IN_FLIGHT",
+                "Recorded from MAVLink stream."));
+
+    var abortedReport =
+        service.abortFlight(actorId, inspectionId, sessionId, flight4Id, "Crosswind gust");
+
+    assertThat(abortedReport.fieldSessionId()).isEqualTo(flight4Id);
+    assertThat(abortedReport.finalState()).isEqualTo("ABORTED");
+    assertThat(abortedReport.telemetrySource()).isEqualTo("MISSION_PLANNER_MAVLINK");
+    assertThat(abortedReport.note()).contains("Aborted in flight: Crosswind gust");
+    assertThat(flight4.getFlightFinalState()).isEqualTo("ABORTED");
+    assertThat(flight4.hasPersistedReport()).isTrue();
+    assertThat(flight3.getFlightFinalState()).isEqualTo("LANDED");
+    assertThat(session.isOpen()).isTrue();
+    assertThat(session.getStatus()).isEqualTo(FieldSession.IN_PROGRESS);
+    verify(hub).clearMission(inspectionId, flight4Id);
+  }
+
+  @Test
+  void abortFlightPersistsManualAbortedSummaryWhenNoTelemetryArrivedYet() {
+    UUID flight4Id = UUID.randomUUID();
+    FieldSessionFlight flight4 =
+        new FieldSessionFlight(sessionId, inspectionId, 4, LocalDate.of(2026, 12, 17), null);
+    setFlightId(flight4, flight4Id);
+
+    when(flights.findByIdAndFieldSessionIdAndInspectionId(flight4Id, sessionId, inspectionId))
+        .thenReturn(Optional.of(flight4));
+    when(flights.saveAndFlush(any(FieldSessionFlight.class))).thenAnswer(inv -> inv.getArgument(0));
+    when(hub.flightReport(eq(inspectionId), eq(flight4Id), any(Instant.class)))
+        .thenThrow(new IllegalStateException("No hub frames"));
+
+    var abortedReport =
+        service.abortFlight(actorId, inspectionId, sessionId, flight4Id, "Compass interference");
+
+    assertThat(abortedReport.finalState()).isEqualTo("ABORTED");
+    assertThat(abortedReport.telemetrySource()).isEqualTo("MANUAL_DECLARATION");
+    assertThat(abortedReport.note()).isEqualTo("Aborted in flight: Compass interference");
+    assertThat(flight4.hasPersistedReport()).isTrue();
+    assertThat(session.isOpen()).isTrue();
+    verify(hub).clearMission(inspectionId, flight4Id);
   }
 
   private static void setFlightId(FieldSessionFlight flight, UUID id) {
