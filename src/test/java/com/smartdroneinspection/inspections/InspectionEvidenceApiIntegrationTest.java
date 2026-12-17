@@ -292,6 +292,52 @@ class InspectionEvidenceApiIntegrationTest {
   }
 
   @Test
+  void retiredCapturesStayInStaffAuditOnly() throws Exception {
+    UUID retired = upload(fixture.inspectorId(), "INSPECTOR", "retired.png", PNG_BYTES);
+    UUID active = upload(fixture.inspectorId(), "INSPECTOR", "active.png", PNG_BYTES);
+    String path = "/api/v1/inspections/" + fixture.inspectionId() + "/evidence";
+    var customer = principal(fixture.reviewerId(), "CUSTOMER");
+    var inspector = principal(fixture.inspectorId(), "INSPECTOR");
+    mockMvc
+        .perform(post(path + "/" + retired + "/retire").with(inspector))
+        .andExpect(status().isOk());
+
+    for (var staff : java.util.List.of(inspector, principal(fixture.managerId(), "MANAGER"))) {
+      mockMvc
+          .perform(get(path + "/query?status=RETIRED").with(staff))
+          .andExpect(status().isOk())
+          .andExpect(jsonPath("$.data.items[0].id").value(retired.toString()));
+      mockMvc
+          .perform(get(path + "/" + retired + "/content").with(staff))
+          .andExpect(status().isOk());
+    }
+    mockMvc
+        .perform(get(path + "/" + active + "/content").with(customer))
+        .andExpect(status().isOk());
+    for (String variant : java.util.List.of("primary", "thumb")) {
+      mockMvc
+          .perform(get(path + "/" + retired + "/content").param("variant", variant).with(customer))
+          .andExpect(status().isNotFound());
+    }
+    mockMvc
+        .perform(get(path).with(customer))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.length()").value(1))
+        .andExpect(jsonPath("$.data[0].id").value(active.toString()));
+    mockMvc
+        .perform(get(path + "/query").with(customer))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.totalCount").value(1))
+        .andExpect(jsonPath("$.data.retiredCount").value(0))
+        .andExpect(jsonPath("$.data.items[0].id").value(active.toString()));
+    mockMvc
+        .perform(get(path + "/query?status=RETIRED").with(customer))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.totalCount").value(0))
+        .andExpect(jsonPath("$.data.items").isEmpty());
+  }
+
+  @Test
   void evidenceContentIsStreamedThroughTheBackend() throws Exception {
     UUID evidenceId = upload(fixture.inspectorId(), "INSPECTOR", "span.png", PNG_BYTES);
 

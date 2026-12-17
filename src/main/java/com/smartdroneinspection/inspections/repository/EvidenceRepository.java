@@ -76,6 +76,11 @@ public interface EvidenceRepository
           + "from Evidence e where e.inspectionId = :inspectionId")
   EvidenceSummary summarizeInspectionEvidence(@Param("inspectionId") UUID inspectionId);
 
+  @Query(
+      "select max(e.createdAt) as latestCreatedAt from Evidence e"
+          + " where e.inspectionId = :inspectionId and e.isDeleted = false")
+  EvidenceSummary summarizeActiveInspectionEvidence(@Param("inspectionId") UUID inspectionId);
+
   interface EvidenceSummary {
     Instant getLatestCreatedAt();
 

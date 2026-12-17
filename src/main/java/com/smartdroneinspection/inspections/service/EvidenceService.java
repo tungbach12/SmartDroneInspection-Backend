@@ -780,10 +780,12 @@ public class EvidenceService {
 
   @Transactional(readOnly = true)
   public List<EvidenceResponse> list(UUID actorId, UUID inspectionId) {
-    requireInspectionInScope(actorId, inspectionId);
-    return evidence.findByInspectionIdOrderByCreatedAtAsc(inspectionId).stream()
-        .map(this::toResponse)
-        .toList();
+    boolean activeOnly = requireEvidenceReader(actorId, inspectionId).hasRole(Roles.CUSTOMER);
+    List<Evidence> captures =
+        activeOnly
+            ? evidence.findByInspectionIdAndIsDeletedFalseOrderByCreatedAtAsc(inspectionId)
+            : evidence.findByInspectionIdOrderByCreatedAtAsc(inspectionId);
+    return captures.stream().map(this::toResponse).toList();
   }
 
   @Transactional(readOnly = true)
@@ -808,14 +810,25 @@ public class EvidenceService {
       String inspectionItem,
       int page,
       int pageSize) {
-    requireInspectionInScope(actorId, inspectionId);
+    boolean activeOnly = requireEvidenceReader(actorId, inspectionId).hasRole(Roles.CUSTOMER);
     int safePage = Math.max(page, 1);
     int safePageSize = clampEvidencePageSize(pageSize);
+    PageRequest pageable = PageRequest.of(safePage - 1, safePageSize, EVIDENCE_ORDER);
     Page<Evidence> result =
-        evidence.findAll(
-            evidenceFilter(inspectionId, status, mediaType, search, inspectionItem),
-            PageRequest.of(safePage - 1, safePageSize, EVIDENCE_ORDER));
-    EvidenceRepository.EvidenceSummary summary = evidence.summarizeInspectionEvidence(inspectionId);
+        activeOnly && status == EvidenceStatusFilter.RETIRED
+            ? Page.empty(pageable)
+            : evidence.findAll(
+                evidenceFilter(
+                    inspectionId,
+                    activeOnly ? EvidenceStatusFilter.ACTIVE : status,
+                    mediaType,
+                    search,
+                    inspectionItem),
+                pageable);
+    EvidenceRepository.EvidenceSummary summary =
+        activeOnly
+            ? evidence.summarizeActiveInspectionEvidence(inspectionId)
+            : evidence.summarizeInspectionEvidence(inspectionId);
     Instant latestCreatedAt = summary != null ? summary.getLatestCreatedAt() : null;
     Instant latestRetiredAt = summary != null ? summary.getLatestRetiredAt() : null;
     return new EvidencePageResponse(
@@ -825,7 +838,7 @@ public class EvidenceService {
         result.getTotalElements(),
         result.getTotalPages(),
         evidence.countByInspectionIdAndIsDeletedFalse(inspectionId),
-        evidence.countByInspectionIdAndIsDeletedTrue(inspectionId),
+        activeOnly ? 0 : evidence.countByInspectionIdAndIsDeletedTrue(inspectionId),
         latestCreatedAt,
         latestRetiredAt);
   }
@@ -906,10 +919,11 @@ public class EvidenceService {
   @Transactional(readOnly = true)
   public MediaDescriptor resolveMediaDescriptor(
       UUID actorId, UUID inspectionId, UUID evidenceId, String rawVariant, boolean rejectRetired) {
-    requireInspectionInScope(actorId, inspectionId);
+    UserAccess.ActiveUser actor = requireEvidenceReader(actorId, inspectionId);
     Evidence record =
         evidence
             .findByIdAndInspectionId(evidenceId, inspectionId)
+            .filter(item -> !item.isDeleted() || !actor.hasRole(Roles.CUSTOMER))
             .orElseThrow(
                 () ->
                     new BusinessException(
@@ -1095,7 +1109,17 @@ public class EvidenceService {
   }
 
   Inspection requireInspectionInScope(UUID actorId, UUID inspectionId) {
+    return requireInspectionInScope(requireActiveUser(actorId), inspectionId);
+  }
+
+  private UserAccess.ActiveUser requireEvidenceReader(UUID actorId, UUID inspectionId) {
     UserAccess.ActiveUser actor = requireActiveUser(actorId);
+    requireInspectionInScope(actor, inspectionId);
+    return actor;
+  }
+
+  private Inspection requireInspectionInScope(UserAccess.ActiveUser actor, UUID inspectionId) {
+    UUID actorId = actor.id();
     if (actor.hasRole(Roles.ADMIN) || actor.hasRole(Roles.MANAGER)) {
       return inspections.findById(inspectionId).orElseThrow(this::inspectionNotFound);
     }
