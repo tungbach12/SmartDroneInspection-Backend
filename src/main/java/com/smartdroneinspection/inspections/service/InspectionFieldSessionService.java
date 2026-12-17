@@ -354,9 +354,37 @@ public class InspectionFieldSessionService {
     }
     LocalDate defaultFlightDate =
         session.getSessionDate() != null ? session.getSessionDate() : LocalDate.now();
+    int nextNumber =
+        resolveNextFlightNumber(flightRepo, session.getInspectionId(), session.getId());
     flightRepo.saveAndFlush(
         new FieldSessionFlight(
-            session.getId(), session.getInspectionId(), 1, defaultFlightDate, null));
+            session.getId(), session.getInspectionId(), nextNumber, defaultFlightDate, null));
+  }
+
+  static int resolveNextFlightNumber(
+      FieldSessionFlightRepository flightRepo, UUID inspectionId, UUID sessionId) {
+    if (flightRepo == null) {
+      return 1;
+    }
+    int sessionMax =
+        sessionId == null
+            ? 0
+            : flightRepo
+                .findTopByFieldSessionIdOrderByFlightNumberDesc(sessionId)
+                .map(FieldSessionFlight::getFlightNumber)
+                .orElse(0);
+    int reportedMax =
+        inspectionId == null
+            ? 0
+            : flightRepo
+                .findByInspectionIdOrderByFlightDateAscStartedAtAscFlightNumberAsc(inspectionId)
+                .stream()
+                .filter(Objects::nonNull)
+                .filter(FieldSessionFlight::hasPersistedReport)
+                .mapToInt(FieldSessionFlight::getFlightNumber)
+                .max()
+                .orElse(0);
+    return Math.max(sessionMax, reportedMax) + 1;
   }
 
   @Transactional(readOnly = true)

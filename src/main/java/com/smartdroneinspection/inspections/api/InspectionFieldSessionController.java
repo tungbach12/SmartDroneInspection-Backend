@@ -213,6 +213,21 @@ public class InspectionFieldSessionController {
     droneHub.deleteFlight(subject(jwt), inspectionId, sessionId, flightId);
   }
 
+  /** Aborts a single active flight sortie while leaving its parent field session open. */
+  @PostMapping("/{sessionId}/flights/{flightId}/abort")
+  @PreAuthorize("hasRole('INSPECTOR')")
+  public ApiResponse<SmartDroneHubFlightReportResponse> abortFlight(
+      @AuthenticationPrincipal Jwt jwt,
+      @PathVariable UUID inspectionId,
+      @PathVariable UUID sessionId,
+      @PathVariable UUID flightId,
+      @Valid @RequestBody AbortFieldSessionRequest request) {
+    return ApiResponse.success(
+        flightReportResponse(
+            droneHub.abortFlight(
+                subject(jwt), inspectionId, sessionId, flightId, request.reason())));
+  }
+
   @PostMapping("/{sessionId}/drone-hub/start")
   @PreAuthorize("hasRole('INSPECTOR')")
   public ApiResponse<SmartDroneHubMissionResponse> startDroneHubMission(

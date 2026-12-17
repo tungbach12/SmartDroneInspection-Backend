@@ -193,10 +193,7 @@ public class InspectionDroneHubService {
           "Flight repository is not available.");
     }
     int nextNumber =
-        flights
-            .findTopByFieldSessionIdOrderByFlightNumberDesc(sessionId)
-            .map(f -> f.getFlightNumber() + 1)
-            .orElse(1);
+        InspectionFieldSessionService.resolveNextFlightNumber(flights, inspectionId, sessionId);
     LocalDate date =
         request != null && request.flightDate() != null
             ? request.flightDate()
@@ -646,6 +643,79 @@ public class InspectionDroneHubService {
         inspectionId, sessionId, flightId, session, Instant.now());
   }
 
+  /** Aborts one active flight sortie while keeping its parent field session open. */
+  @Transactional
+  public SmartDroneHubPort.FlightReport abortFlight(
+      UUID actorId, UUID inspectionId, UUID sessionId, UUID flightId, String reason) {
+    Scope scope = requireInspectorSession(actorId, inspectionId, sessionId);
+    FieldSession session = scope.session();
+    if (!session.isOpen()) {
+      throw failure(
+          HttpStatus.CONFLICT,
+          "FIELD_SESSION_NOT_IN_PROGRESS",
+          "Live telemetry can only be aborted while the Inspector session is active.");
+    }
+    if (flightId != null && flights != null) {
+      requireSessionFlight(inspectionId, sessionId, flightId);
+    }
+    String trimmedReason = reason == null ? "" : reason.trim();
+    if (trimmedReason.isEmpty()) {
+      throw failure(
+          HttpStatus.BAD_REQUEST,
+          "FLIGHT_ABORT_REASON_REQUIRED",
+          "Enter a reason before aborting this flight.");
+    }
+    UUID hubSlotId = flightId != null ? flightId : sessionId;
+    Instant endedAt = Instant.now();
+    activeHubStreams.remove(hubSlotId);
+
+    SmartDroneHubPort.FlightReport hubReport = null;
+    try {
+      hubReport = hub.flightReport(inspectionId, hubSlotId, endedAt);
+    } catch (RuntimeException ignored) {
+      // Live telemetry may not have produced frames before the flight was aborted.
+    }
+
+    String abortPrefix = "Aborted in flight: " + trimmedReason;
+    SmartDroneHubPort.FlightReport reportToPersist;
+    String combinedNote;
+    if (hubReport != null
+        && hubReport.telemetrySource() != null
+        && !"NONE".equals(hubReport.telemetrySource())) {
+      String existingNote = hubReport.note() != null ? hubReport.note().trim() : "";
+      combinedNote = existingNote.isEmpty() ? abortPrefix : abortPrefix + "\n" + existingNote;
+      reportToPersist = hubReport;
+    } else {
+      combinedNote = abortPrefix;
+      reportToPersist =
+          new SmartDroneHubPort.FlightReport(
+              inspectionId,
+              hubSlotId,
+              "MANUAL_DECLARATION",
+              null,
+              endedAt,
+              0,
+              null,
+              null,
+              null,
+              null,
+              "ABORTED",
+              abortPrefix);
+    }
+
+    SmartDroneHubPort.FlightReport persisted =
+        persistHubFlightReport(
+            session, flightId, reportToPersist, "ABORTED", combinedNote, endedAt);
+    clearHubSlotQuietly(inspectionId, hubSlotId);
+    recordFlightAudit(
+        actorId,
+        flightId != null ? flightId : sessionId,
+        "FLIGHT_ABORTED",
+        "ABORTED",
+        "inspectionId=" + inspectionId + ",sessionId=" + sessionId);
+    return persisted;
+  }
+
   @Transactional
   public SmartDroneHubPort.FlightReport flightReport(
       UUID actorId, UUID inspectionId, UUID sessionId) {
@@ -712,42 +782,9 @@ public class InspectionDroneHubService {
     UUID hubSlotId = flightId != null ? flightId : sessionId;
     try {
       SmartDroneHubPort.FlightReport report = hub.flightReport(inspectionId, hubSlotId, endedAt);
-      java.util.List<SmartDroneHubPort.FlightTracePoint> trace =
-          report.flightTrace() != null ? report.flightTrace() : java.util.List.of();
-      String serializedTrace = serializeTrace(trace);
-      String serializedDebugLog = serializeDebugLog(report.debugLog());
       String sanitizedFinalState = sanitizeFinalState(session, report.finalState());
-      session.recordFlightReport(
-          report.telemetrySource(),
-          report.durationSeconds(),
-          report.distanceFlownMeters(),
-          report.maxAltitudeMeters(),
-          report.startBatteryPercent(),
-          report.endBatteryPercent(),
-          sanitizedFinalState,
-          report.note(),
-          serializedTrace,
-          serializedDebugLog);
-      sessions.saveAndFlush(session);
-      if (flights != null) {
-        FieldSessionFlight target = resolveOrCreateFlight(session, flightId, null, null);
-        target.recordReport(
-            report.telemetrySource(),
-            report.startedAt() != null ? report.startedAt() : session.getStartedAt(),
-            report.endedAt() != null ? report.endedAt() : endedAt,
-            report.durationSeconds(),
-            report.distanceFlownMeters(),
-            report.maxAltitudeMeters(),
-            report.startBatteryPercent(),
-            report.endBatteryPercent(),
-            sanitizedFinalState,
-            report.note(),
-            serializedTrace,
-            serializedDebugLog);
-        flights.saveAndFlush(target);
-        return toPersistedFlightReport(session, target);
-      }
-      return toPersistedFlightReport(session);
+      return persistHubFlightReport(
+          session, flightId, report, sanitizedFinalState, report.note(), endedAt);
     } catch (RuntimeException ex) {
       Instant started = session.getStartedAt() != null ? session.getStartedAt() : Instant.now();
       Instant resolvedEnded = endedAt != null ? endedAt : Instant.now();
@@ -771,6 +808,57 @@ public class InspectionDroneHubService {
           java.util.List.of(),
           session.getFlightVideoEvidenceId());
     }
+  }
+
+  private SmartDroneHubPort.FlightReport persistHubFlightReport(
+      FieldSession session,
+      UUID flightId,
+      SmartDroneHubPort.FlightReport report,
+      String finalState,
+      String note,
+      Instant fallbackEndedAt) {
+    java.util.List<SmartDroneHubPort.FlightTracePoint> trace =
+        report.flightTrace() != null ? report.flightTrace() : java.util.List.of();
+    String serializedTrace = serializeTrace(trace);
+    String serializedDebugLog = serializeDebugLog(report.debugLog());
+    session.recordFlightReport(
+        report.telemetrySource(),
+        report.durationSeconds(),
+        report.distanceFlownMeters(),
+        report.maxAltitudeMeters(),
+        report.startBatteryPercent(),
+        report.endBatteryPercent(),
+        finalState,
+        note,
+        serializedTrace,
+        serializedDebugLog);
+    sessions.saveAndFlush(session);
+    if (flights != null) {
+      FieldSessionFlight target = resolveOrCreateFlight(session, flightId, null, null);
+      Instant startedAt =
+          report.startedAt() != null
+              ? report.startedAt()
+              : "MANUAL_DECLARATION".equals(report.telemetrySource())
+                  ? null
+                  : session.getStartedAt();
+      Instant endedAt = report.endedAt() != null ? report.endedAt() : fallbackEndedAt;
+      target.recordReport(
+          report.telemetrySource(),
+          startedAt,
+          endedAt,
+          report.durationSeconds(),
+          report.distanceFlownMeters(),
+          report.maxAltitudeMeters(),
+          report.startBatteryPercent(),
+          report.endBatteryPercent(),
+          finalState,
+          note,
+          serializedTrace,
+          serializedDebugLog);
+      flights.saveAndFlush(target);
+      return toPersistedFlightReport(session, target);
+    }
+    return toPersistedFlightReport(session);
   }
 
   @Transactional
@@ -925,8 +1013,12 @@ public class InspectionDroneHubService {
         flightDate != null
             ? flightDate
             : session.getSessionDate() != null ? session.getSessionDate() : LocalDate.now();
+    int nextNumber =
+        InspectionFieldSessionService.resolveNextFlightNumber(
+            flights, session.getInspectionId(), session.getId());
     return flights.saveAndFlush(
-        new FieldSessionFlight(session.getId(), session.getInspectionId(), 1, date, flightLabel));
+        new FieldSessionFlight(
+            session.getId(), session.getInspectionId(), nextNumber, date, flightLabel));
   }
 
   private FieldSessionFlight requireSessionFlight(
