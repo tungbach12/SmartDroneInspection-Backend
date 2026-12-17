@@ -450,6 +450,7 @@ class AssetApiIntegrationTest {
                 .param("page", "1")
                 .param("pageSize", "2")
                 .param("status", "ACTIVE")
+                .param("search", "PAG-")
                 .with(
                     jwt()
                         .jwt(token -> token.subject(platformManagerId.toString()))
@@ -459,7 +460,9 @@ class AssetApiIntegrationTest {
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.data.totalCount").value(3))
         .andExpect(jsonPath("$.data.totalPages").value(2))
-        .andExpect(jsonPath("$.data.items.length()").value(2));
+        .andExpect(jsonPath("$.data.items.length()").value(2))
+        .andExpect(jsonPath("$.data.items[0].code").value("PAG-01"))
+        .andExpect(jsonPath("$.data.items[1].code").value("PAG-02"));
   }
 
   private org.springframework.test.web.servlet.request.RequestPostProcessor client(UUID id) {
