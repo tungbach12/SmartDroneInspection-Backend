@@ -16,6 +16,21 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 public interface AssetRepository extends JpaRepository<Asset, UUID> {
+  String VIETNAMESE_LETTERS = "àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ";
+  String UNACCENTED_LETTERS = "aaaaaaaaaaaaaaaaaeeeeeeeeeeeiiiiiooooooooooooooooouuuuuuuuuuuyyyyyd";
+  String ASSET_SEARCH =
+      "(locate(lower(:search), str(a.id)) > 0 "
+          + "or locate(lower(:search), lower(a.code)) > 0 "
+          + "or locate(translate(lower(:search), '"
+          + VIETNAMESE_LETTERS
+          + "', '"
+          + UNACCENTED_LETTERS
+          + "'), translate(lower(a.name), '"
+          + VIETNAMESE_LETTERS
+          + "', '"
+          + UNACCENTED_LETTERS
+          + "')) > 0)";
+
   @EntityGraph(attributePaths = "documents")
   Optional<Asset> findDetailedById(UUID id);
 
@@ -28,16 +43,10 @@ public interface AssetRepository extends JpaRepository<Asset, UUID> {
 
   Page<Asset> findByStatus(AssetStatus status, Pageable pageable);
 
-  @Query(
-      "select a from Asset a where "
-          + "lower(a.code) like lower(concat('%', :search, '%')) "
-          + "or lower(a.name) like lower(concat('%', :search, '%'))")
+  @Query("select a from Asset a where " + ASSET_SEARCH)
   Page<Asset> searchAll(@Param("search") String search, Pageable pageable);
 
-  @Query(
-      "select a from Asset a where a.status = :status "
-          + "and (lower(a.code) like lower(concat('%', :search, '%')) "
-          + "or lower(a.name) like lower(concat('%', :search, '%')))")
+  @Query("select a from Asset a where a.status = :status " + "and " + ASSET_SEARCH)
   Page<Asset> searchAllByStatus(
       @Param("status") AssetStatus status, @Param("search") String search, Pageable pageable);
 
@@ -83,9 +92,7 @@ public interface AssetRepository extends JpaRepository<Asset, UUID> {
   long countByOwnerCustomerIdWithCheckpoints(@Param("ownerCustomerId") UUID ownerCustomerId);
 
   @Query(
-      "select a from Asset a where a.ownerCustomerId = :ownerCustomerId "
-          + "and (lower(a.code) like lower(concat('%', :search, '%')) "
-          + "or lower(a.name) like lower(concat('%', :search, '%')))")
+      "select a from Asset a where a.ownerCustomerId = :ownerCustomerId " + "and " + ASSET_SEARCH)
   Page<Asset> searchByOwnerCustomerId(
       @Param("ownerCustomerId") UUID ownerCustomerId,
       @Param("search") String search,
@@ -93,8 +100,8 @@ public interface AssetRepository extends JpaRepository<Asset, UUID> {
 
   @Query(
       "select a from Asset a where a.ownerCustomerId = :ownerCustomerId and a.status = :status "
-          + "and (lower(a.code) like lower(concat('%', :search, '%')) "
-          + "or lower(a.name) like lower(concat('%', :search, '%')))")
+          + "and "
+          + ASSET_SEARCH)
   Page<Asset> searchByOwnerCustomerIdAndStatus(
       @Param("ownerCustomerId") UUID ownerCustomerId,
       @Param("status") AssetStatus status,
