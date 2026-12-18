@@ -465,6 +465,27 @@ class AssetApiIntegrationTest {
         .andExpect(jsonPath("$.data.items[1].code").value("PAG-02"));
   }
 
+  @Test
+  void searchesCustomerAssetsByIdAndVietnameseNameWithinOwnerAndStatus() throws Exception {
+    var own = ownedAsset(fixture.categoryId(), "CT-BRIDGE-01", "Cầu Cần Thơ", fixture.clientId());
+    assets.saveAndFlush(own);
+    assets.saveAndFlush(
+        ownedAsset(fixture.categoryId(), "CT-BRIDGE-01", "Cầu Cần Thơ", fixture.otherClientId()));
+
+    for (String search :
+        java.util.List.of(own.getId().toString(), " CAU CAN THO ", "cầu cần thơ")) {
+      mockMvc
+          .perform(
+              get("/api/v1/assets")
+                  .param("status", "ACTIVE")
+                  .param("search", search)
+                  .with(client(fixture.clientId())))
+          .andExpect(status().isOk())
+          .andExpect(jsonPath("$.data.totalCount").value(1))
+          .andExpect(jsonPath("$.data.items[0].id").value(own.getId().toString()));
+    }
+  }
+
   private org.springframework.test.web.servlet.request.RequestPostProcessor client(UUID id) {
     return jwt()
         .jwt(token -> token.subject(id.toString()))
