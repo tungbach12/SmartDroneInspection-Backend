@@ -16,4 +16,27 @@ public record PaymentSettledEvent(
     String paymentReference,
     BigDecimal amount,
     String paymentMethod,
-    Instant settledAt) {}
+    Instant settledAt,
+    BigDecimal recoveredAdvanceAmount) {
+
+  public PaymentSettledEvent(
+      UUID occurrenceId,
+      UUID requestId,
+      UUID inspectionId,
+      UUID inspectorId,
+      String paymentReference,
+      BigDecimal amount,
+      String paymentMethod,
+      Instant settledAt) {
+    this(
+        occurrenceId,
+        requestId,
+        inspectionId,
+        inspectorId,
+        paymentReference,
+        amount,
+        paymentMethod,
+        settledAt,
+        BigDecimal.ZERO);
+  }
+}

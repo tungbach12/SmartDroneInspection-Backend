@@ -307,4 +307,49 @@ class ContractNotificationServiceTest {
         .contains("Flight permit / airspace")
         .doesNotContain("Giấy phép bay / vùng trời");
   }
+
+  @Test
+  void advancePayoutNotifiesInspectorManagerAndAdminWithAdvanceType() {
+    UUID occurrenceId = UUID.randomUUID();
+    UUID requestId = UUID.randomUUID();
+    UUID inspectionId = UUID.randomUUID();
+    UUID inspectorId = UUID.randomUUID();
+    UUID managerId = UUID.randomUUID();
+    UUID adminId = UUID.randomUUID();
+    when(userAccess.findActiveUser(managerId))
+        .thenReturn(Optional.of(new ActiveUser(managerId, Set.of("MANAGER"), "Mgr")));
+    when(userAccess.listActiveAdmins())
+        .thenReturn(java.util.List.of(new ActiveUser(adminId, Set.of("ADMIN"), "Admin")));
+
+    service.recordInspectorPayoutSettled(
+        new InspectorPayoutSettledEvent(
+            occurrenceId,
+            requestId,
+            inspectionId,
+            inspectorId,
+            managerId,
+            "SEPAY-ADV-01",
+            new BigDecimal("12325000"),
+            "SEPAY",
+            true,
+            Instant.now(),
+            true));
+
+    ArgumentCaptor<Notification> captor = ArgumentCaptor.forClass(Notification.class);
+    verify(notificationRepository, times(3)).saveAndFlush(captor.capture());
+    assertThat(captor.getAllValues())
+        .extracting(Notification::getRecipientUserId, Notification::getEventType)
+        .containsExactlyInAnyOrder(
+            org.assertj.core.groups.Tuple.tuple(inspectorId, "PAYOUT_ADVANCED"),
+            org.assertj.core.groups.Tuple.tuple(managerId, "PAYOUT_ADVANCED"),
+            org.assertj.core.groups.Tuple.tuple(adminId, "PAYOUT_ADVANCED"));
+    assertThat(captor.getAllValues())
+        .filteredOn(n -> adminId.equals(n.getRecipientUserId()))
+        .singleElement()
+        .satisfies(
+            n -> {
+              assertThat(n.getTargetPath()).isEqualTo("/admin/finance-oversight?tab=payouts");
+              assertThat(n.getBody()).contains("12,325,000").contains("SEPAY-ADV-01");
+            });
+  }
 }

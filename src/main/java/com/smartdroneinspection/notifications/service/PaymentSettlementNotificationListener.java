@@ -22,13 +22,25 @@ public class PaymentSettlementNotificationListener {
   @ApplicationModuleListener
   public void onPaymentSettled(PaymentSettledEvent event) {
     log.info("Handling PaymentSettledEvent for occurrence {}", event.occurrenceId());
-    notificationService.recordPaymentSettled(
-        event.occurrenceId(),
-        event.inspectionId(),
-        event.inspectorId(),
-        event.paymentReference(),
-        event.amount(),
-        event.paymentMethod(),
-        event.settledAt());
+    if (event.recoveredAdvanceAmount() != null && event.recoveredAdvanceAmount().signum() > 0) {
+      notificationService.recordPaymentSettled(
+          event.occurrenceId(),
+          event.inspectionId(),
+          event.inspectorId(),
+          event.paymentReference(),
+          event.amount(),
+          event.paymentMethod(),
+          event.settledAt(),
+          event.recoveredAdvanceAmount());
+    } else {
+      notificationService.recordPaymentSettled(
+          event.occurrenceId(),
+          event.inspectionId(),
+          event.inspectorId(),
+          event.paymentReference(),
+          event.amount(),
+          event.paymentMethod(),
+          event.settledAt());
+    }
   }
 }

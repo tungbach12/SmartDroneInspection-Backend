@@ -46,7 +46,35 @@ public record ManagerFinanceHistoryResponse(
       BigDecimal paidInspectorPayout,
       BigDecimal pendingInspectorPayout,
       BigDecimal totalDepositCollected,
-      BigDecimal totalSettlementCollected) {
+      BigDecimal totalSettlementCollected,
+      BigDecimal unrecoveredAdvanceTotal) {
+
+    public ManagerFinanceSummary(
+        String currency,
+        long transactionCount,
+        BigDecimal totalCustomerPaid,
+        BigDecimal totalRefunded,
+        BigDecimal netPlatformInflow,
+        BigDecimal totalCommissionEarned,
+        BigDecimal totalInspectorNetPayout,
+        BigDecimal paidInspectorPayout,
+        BigDecimal pendingInspectorPayout,
+        BigDecimal totalDepositCollected,
+        BigDecimal totalSettlementCollected) {
+      this(
+          currency,
+          transactionCount,
+          totalCustomerPaid,
+          totalRefunded,
+          netPlatformInflow,
+          totalCommissionEarned,
+          totalInspectorNetPayout,
+          paidInspectorPayout,
+          pendingInspectorPayout,
+          totalDepositCollected,
+          totalSettlementCollected,
+          BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP));
+    }
 
     public ManagerFinanceSummary(
         String currency,
@@ -69,7 +97,8 @@ public record ManagerFinanceHistoryResponse(
           paidInspectorPayout,
           pendingInspectorPayout,
           BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP),
-          nonNullZero(totalCustomerPaid));
+          nonNullZero(totalCustomerPaid),
+          BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP));
     }
   }
 
@@ -102,7 +131,75 @@ public record ManagerFinanceHistoryResponse(
       String payoutStatus,
       String payoutReference,
       Instant payoutRecordedAt,
-      Instant payoutUpdatedAt) {
+      Instant payoutUpdatedAt,
+      BigDecimal payoutAdvanceAmount,
+      BigDecimal payoutAdvanceRecoveredAmount,
+      boolean payoutAdvanced) {
+
+    public ManagerFinanceHistoryItem(
+        UUID occurrenceId,
+        UUID requestId,
+        int occurrenceIndex,
+        String requestDescription,
+        UUID assetId,
+        String assetName,
+        UUID customerId,
+        String customerName,
+        UUID inspectorId,
+        String inspectorName,
+        String currency,
+        BigDecimal customerPaidAmount,
+        BigDecimal totalContractValue,
+        BigDecimal depositAllocatedAmount,
+        BigDecimal settlementPaidAmount,
+        BigDecimal commissionRate,
+        BigDecimal commissionAmount,
+        BigDecimal netCommissionAmount,
+        BigDecimal inspectorNetPayout,
+        BigDecimal refundedAmount,
+        BigDecimal netPlatformInflow,
+        String paymentStatus,
+        String paymentMethod,
+        String paymentReference,
+        Instant paymentConfirmedAt,
+        String payoutStatus,
+        String payoutReference,
+        Instant payoutRecordedAt,
+        Instant payoutUpdatedAt) {
+      this(
+          occurrenceId,
+          requestId,
+          occurrenceIndex,
+          requestDescription,
+          assetId,
+          assetName,
+          customerId,
+          customerName,
+          inspectorId,
+          inspectorName,
+          currency,
+          customerPaidAmount,
+          totalContractValue,
+          depositAllocatedAmount,
+          settlementPaidAmount,
+          commissionRate,
+          commissionAmount,
+          netCommissionAmount,
+          inspectorNetPayout,
+          refundedAmount,
+          netPlatformInflow,
+          paymentStatus,
+          paymentMethod,
+          paymentReference,
+          paymentConfirmedAt,
+          payoutStatus,
+          payoutReference,
+          payoutRecordedAt,
+          payoutUpdatedAt,
+          BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP),
+          BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP),
+          false);
+    }
 
     public ManagerFinanceHistoryItem(
         UUID occurrenceId,
@@ -189,6 +286,11 @@ public record ManagerFinanceHistoryResponse(
       var payout = occurrence.getPayout();
       BigDecimal inspectorNet = payout == null ? null : resolveInspectorNetPayout(occurrence);
       Instant payoutUpdatedAt = payout == null ? null : payout.getUpdatedAt();
+      BigDecimal advanceAmount =
+          nonNullZero(occurrence.getPayoutAdvanceAmount()).setScale(2, RoundingMode.HALF_UP);
+      BigDecimal advanceRecovered =
+          nonNullZero(occurrence.getPayoutAdvanceRecoveredAmount())
+              .setScale(2, RoundingMode.HALF_UP);
 
       return new ManagerFinanceHistoryItem(
           occurrence.getId(),
@@ -219,7 +321,10 @@ public record ManagerFinanceHistoryResponse(
           payout == null ? null : payout.getPayoutStatus().name(),
           occurrence.getPayoutReference(),
           occurrence.getPayoutRecordedAt(),
-          payoutUpdatedAt);
+          payoutUpdatedAt,
+          advanceAmount,
+          advanceRecovered,
+          advanceAmount.signum() > 0);
     }
   }
 
@@ -265,6 +370,7 @@ public record ManagerFinanceHistoryResponse(
     BigDecimal totalInspector = BigDecimal.ZERO;
     BigDecimal paidInspector = BigDecimal.ZERO;
     BigDecimal pendingInspector = BigDecimal.ZERO;
+    BigDecimal unrecoveredAdvance = BigDecimal.ZERO;
 
     if (paidDeposits != null) {
       for (ContractDepositHistoryItemResponse deposit : paidDeposits) {
@@ -294,13 +400,16 @@ public record ManagerFinanceHistoryResponse(
       }
       BigDecimal inspectorNet = resolveInspectorNetPayout(occ);
       totalInspector = totalInspector.add(inspectorNet);
+      BigDecimal advanceAmt = nonNullZero(occ.getPayoutAdvanceAmount());
+      BigDecimal recoveredAmt = nonNullZero(occ.getPayoutAdvanceRecoveredAmount());
+      unrecoveredAdvance =
+          unrecoveredAdvance.add(advanceAmt.subtract(recoveredAmt).max(BigDecimal.ZERO));
       if (occ.getPayoutStatus() == OccurrencePayoutStatus.PAID) {
         paidInspector = paidInspector.add(nonNullZero(occ.getFinalPayoutAmount()));
       } else {
-        paidInspector = paidInspector.add(occ.getPayoutAdvanceAmount());
+        paidInspector = paidInspector.add(advanceAmt);
         pendingInspector =
-            pendingInspector.add(
-                inspectorNet.subtract(occ.getPayoutAdvanceAmount()).max(BigDecimal.ZERO));
+            pendingInspector.add(inspectorNet.subtract(advanceAmt).max(BigDecimal.ZERO));
       }
     }
 
@@ -317,6 +426,7 @@ public record ManagerFinanceHistoryResponse(
         paidInspector.setScale(2, RoundingMode.HALF_UP),
         pendingInspector.setScale(2, RoundingMode.HALF_UP),
         totalDeposit.setScale(2, RoundingMode.HALF_UP),
-        totalSettlement.setScale(2, RoundingMode.HALF_UP));
+        totalSettlement.setScale(2, RoundingMode.HALF_UP),
+        unrecoveredAdvance.setScale(2, RoundingMode.HALF_UP));
   }
 }

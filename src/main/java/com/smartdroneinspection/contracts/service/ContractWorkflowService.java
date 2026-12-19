@@ -1969,7 +1969,8 @@ public class ContractWorkflowService
             occurrence.getPaymentMethod(),
             occurrence.getPaymentConfirmedAt() != null
                 ? occurrence.getPaymentConfirmedAt()
-                : DemoClock.now()));
+                : DemoClock.now(),
+            occurrence.getPayoutAdvanceRecoveredAmount()));
   }
 
   @Transactional
@@ -2299,6 +2300,21 @@ public class ContractWorkflowService
       throw failure(HttpStatus.BAD_REQUEST, "INSPECTOR_ADVANCE_INVALID", ex.getMessage());
     }
     occurrences.saveAndFlush(occurrence);
+    if (events != null) {
+      events.publishEvent(
+          new InspectorPayoutSettledEvent(
+              occurrence.getId(),
+              request.getId(),
+              occurrence.getInspectionId(),
+              occurrence.getInspectorId(),
+              request.getAssignedManagerId(),
+              reference,
+              input.amount(),
+              "MANUAL_WIRE",
+              false,
+              DemoClock.now(),
+              true));
+    }
     recordFinanceAudit(
         manager.id(),
         "SERVICE_OCCURRENCE",
@@ -2391,7 +2407,8 @@ public class ContractWorkflowService
               transferAmount,
               "MANUAL_WIRE",
               false,
-              DemoClock.now()));
+              DemoClock.now(),
+              overdueAdvance));
     }
     recordFinanceAudit(
         manager.id(),
@@ -4370,7 +4387,8 @@ public class ContractWorkflowService
               transferAmount,
               "SEPAY",
               true,
-              DemoClock.now()));
+              DemoClock.now(),
+              overdueAdvance));
     }
   }
 

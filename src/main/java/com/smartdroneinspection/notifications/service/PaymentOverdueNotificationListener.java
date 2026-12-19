@@ -111,6 +111,19 @@ public class PaymentOverdueNotificationListener {
           inspectionRoute("/manager/inspections", event.inspectionId(), "settlement"),
           "PAYMENT_OVERDUE:" + event.occurrenceId() + ":" + manager.id());
     }
+
+    List<ActiveUser> admins = userAccess.listActiveAdmins();
+    for (ActiveUser admin : admins) {
+      if (admin.id() == null) {
+        continue;
+      }
+      save(
+          admin.id(),
+          title,
+          body,
+          "/admin/finance-oversight",
+          "PAYMENT_OVERDUE:" + event.occurrenceId() + ":" + admin.id());
+    }
   }
 
   /**

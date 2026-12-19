@@ -51,4 +51,37 @@ class PaymentSettlementNotificationListenerTest {
             "PAYOS",
             settledAt);
   }
+
+  @Test
+  void onPaymentSettledForwardsRecoveredAdvanceAmountWhenPositive() {
+    UUID occurrenceId = UUID.randomUUID();
+    UUID requestId = UUID.randomUUID();
+    UUID inspectionId = UUID.randomUUID();
+    UUID inspectorId = UUID.randomUUID();
+    Instant settledAt = Instant.now();
+    PaymentSettledEvent event =
+        new PaymentSettledEvent(
+            occurrenceId,
+            requestId,
+            inspectionId,
+            inspectorId,
+            "SEPAY-CUST-99",
+            new BigDecimal("14500000.00"),
+            "SEPAY",
+            settledAt,
+            new BigDecimal("12325000.00"));
+
+    listener.onPaymentSettled(event);
+
+    verify(notificationService)
+        .recordPaymentSettled(
+            occurrenceId,
+            inspectionId,
+            inspectorId,
+            "SEPAY-CUST-99",
+            new BigDecimal("14500000.00"),
+            "SEPAY",
+            settledAt,
+            new BigDecimal("12325000.00"));
+  }
 }

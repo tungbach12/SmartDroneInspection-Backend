@@ -69,6 +69,20 @@ class ServiceRequestOccurrenceTest {
     assertThat(occurrence.getInspectorPayoutTransferDue()).isZero();
     assertThat(occurrence.isOverduePayoutAdvanceEligible(Instant.now())).isFalse();
 
+    var beforeSummary =
+        com.smartdroneinspection.contracts.api.dto.response.ManagerFinanceHistoryResponse.summarize(
+            java.util.List.of(occurrence));
+    var beforeItem =
+        com.smartdroneinspection.contracts.api.dto.response.ManagerFinanceHistoryResponse
+            .ManagerFinanceHistoryItem.from(
+            occurrence, "Bridge", null, "Bridge A", null, "Cust", null, "Insp");
+    assertThat(beforeSummary.unrecoveredAdvanceTotal()).isEqualByComparingTo("850000");
+    assertThat(beforeSummary.paidInspectorPayout()).isEqualByComparingTo("850000");
+    assertThat(beforeSummary.totalCommissionEarned()).isZero();
+    assertThat(beforeItem.payoutAdvanced()).isTrue();
+    assertThat(beforeItem.payoutAdvanceAmount()).isEqualByComparingTo("850000");
+    assertThat(beforeItem.payoutAdvanceRecoveredAmount()).isZero();
+
     occurrence.confirmOnlinePayment("SEPAY-CUST-1", TOTAL, "SEPAY");
     assertThat(occurrence.getPaymentStatus())
         .isEqualTo(ServiceRequestOccurrence.OccurrencePaymentStatus.PAID);
@@ -76,6 +90,18 @@ class ServiceRequestOccurrenceTest {
         .isEqualTo(ServiceRequestOccurrence.OccurrencePayoutStatus.PAID);
     assertThat(occurrence.getPayoutAdvanceRecoveredAmount()).isEqualByComparingTo("850000");
     assertThat(occurrence.getInspectorPayoutTransferDue()).isZero();
+
+    var afterSummary =
+        com.smartdroneinspection.contracts.api.dto.response.ManagerFinanceHistoryResponse.summarize(
+            java.util.List.of(occurrence));
+    var afterItem =
+        com.smartdroneinspection.contracts.api.dto.response.ManagerFinanceHistoryResponse
+            .ManagerFinanceHistoryItem.from(
+            occurrence, "Bridge", null, "Bridge A", null, "Cust", null, "Insp");
+    assertThat(afterSummary.unrecoveredAdvanceTotal()).isZero();
+    assertThat(afterSummary.totalCommissionEarned()).isEqualByComparingTo("150000");
+    assertThat(afterItem.payoutAdvanced()).isTrue();
+    assertThat(afterItem.payoutAdvanceRecoveredAmount()).isEqualByComparingTo("850000");
   }
 
   @Test

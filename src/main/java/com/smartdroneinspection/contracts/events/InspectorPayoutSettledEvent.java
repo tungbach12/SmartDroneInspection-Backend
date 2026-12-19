@@ -17,4 +17,31 @@ public record InspectorPayoutSettledEvent(
     BigDecimal netPayoutAmount,
     String payoutMethod,
     boolean automaticWebhook,
-    Instant settledAt) {}
+    Instant settledAt,
+    boolean advancePayout) {
+
+  public InspectorPayoutSettledEvent(
+      UUID occurrenceId,
+      UUID requestId,
+      UUID inspectionId,
+      UUID inspectorId,
+      UUID assignedManagerId,
+      String payoutReference,
+      BigDecimal netPayoutAmount,
+      String payoutMethod,
+      boolean automaticWebhook,
+      Instant settledAt) {
+    this(
+        occurrenceId,
+        requestId,
+        inspectionId,
+        inspectorId,
+        assignedManagerId,
+        payoutReference,
+        netPayoutAmount,
+        payoutMethod,
+        automaticWebhook,
+        settledAt,
+        false);
+  }
+}
