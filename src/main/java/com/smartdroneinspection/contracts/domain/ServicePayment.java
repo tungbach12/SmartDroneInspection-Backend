@@ -1,6 +1,7 @@
 package com.smartdroneinspection.contracts.domain;
 
 import com.smartdroneinspection.contracts.domain.ServiceRequestOccurrence.OccurrencePaymentStatus;
+import com.smartdroneinspection.shared.DemoClock;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -72,10 +73,10 @@ public class ServicePayment {
   private Instant paymentOverdueNotifiedAt;
 
   @Column(name = "created_at", nullable = false, updatable = false)
-  private Instant createdAt = Instant.now();
+  private Instant createdAt = DemoClock.now();
 
   @Column(name = "updated_at", nullable = false)
-  private Instant updatedAt = Instant.now();
+  private Instant updatedAt = DemoClock.now();
 
   @Version
   @Column(name = "row_version", nullable = false)
@@ -90,7 +91,7 @@ public class ServicePayment {
   void paymentDue() {
     if (paymentStatus == OccurrencePaymentStatus.PENDING) {
       paymentStatus = OccurrencePaymentStatus.PAYMENT_DUE;
-      updatedAt = Instant.now();
+      updatedAt = DemoClock.now();
     }
   }
 
@@ -104,7 +105,7 @@ public class ServicePayment {
     }
     if (paymentDueAt == null) {
       paymentDueAt = acceptedAt.plus(dueWindow);
-      updatedAt = Instant.now();
+      updatedAt = DemoClock.now();
     }
   }
 
@@ -120,13 +121,13 @@ public class ServicePayment {
 
   void markOverdueNotified(Instant notifiedAt) {
     paymentOverdueNotifiedAt = notifiedAt;
-    updatedAt = Instant.now();
+    updatedAt = DemoClock.now();
   }
 
   void clearPaymentDeadline() {
     paymentDueAt = null;
     paymentOverdueNotifiedAt = null;
-    updatedAt = Instant.now();
+    updatedAt = DemoClock.now();
   }
 
   void assignSepayOrder(long orderCode) {
@@ -157,8 +158,8 @@ public class ServicePayment {
     }
     gatewayOrderCode = orderCode;
     paymentMethod = method;
-    gatewayOrderCreatedAt = Instant.now();
-    updatedAt = Instant.now();
+    gatewayOrderCreatedAt = DemoClock.now();
+    updatedAt = DemoClock.now();
   }
 
   void clearUnpaidGatewayOrder(long orderCode, String method) {
@@ -171,7 +172,7 @@ public class ServicePayment {
     gatewayOrderCode = null;
     paymentMethod = null;
     gatewayOrderCreatedAt = null;
-    updatedAt = Instant.now();
+    updatedAt = DemoClock.now();
   }
 
   /**
@@ -246,7 +247,7 @@ public class ServicePayment {
             normalizedAbsorbed,
             managerId);
     refunds.add(refund);
-    updatedAt = Instant.now();
+    updatedAt = DemoClock.now();
     return refund;
   }
 
@@ -269,14 +270,14 @@ public class ServicePayment {
     refundedAmount =
         refundedAmount.add(refund.getAmount()).setScale(2, java.math.RoundingMode.HALF_UP);
     refundStatus = refundedAmount.compareTo(totalPrice) == 0 ? "FULL" : "PARTIAL";
-    updatedAt = Instant.now();
+    updatedAt = DemoClock.now();
   }
 
   void cancelRefund(ServiceRefund refund, String reason, UUID actorId) {
     if (!refunds.contains(refund))
       throw new IllegalArgumentException("Refund does not belong to this payment");
     refund.cancel(reason, actorId);
-    updatedAt = Instant.now();
+    updatedAt = DemoClock.now();
   }
 
   void reconcileLegacyRefundAllocation(
@@ -300,7 +301,7 @@ public class ServicePayment {
         managerId,
         reconciliationReference,
         note);
-    updatedAt = Instant.now();
+    updatedAt = DemoClock.now();
   }
 
   private BigDecimal requireNonNegative(BigDecimal value, String label) {
@@ -321,7 +322,7 @@ public class ServicePayment {
     paymentStatus = OccurrencePaymentStatus.PAID;
     paymentReference = reference.trim();
     paymentMethod = (method != null && !method.isBlank()) ? method : "SEPAY";
-    paymentConfirmedAt = Instant.now();
+    paymentConfirmedAt = DemoClock.now();
     paymentDueAt = null;
     paymentOverdueNotifiedAt = null;
     updatedAt = paymentConfirmedAt;

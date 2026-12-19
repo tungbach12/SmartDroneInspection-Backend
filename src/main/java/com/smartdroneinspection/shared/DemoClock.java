@@ -9,7 +9,9 @@ import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Global server-side demo clock offset controlled solely by {@code ADMIN} when {@code
- * app.demo.mock-clock-enabled=true}. Never used for authentication, JWT, or payment expiry.
+ * app.demo.mock-clock-enabled=true}. Used across MF2, MF3, and MF4 business lifecycle, scheduling,
+ * and payment-due/overdue demo flows; never used for authentication, JWT, OTP retention, rate
+ * limiting, cookies, or signed media tickets.
  */
 public final class DemoClock {
 

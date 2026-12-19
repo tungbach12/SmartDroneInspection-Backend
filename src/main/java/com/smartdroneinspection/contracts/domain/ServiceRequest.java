@@ -1,5 +1,6 @@
 package com.smartdroneinspection.contracts.domain;
 
+import com.smartdroneinspection.shared.DemoClock;
 import jakarta.persistence.CascadeType;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -123,10 +124,10 @@ public class ServiceRequest {
   private ServiceRequestDeposit deposit;
 
   @Column(name = "created_at", nullable = false, updatable = false)
-  private Instant createdAt = Instant.now();
+  private Instant createdAt = DemoClock.now();
 
   @Column(name = "updated_at", nullable = false)
-  private Instant updatedAt = Instant.now();
+  private Instant updatedAt = DemoClock.now();
 
   @Version
   @Column(name = "row_version", nullable = false)
@@ -273,7 +274,7 @@ public class ServiceRequest {
 
   public void markCustomerOwned(UUID ownerCustomerId) {
     this.ownerCustomerId = ownerCustomerId;
-    this.updatedAt = Instant.now();
+    this.updatedAt = DemoClock.now();
   }
 
   public UUID getAssetId() {
@@ -564,7 +565,7 @@ public class ServiceRequest {
       throw new IllegalStateException("Request is not accepting quote revisions");
     }
     status = ServiceRequestStatus.QUOTED;
-    updatedAt = Instant.now();
+    updatedAt = DemoClock.now();
   }
 
   public void acceptQuote(ServiceRequestQuote quote, UUID userId) {
@@ -576,7 +577,7 @@ public class ServiceRequest {
       throw new IllegalStateException("Request cannot accept this quote");
     }
     acceptedQuoteId = quote.getId();
-    acceptedAt = Instant.now();
+    acceptedAt = DemoClock.now();
     acceptedByUserId = userId;
     acceptedTermsSnapshot = acceptedTerms(quote, acceptedAt, userId);
     status = ServiceRequestStatus.ACCEPTED;
@@ -609,14 +610,14 @@ public class ServiceRequest {
       throw new IllegalArgumentException("Contract object key is required");
     }
     contractObjectKey = objectKey.trim();
-    contractUploadedAt = Instant.now();
+    contractUploadedAt = DemoClock.now();
     if (status == ServiceRequestStatus.ACCEPTED) status = ServiceRequestStatus.CONTRACT_SIGNED;
     updatedAt = contractUploadedAt;
   }
 
   public void initializeDepositTerms(BigDecimal ratePercent, BigDecimal totalContractAmount) {
     ensureDeposit().initializeDepositTerms(ratePercent, totalContractAmount);
-    this.updatedAt = Instant.now();
+    this.updatedAt = DemoClock.now();
   }
 
   public void assignDepositSepayOrder(long orderCode) {
@@ -632,17 +633,17 @@ public class ServiceRequest {
       throw new IllegalStateException("Signed contract is required before deposit payment");
     }
     ensureDeposit().assignDepositGatewayOrder(orderCode, method);
-    this.updatedAt = Instant.now();
+    this.updatedAt = DemoClock.now();
   }
 
   public void clearUnpaidDepositOrder(long expectedOrderCode, String expectedMethod) {
     ensureDeposit().clearUnpaidDepositOrder(expectedOrderCode, expectedMethod);
-    this.updatedAt = Instant.now();
+    this.updatedAt = DemoClock.now();
   }
 
   public void clearAnyUnpaidDepositOrder() {
     ensureDeposit().clearAnyUnpaidDepositOrder();
-    this.updatedAt = Instant.now();
+    this.updatedAt = DemoClock.now();
   }
 
   public void confirmOnlineDeposit(String reference, BigDecimal amount, String method) {
@@ -654,7 +655,7 @@ public class ServiceRequest {
     }
     ensureDeposit().confirmOnlineDeposit(reference, amount, method);
     this.updatedAt =
-        deposit.getDepositConfirmedAt() != null ? deposit.getDepositConfirmedAt() : Instant.now();
+        deposit.getDepositConfirmedAt() != null ? deposit.getDepositConfirmedAt() : DemoClock.now();
   }
 
   public void recordSignedContract(
@@ -674,13 +675,13 @@ public class ServiceRequest {
 
   public void markAssigned() {
     status = ServiceRequestStatus.ASSIGNED;
-    updatedAt = Instant.now();
+    updatedAt = DemoClock.now();
   }
 
   public void reopenForAssignment() {
     if (status == ServiceRequestStatus.ASSIGNED) {
       status = ServiceRequestStatus.CONTRACT_SIGNED;
-      updatedAt = Instant.now();
+      updatedAt = DemoClock.now();
     }
   }
 
@@ -702,7 +703,7 @@ public class ServiceRequest {
     if (allCancelled) {
       if (status != ServiceRequestStatus.CANCELLED) {
         status = ServiceRequestStatus.CANCELLED;
-        updatedAt = Instant.now();
+        updatedAt = DemoClock.now();
         return true;
       }
       return false;
@@ -718,12 +719,12 @@ public class ServiceRequest {
                         == ServiceRequestOccurrence.OccurrenceStatus.PENDING_ASSIGNMENT);
     if (!anyAssigned && status == ServiceRequestStatus.ASSIGNED) {
       status = ServiceRequestStatus.CONTRACT_SIGNED;
-      updatedAt = Instant.now();
+      updatedAt = DemoClock.now();
       return true;
     }
     if (anyAssigned && !anyPending && status == ServiceRequestStatus.CONTRACT_SIGNED) {
       status = ServiceRequestStatus.ASSIGNED;
-      updatedAt = Instant.now();
+      updatedAt = DemoClock.now();
       return true;
     }
     return false;
@@ -738,7 +739,7 @@ public class ServiceRequest {
           "Accepted or assigned requests must cancel their scheduled occurrences or inspections");
     }
     status = ServiceRequestStatus.CANCELLED;
-    updatedAt = Instant.now();
+    updatedAt = DemoClock.now();
   }
 
   public void cancelWhenAllOccurrencesCancelled() {
@@ -750,7 +751,7 @@ public class ServiceRequest {
           "Only signed or assigned requests may transition to cancelled from occurrences");
     }
     status = ServiceRequestStatus.CANCELLED;
-    updatedAt = Instant.now();
+    updatedAt = DemoClock.now();
   }
 
   public List<String> getInspectionItems() {
@@ -771,7 +772,7 @@ public class ServiceRequest {
       }
       this.inspectionItems = new ArrayList<>(cleaned);
     }
-    this.updatedAt = Instant.now();
+    this.updatedAt = DemoClock.now();
   }
 
   public enum RequestType {

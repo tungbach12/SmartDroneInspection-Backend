@@ -1,5 +1,6 @@
 package com.smartdroneinspection.contracts.domain;
 
+import com.smartdroneinspection.shared.DemoClock;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -57,10 +58,10 @@ public class ServiceRequestDeposit {
   private Instant depositConfirmedAt;
 
   @Column(name = "created_at", nullable = false, updatable = false)
-  private Instant createdAt = Instant.now();
+  private Instant createdAt = DemoClock.now();
 
   @Column(name = "updated_at", nullable = false)
-  private Instant updatedAt = Instant.now();
+  private Instant updatedAt = DemoClock.now();
 
   @Version
   @Column(name = "row_version", nullable = false)
@@ -135,11 +136,11 @@ public class ServiceRequestDeposit {
     if (this.depositAmount.signum() == 0) {
       this.depositStatus = ServiceRequest.DepositStatus.PAID;
       this.depositMethod = "NONE";
-      this.depositConfirmedAt = Instant.now();
+      this.depositConfirmedAt = DemoClock.now();
     } else {
       this.depositStatus = ServiceRequest.DepositStatus.PENDING;
     }
-    this.updatedAt = Instant.now();
+    this.updatedAt = DemoClock.now();
   }
 
   void assignDepositGatewayOrder(long orderCode, String method) {
@@ -158,7 +159,7 @@ public class ServiceRequestDeposit {
     }
     this.depositOrderCode = orderCode;
     this.depositMethod = method;
-    this.updatedAt = Instant.now();
+    this.updatedAt = DemoClock.now();
   }
 
   void clearUnpaidDepositOrder(long expectedOrderCode, String expectedMethod) {
@@ -175,7 +176,7 @@ public class ServiceRequestDeposit {
     }
     this.depositOrderCode = null;
     this.depositMethod = null;
-    this.updatedAt = Instant.now();
+    this.updatedAt = DemoClock.now();
   }
 
   void clearAnyUnpaidDepositOrder() {
@@ -184,7 +185,7 @@ public class ServiceRequestDeposit {
     }
     this.depositOrderCode = null;
     this.depositMethod = null;
-    this.updatedAt = Instant.now();
+    this.updatedAt = DemoClock.now();
   }
 
   void confirmOnlineDeposit(String reference, BigDecimal amount, String method) {
@@ -200,7 +201,7 @@ public class ServiceRequestDeposit {
     this.depositStatus = ServiceRequest.DepositStatus.PAID;
     this.depositMethod = method;
     this.depositReference = reference.trim();
-    this.depositConfirmedAt = Instant.now();
+    this.depositConfirmedAt = DemoClock.now();
     this.updatedAt = this.depositConfirmedAt;
   }
 }

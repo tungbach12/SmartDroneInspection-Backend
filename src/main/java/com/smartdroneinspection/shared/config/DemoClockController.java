@@ -1,12 +1,15 @@
 package com.smartdroneinspection.shared.config;
 
 import com.smartdroneinspection.shared.DemoClock;
+import com.smartdroneinspection.shared.DemoClockUpdatedEvent;
 import com.smartdroneinspection.shared.api.ApiResponse;
 import com.smartdroneinspection.shared.exception.BusinessException;
 import java.time.Instant;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -26,9 +29,18 @@ public class DemoClockController {
   private static final Logger log = LoggerFactory.getLogger(DemoClockController.class);
 
   private final boolean enabled;
+  private final ApplicationEventPublisher eventPublisher;
 
-  public DemoClockController(@Value("${app.demo.mock-clock-enabled:true}") boolean enabled) {
+  public DemoClockController(boolean enabled) {
+    this(enabled, null);
+  }
+
+  @Autowired
+  public DemoClockController(
+      @Value("${app.demo.mock-clock-enabled:true}") boolean enabled,
+      ApplicationEventPublisher eventPublisher) {
     this.enabled = enabled;
+    this.eventPublisher = eventPublisher;
     DemoClock.setGlobalEnabled(enabled);
   }
 
@@ -67,6 +79,7 @@ public class DemoClockController {
         previousOffsetMs,
         updated.globalOffsetMs(),
         updated.effectiveNow());
+    publishClockUpdated(updated.effectiveNow());
     return ApiResponse.success(updated);
   }
 
@@ -81,7 +94,19 @@ public class DemoClockController {
         "Global demo clock reset to live by admin={} previousOffsetMs={}",
         jwt != null ? jwt.getSubject() : "unknown",
         previousOffsetMs);
+    publishClockUpdated(updated.effectiveNow());
     return ApiResponse.success(updated);
+  }
+
+  private void publishClockUpdated(Instant effectiveNow) {
+    if (eventPublisher == null || effectiveNow == null) {
+      return;
+    }
+    try {
+      eventPublisher.publishEvent(new DemoClockUpdatedEvent(effectiveNow));
+    } catch (RuntimeException ex) {
+      log.warn("Post-update demo clock listener failed: {}", ex.getMessage());
+    }
   }
 
   private void requireEnabled() {

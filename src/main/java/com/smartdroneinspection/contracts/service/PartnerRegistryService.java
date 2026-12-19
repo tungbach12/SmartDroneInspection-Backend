@@ -8,6 +8,7 @@ import com.smartdroneinspection.assets.repository.DroneRepository;
 import com.smartdroneinspection.contracts.api.dto.response.PartnerDronePageResponse;
 import com.smartdroneinspection.contracts.api.dto.response.PartnerDroneResponse;
 import com.smartdroneinspection.inspections.spi.PartnerReliabilityQuery;
+import com.smartdroneinspection.shared.DemoClock;
 import com.smartdroneinspection.shared.auth.Roles;
 import com.smartdroneinspection.shared.exception.BusinessException;
 import com.smartdroneinspection.users.UserAccess;
@@ -74,7 +75,7 @@ public class PartnerRegistryService {
         users
             .findActiveUser(inspectorUserId)
             .filter(UserAccess.ActiveUser::isInspectorPartner)
-            .filter(user -> user.hasValidPilotLicense(Instant.now()))
+            .filter(user -> user.hasValidPilotLicense(DemoClock.now()))
             .orElseThrow(
                 () ->
                     failure(
@@ -90,7 +91,7 @@ public class PartnerRegistryService {
   public DroneOption registerDrone(UUID managerId, UUID droneId) {
     requireManager(managerId);
     Drone drone = drones.findWithLockById(droneId).orElseThrow(this::droneNotFound);
-    Instant checkAt = Instant.now();
+    Instant checkAt = DemoClock.now();
     if (drone.getInspectorOwnerId() == null
         || !drone.isEligibleForAssignment(checkAt)
         || !drone.hasKnownMtow()) {
@@ -135,7 +136,7 @@ public class PartnerRegistryService {
                 () -> failure(HttpStatus.NOT_FOUND, PARTNER_NOT_FOUND, "Partner drone not found"));
     if (active) {
       UserAccess.ActiveUser inspector = requireActivePartnerInspector(drone.getInspectorOwnerId());
-      if (!drone.isEligibleForAssignment(Instant.now())
+      if (!drone.isEligibleForAssignment(DemoClock.now())
           || !drone.hasKnownMtow()
           || !inspector.isLicenseClassQualifiedForDrone(
               drone.hasKnownMtow(), drone.requiresClassBForSafety())) {
@@ -150,7 +151,7 @@ public class PartnerRegistryService {
   @Transactional(readOnly = true)
   public List<InspectorOption> listInspectors(UUID managerId) {
     requireViewer(managerId);
-    Instant now = Instant.now();
+    Instant now = DemoClock.now();
     return users.listActiveInspectorPartners().stream()
         .filter(UserAccess.ActiveUser::isInspectorPartner)
         .filter(user -> user.hasValidPilotLicense(now))
@@ -164,7 +165,7 @@ public class PartnerRegistryService {
   @Transactional(readOnly = true)
   public List<DroneOption> listDrones(UUID managerId) {
     requireViewer(managerId);
-    Instant now = Instant.now();
+    Instant now = DemoClock.now();
     return drones.findActivePartnerDrones().stream()
         .filter(drone -> drone.getInspectorOwnerId() != null)
         .filter(drone -> drone.isEligibleForAssignment(now))
@@ -218,7 +219,7 @@ public class PartnerRegistryService {
       java.util.function.BiPredicate<UUID, UUID> contractConflict,
       java.util.function.BiPredicate<UUID, UUID> inspectionConflict) {
     requireViewer(managerId);
-    Instant now = startAt != null ? startAt : Instant.now();
+    Instant now = startAt != null ? startAt : DemoClock.now();
     List<String> required = requiredFeatureCodes == null ? List.of() : requiredFeatureCodes;
     java.util.Map<UUID, UserAccess.ActiveUser> inspectorsById =
         users.listActiveInspectorPartners().stream()
@@ -312,9 +313,9 @@ public class PartnerRegistryService {
             && inspector.isLicenseClassQualifiedForDrone(
                 drone.hasKnownMtow(), drone.requiresClassBForSafety())
             && startAt != null
-            && inspector.hasValidPilotLicense(Instant.now())
+            && inspector.hasValidPilotLicense(DemoClock.now())
             && inspector.hasValidPilotLicense(startAt)
-            && drone.isEligibleForAssignment(Instant.now())
+            && drone.isEligibleForAssignment(DemoClock.now())
             && drone.isEligibleForAssignment(startAt);
     return PartnerCandidateEvaluation.evaluate(
         inspectorId,
@@ -387,12 +388,12 @@ public class PartnerRegistryService {
 
   @Transactional
   public void lockEligibleDrone(UUID droneId, UUID inspectorUserId) {
-    lockEligibleDrone(droneId, inspectorUserId, Instant.now());
+    lockEligibleDrone(droneId, inspectorUserId, DemoClock.now());
   }
 
   @Transactional
   public Drone lockEligibleDrone(UUID droneId, UUID inspectorUserId, Instant at) {
-    Instant checkTime = at != null ? at : Instant.now();
+    Instant checkTime = at != null ? at : DemoClock.now();
     UserAccess.ActiveUser inspector = lockEligibleInspector(inspectorUserId, checkTime);
     Drone drone =
         drones
@@ -441,12 +442,12 @@ public class PartnerRegistryService {
 
   @Transactional(readOnly = true)
   public boolean isEligibleDrone(UUID droneId, UUID inspectorUserId) {
-    return isEligibleDrone(droneId, inspectorUserId, Instant.now());
+    return isEligibleDrone(droneId, inspectorUserId, DemoClock.now());
   }
 
   @Transactional(readOnly = true)
   public boolean isEligibleDrone(UUID droneId, UUID inspectorUserId, Instant at) {
-    Instant checkTime = at != null ? at : Instant.now();
+    Instant checkTime = at != null ? at : DemoClock.now();
     UserAccess.ActiveUser inspector =
         users
             .findActiveUser(inspectorUserId)
@@ -478,7 +479,7 @@ public class PartnerRegistryService {
         drones
             .findById(droneId)
             .filter(value -> inspectorUserId.equals(value.getInspectorOwnerId()))
-            .filter(value -> value.isEligibleForAssignment(Instant.now()))
+            .filter(value -> value.isEligibleForAssignment(DemoClock.now()))
             .filter(Drone::hasKnownMtow)
             .orElse(null);
     UserAccess.ActiveUser inspector =
@@ -512,7 +513,7 @@ public class PartnerRegistryService {
         drones
             .findById(droneId)
             .filter(value -> inspectorUserId.equals(value.getInspectorOwnerId()))
-            .filter(value -> value.isEligibleForAssignment(Instant.now()))
+            .filter(value -> value.isEligibleForAssignment(DemoClock.now()))
             .filter(Drone::hasKnownMtow)
             .orElseThrow(
                 () ->
@@ -534,7 +535,7 @@ public class PartnerRegistryService {
     return users
         .findActiveUser(inspectorUserId)
         .filter(UserAccess.ActiveUser::isInspectorPartner)
-        .filter(user -> user.hasValidPilotLicense(Instant.now()))
+        .filter(user -> user.hasValidPilotLicense(DemoClock.now()))
         .orElseThrow(
             () ->
                 failure(

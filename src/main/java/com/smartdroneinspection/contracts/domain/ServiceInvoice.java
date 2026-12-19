@@ -2,6 +2,7 @@ package com.smartdroneinspection.contracts.domain;
 
 import com.smartdroneinspection.contracts.service.InspectionFinanceCalculator;
 import com.smartdroneinspection.contracts.service.InspectionFinanceCalculator.FinanceCalculation;
+import com.smartdroneinspection.shared.DemoClock;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.FetchType;
@@ -59,12 +60,12 @@ public class ServiceInvoice {
     }
     this.totalPrice = totalPrice;
     this.commissionRate = commissionRate;
-    this.updatedAt = Instant.now();
+    this.updatedAt = DemoClock.now();
   }
 
   void acceptReport() {
     if (reportAcceptedAt == null) {
-      reportAcceptedAt = Instant.now();
+      reportAcceptedAt = DemoClock.now();
       updatedAt = reportAcceptedAt;
     }
   }

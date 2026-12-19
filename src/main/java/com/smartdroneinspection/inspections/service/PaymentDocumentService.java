@@ -6,6 +6,7 @@ import com.smartdroneinspection.inspections.domain.InspectionReport;
 import com.smartdroneinspection.inspections.render.PaymentDocumentRenderer;
 import com.smartdroneinspection.inspections.repository.InspectionReportRepository;
 import com.smartdroneinspection.inspections.repository.InspectionRepository;
+import com.smartdroneinspection.shared.DemoClock;
 import com.smartdroneinspection.shared.api.InspectionReportAcceptancePort;
 import com.smartdroneinspection.shared.auth.Roles;
 import com.smartdroneinspection.shared.exception.BusinessException;
@@ -106,8 +107,7 @@ public class PaymentDocumentService {
             kind == PaymentDocumentRenderer.Kind.RECEIPT ? paymentReference(status) : null,
             kind == PaymentDocumentRenderer.Kind.RECEIPT ? status.paymentConfirmedAt() : null,
             status.paymentDueAt(),
-            status.paymentDueAt() != null
-                && java.time.Instant.now().isAfter(status.paymentDueAt()));
+            status.paymentDueAt() != null && DemoClock.now().isAfter(status.paymentDueAt()));
 
     try {
       byte[] content = renderer.render(details);

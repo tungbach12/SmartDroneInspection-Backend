@@ -5,6 +5,8 @@ import com.smartdroneinspection.contracts.domain.ServiceRequestOccurrence;
 import com.smartdroneinspection.contracts.events.PaymentOverdueEvent;
 import com.smartdroneinspection.contracts.repository.ServiceRequestOccurrenceRepository;
 import com.smartdroneinspection.contracts.repository.ServiceRequestRepository;
+import com.smartdroneinspection.shared.DemoClock;
+import com.smartdroneinspection.shared.DemoClockUpdatedEvent;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -12,6 +14,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.context.event.EventListener;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -57,7 +60,7 @@ public class PaymentDueExpiryService {
       return;
     }
     try {
-      Summary summary = runOnce(Instant.now());
+      Summary summary = runOnce(DemoClock.now());
       if (summary.overdueNotified() > 0) {
         log.info(
             "Payment overdue scan finished: overdueNotified={}, skipped={}",
@@ -67,6 +70,21 @@ public class PaymentDueExpiryService {
     } catch (RuntimeException exception) {
       // A scheduler must never propagate an exception: the next daily run retries.
       log.warn("Payment overdue scan failed: {}", exception.getMessage());
+    }
+  }
+
+  @EventListener
+  @Transactional
+  public void onDemoClockUpdated(DemoClockUpdatedEvent event) {
+    if (!properties.enabled() || event == null || event.effectiveNow() == null) {
+      return;
+    }
+    Summary summary = runOnce(event.effectiveNow());
+    if (summary.overdueNotified() > 0) {
+      log.info(
+          "Payment overdue scan triggered by DemoClock update: overdueNotified={}, skipped={}",
+          summary.overdueNotified(),
+          summary.skipped());
     }
   }
 

@@ -3,6 +3,7 @@ package com.smartdroneinspection.contracts.api.dto.response;
 import com.smartdroneinspection.contracts.domain.ServiceRequestOccurrence;
 import com.smartdroneinspection.contracts.domain.ServiceRequestOccurrence.OccurrencePaymentStatus;
 import com.smartdroneinspection.contracts.domain.ServiceRequestOccurrence.OccurrencePayoutStatus;
+import com.smartdroneinspection.shared.DemoClock;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.UUID;
@@ -368,7 +369,7 @@ public record OccurrenceFinanceResponse(
         occurrence.getReportAcceptedByUserId(),
         occurrence.getAcceptedReportVersionId(),
         occurrence.getPaymentStatus(),
-        occurrence.isPaymentOverdue(Instant.now()),
+        occurrence.isPaymentOverdue(DemoClock.now()),
         occurrence.getPaymentReference(),
         occurrence.getPaymentAmount(),
         occurrence.getRefundedAmount(),
@@ -404,7 +405,7 @@ public record OccurrenceFinanceResponse(
         occurrence.getReportAcceptedByUserId(),
         occurrence.getAcceptedReportVersionId(),
         occurrence.getPaymentStatus(),
-        occurrence.isPaymentOverdue(Instant.now()),
+        occurrence.isPaymentOverdue(DemoClock.now()),
         null,
         occurrence.getPaymentAmount(),
         occurrence.getRefundedAmount(),
@@ -457,7 +458,7 @@ public record OccurrenceFinanceResponse(
         null,
         occurrence.getAcceptedReportVersionId(),
         occurrence.getPaymentStatus(),
-        occurrence.isPaymentOverdue(Instant.now()),
+        occurrence.isPaymentOverdue(DemoClock.now()),
         null,
         occurrence.getPaymentAmount(),
         occurrence.getRefundedAmount(),

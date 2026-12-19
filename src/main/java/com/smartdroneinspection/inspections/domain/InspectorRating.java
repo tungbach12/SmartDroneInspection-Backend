@@ -1,6 +1,7 @@
 package com.smartdroneinspection.inspections.domain;
 
 import com.smartdroneinspection.inspections.domain.enums.RaterRole;
+import com.smartdroneinspection.shared.DemoClock;
 import com.smartdroneinspection.shared.exception.BusinessException;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -100,7 +101,7 @@ public class InspectorRating {
     this.criterionScores =
         validateAndNormalizeCriteria(raterRole, expectedCriteriaKeys, criterionScores);
     this.comment = normalizeComment(comment);
-    Instant timestamp = now != null ? now : Instant.now();
+    Instant timestamp = now != null ? now : DemoClock.now();
     this.createdAt = timestamp;
     this.updatedAt = timestamp;
   }
@@ -110,7 +111,7 @@ public class InspectorRating {
   }
 
   public boolean isEditableAt(Instant now) {
-    Instant reference = now != null ? now : Instant.now();
+    Instant reference = now != null ? now : DemoClock.now();
     return !reference.isAfter(editableUntil());
   }
 
@@ -136,7 +137,7 @@ public class InspectorRating {
       List<String> expectedCriteriaKeys,
       String comment,
       Instant now) {
-    Instant timestamp = now != null ? now : Instant.now();
+    Instant timestamp = now != null ? now : DemoClock.now();
     if (!isEditableAt(timestamp)) {
       throw new BusinessException(
           HttpStatus.CONFLICT,

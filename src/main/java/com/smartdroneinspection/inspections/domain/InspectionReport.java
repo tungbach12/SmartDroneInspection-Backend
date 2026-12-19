@@ -1,6 +1,7 @@
 package com.smartdroneinspection.inspections.domain;
 
 import com.smartdroneinspection.inspections.domain.enums.ReportStatus;
+import com.smartdroneinspection.shared.DemoClock;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -55,8 +56,8 @@ public class InspectionReport {
     this.inspectionId = inspectionId;
     this.versionNo = versionNo;
     this.status = ReportStatus.SUBMITTED;
-    this.submittedAt = Instant.now();
-    this.createdAt = Instant.now();
+    this.submittedAt = DemoClock.now();
+    this.createdAt = DemoClock.now();
   }
 
   public InspectionReport(UUID inspectionId, int versionNo, String summary) {
@@ -89,7 +90,7 @@ public class InspectionReport {
     reviewerUserId = null;
     reviewedAt = null;
     returnReason = null;
-    submittedAt = Instant.now();
+    submittedAt = DemoClock.now();
     status = ReportStatus.SUBMITTED;
   }
 
@@ -106,7 +107,7 @@ public class InspectionReport {
       throw new IllegalArgumentException("A return requires a reason");
     }
     reviewerUserId = reviewerId;
-    reviewedAt = Instant.now();
+    reviewedAt = DemoClock.now();
     returnReason = reason;
     status = ReportStatus.RETURNED;
   }
@@ -137,7 +138,7 @@ public class InspectionReport {
       throw new IllegalStateException("Approval requires a qualified reviewer decision");
     }
     reviewerUserId = approvingUserId;
-    reviewedAt = Instant.now();
+    reviewedAt = DemoClock.now();
     returnReason = null;
     status = ReportStatus.APPROVED;
   }
@@ -151,7 +152,7 @@ public class InspectionReport {
     if (publishingUserId.equals(reportAuthorUserId)) {
       throw new IllegalStateException("Publication requires a qualified reviewer decision");
     }
-    Instant now = Instant.now();
+    Instant now = DemoClock.now();
     reviewerUserId = publishingUserId;
     if (reviewedAt == null) {
       reviewedAt = now;
@@ -176,7 +177,7 @@ public class InspectionReport {
       throw new IllegalArgumentException("A clarification request reason is required");
     }
     reviewerUserId = customerId;
-    reviewedAt = Instant.now();
+    reviewedAt = DemoClock.now();
     publishedAt = null;
     returnReason = "[Yêu cầu làm rõ từ Khách hàng] " + reason.trim();
     status = ReportStatus.RETURNED;

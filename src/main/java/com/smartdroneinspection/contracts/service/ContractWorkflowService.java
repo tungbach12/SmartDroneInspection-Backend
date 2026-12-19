@@ -70,6 +70,7 @@ import com.smartdroneinspection.contracts.repository.ServiceRequestRepository;
 import com.smartdroneinspection.inspections.spi.InspectionItemRequirement;
 import com.smartdroneinspection.inspections.spi.InspectionReportAccess;
 import com.smartdroneinspection.inspections.spi.Mf2InspectionAssignment;
+import com.smartdroneinspection.shared.DemoClock;
 import com.smartdroneinspection.shared.api.InspectionPaymentGate;
 import com.smartdroneinspection.shared.api.InspectionReportAcceptancePort;
 import com.smartdroneinspection.shared.api.MediaCompressionPolicyPort;
@@ -458,7 +459,7 @@ public class ContractWorkflowService
     } catch (java.time.DateTimeException exception) {
       throw failure(HttpStatus.BAD_REQUEST, "REQUEST_INVALID", "Customer timezone is invalid");
     }
-    LocalDate customerToday = LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh"));
+    LocalDate customerToday = DemoClock.today(ZoneId.of("Asia/Ho_Chi_Minh"));
     int leadDays = resolveServiceRequestLeadDays();
     LocalDate minimumStartDate = customerToday.plusDays(leadDays);
     if (input.requestedFrom() == null || input.requestedFrom().isBefore(minimumStartDate)) {
@@ -680,7 +681,7 @@ public class ContractWorkflowService
           "REQUEST_ALREADY_ASSIGNED",
           "This service request is already assigned to a Manager");
     }
-    Instant assignedAt = Instant.now();
+    Instant assignedAt = DemoClock.now();
     try {
       request.claimByManager(manager.id(), assignedAt);
     } catch (IllegalStateException exception) {
@@ -712,7 +713,7 @@ public class ContractWorkflowService
                         "MANAGER_NOT_ACTIVE",
                         "The selected assignee is not an active Manager"));
     UUID previousManagerId = request.getAssignedManagerId();
-    Instant now = Instant.now();
+    Instant now = DemoClock.now();
     request.reassignManager(newManager.id(), admin.id(), now);
     requests.saveAndFlush(request);
     recordManagerAssignmentAudit(
@@ -746,7 +747,7 @@ public class ContractWorkflowService
           "REQUEST_NOT_ASSIGNED",
           "This service request has no assigned Manager");
     }
-    Instant now = Instant.now();
+    Instant now = DemoClock.now();
     request.unassignManager(admin.id(), now);
     requests.saveAndFlush(request);
     recordManagerAssignmentAudit(admin.id(), request, previousManagerId, null, "UNASSIGNED");
@@ -937,7 +938,7 @@ public class ContractWorkflowService
     List<ServiceRequestMessage> unread =
         messages.findByRequestIdAndAuthorUserIdNotAndReadAtIsNull(request.getId(), actor.id());
     if (!unread.isEmpty()) {
-      Instant now = Instant.now();
+      Instant now = DemoClock.now();
       unread.forEach(m -> m.markRead(now));
       messages.saveAllAndFlush(unread);
     }
@@ -1211,7 +1212,7 @@ public class ContractWorkflowService
               existing != null,
               eventAmount,
               quote.getCurrency(),
-              Instant.now()));
+              DemoClock.now()));
     }
     return toResponse(request);
   }
@@ -1276,7 +1277,7 @@ public class ContractWorkflowService
               request.getOwnerCustomerId(),
               request.getAssignedManagerId(),
               request.getDescription(),
-              Instant.now()));
+              DemoClock.now()));
     }
     return toResponse(request);
   }
@@ -1426,7 +1427,7 @@ public class ContractWorkflowService
               request.getId(),
               request.getOwnerCustomerId(),
               request.getDescription(),
-              Instant.now()));
+              DemoClock.now()));
     }
     return toResponse(request);
   }
@@ -1775,7 +1776,7 @@ public class ContractWorkflowService
               request.getOwnerCustomerId(),
               request.getAssignedManagerId(),
               occurrence.getPaymentDueAt(),
-              Instant.now()));
+              DemoClock.now()));
     }
     return toResponse(request).forCustomer();
   }
@@ -1857,7 +1858,7 @@ public class ContractWorkflowService
               request.getOwnerCustomerId(),
               request.getDescription(),
               cleanReason,
-              Instant.now()));
+              DemoClock.now()));
     }
     return toResponse(request);
   }
@@ -1968,7 +1969,7 @@ public class ContractWorkflowService
             occurrence.getPaymentMethod(),
             occurrence.getPaymentConfirmedAt() != null
                 ? occurrence.getPaymentConfirmedAt()
-                : Instant.now()));
+                : DemoClock.now()));
   }
 
   @Transactional
@@ -2014,7 +2015,7 @@ public class ContractWorkflowService
               refund.getAmount(),
               refund.getRequestReference(),
               refund.getReason(),
-              Instant.now()));
+              DemoClock.now()));
     }
     recordFinanceAudit(
         manager.id(),
@@ -2070,7 +2071,7 @@ public class ContractWorkflowService
               null,
               input.externalReference(),
               null,
-              Instant.now()));
+              DemoClock.now()));
     }
     recordFinanceAudit(
         manager.id(),
@@ -2112,7 +2113,7 @@ public class ContractWorkflowService
               null,
               null,
               input.reason(),
-              Instant.now()));
+              DemoClock.now()));
     }
     return toResponse(request);
   }
@@ -2177,7 +2178,7 @@ public class ContractWorkflowService
               occurrence.getInspectorId(),
               input.amount(),
               input.externalReference(),
-              Instant.now()));
+              DemoClock.now()));
     }
     return toResponse(request);
   }
@@ -2379,7 +2380,7 @@ public class ContractWorkflowService
               occurrence.getInspectorPayoutTransferDue(),
               "MANUAL_WIRE",
               false,
-              Instant.now()));
+              DemoClock.now()));
     }
     recordFinanceAudit(
         manager.id(),
@@ -3542,7 +3543,7 @@ public class ContractWorkflowService
             request.getDepositRate(),
             request.getDepositMethod(),
             request.getDepositReference(),
-            Instant.now()));
+            DemoClock.now()));
   }
 
   private void recordFinanceAudit(
@@ -4331,7 +4332,7 @@ public class ContractWorkflowService
               transferAmount,
               "SEPAY",
               true,
-              Instant.now()));
+              DemoClock.now()));
     }
   }
 
