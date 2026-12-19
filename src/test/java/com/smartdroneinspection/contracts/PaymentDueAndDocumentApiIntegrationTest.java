@@ -21,6 +21,7 @@ import com.smartdroneinspection.contracts.domain.ServiceRequestOccurrence;
 import com.smartdroneinspection.contracts.domain.ServiceRequestOccurrence.OccurrencePaymentStatus;
 import com.smartdroneinspection.contracts.repository.ServiceRequestOccurrenceRepository;
 import com.smartdroneinspection.contracts.service.PaymentDueExpiryService;
+import com.smartdroneinspection.contracts.service.PaymentReminderService;
 import com.smartdroneinspection.inspections.domain.InspectionReport;
 import com.smartdroneinspection.inspections.domain.enums.InspectionStatus;
 import com.smartdroneinspection.inspections.repository.InspectionReportRepository;
@@ -85,6 +86,7 @@ class PaymentDueAndDocumentApiIntegrationTest {
   @Autowired InspectionRepository inspections;
   @Autowired InspectionReportRepository reports;
   @Autowired PaymentDueExpiryService paymentDueExpiryService;
+  @Autowired PaymentReminderService paymentReminders;
   @Autowired JdbcTemplate jdbcTemplate;
 
   private MockMvc mockMvc;
@@ -186,6 +188,38 @@ class PaymentDueAndDocumentApiIntegrationTest {
                 List.of("Girder G1", "Pier 1"),
                 customerUserId));
     assetId = asset.getId();
+  }
+
+  @Test
+  void repeatedScansCreateOneCustomerNotificationPerMilestone() throws Exception {
+    configureFinance();
+    UUID requestId = createRequestWithAcceptedRevisedQuote(11_000_000);
+    UUID id = occurrences.findByRequestIdOrderByOccurrenceIndexAsc(requestId).getFirst().getId();
+    UUID inspectionId = assignAndSeedPublishedReport(requestId, id);
+    acceptReport(requestId, id);
+    var zone = java.time.ZoneId.of("Asia/Ho_Chi_Minh");
+    var due = occurrences.findById(id).orElseThrow().getPaymentDueAt().atZone(zone).toLocalDate();
+    for (int days : new int[] {3, 2, 1, 0}) {
+      var at = due.minusDays(days).atTime(days == 0 ? 0 : 8, days == 0 ? 0 : 15);
+      var clock = java.time.Clock.fixed(at.atZone(zone).toInstant(), zone);
+      paymentReminders.scanWithClock(clock);
+      paymentReminders.scanWithClock(clock);
+    }
+    paymentReminders.scanWithClock(
+        java.time.Clock.fixed(due.atTime(8, 15).atZone(zone).toInstant(), zone));
+    var rows =
+        jdbcTemplate.queryForList(
+            "select recipient_user_id, target_path, body from notifications where event_type = 'PAYMENT_REMINDER'");
+    assertThat(rows)
+        .hasSize(3)
+        .allSatisfy(
+            row -> {
+              assertThat(row.get("recipient_user_id")).isEqualTo(customerUserId);
+              assertThat(row.get("target_path"))
+                  .isEqualTo("/client/inspections/" + inspectionId + "/settlement");
+              assertThat(row.get("body").toString()).contains("7,700,000 VND");
+            });
+    assertThat(occurrences.findById(id).orElseThrow().getPaymentOverdueNotifiedAt()).isNull();
   }
 
   @Test

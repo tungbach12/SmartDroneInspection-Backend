@@ -10,6 +10,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.smartdroneinspection.contracts.events.PaymentOverdueEvent;
+import com.smartdroneinspection.contracts.events.PaymentReminderEvent;
 import com.smartdroneinspection.notifications.domain.Notification;
 import com.smartdroneinspection.notifications.domain.enums.NotificationChannel;
 import com.smartdroneinspection.notifications.repository.NotificationRepository;
@@ -48,6 +49,38 @@ class PaymentOverdueNotificationListenerTest {
   @BeforeEach
   void setUp() {
     listener = new PaymentOverdueNotificationListener(notifications, userAccess);
+  }
+
+  @Test
+  void remindersAreCustomerOnlyAndUniquePerMilestone() {
+    for (int days : List.of(3, 1, 0)) {
+      var event =
+          new PaymentReminderEvent(
+              OCCURRENCE_ID,
+              REQUEST_ID,
+              2,
+              INSPECTION_ID,
+              CUSTOMER_ID,
+              DUE_AT,
+              new java.math.BigDecimal("700000"),
+              days);
+      String key = "PAYMENT_REMINDER:" + OCCURRENCE_ID + ":" + days + ":" + CUSTOMER_ID;
+      when(notifications.existsByDeduplicationKey(key)).thenReturn(false, true);
+      listener.onPaymentReminder(event);
+      listener.onPaymentReminder(event);
+      verify(notifications)
+          .saveAndFlush(
+              argThat(
+                  n ->
+                      key.equals(n.getDeduplicationKey())
+                          && CUSTOMER_ID.equals(n.getRecipientUserId())
+                          && n.getBody().contains("700,000 VND")
+                          && n.getBody().contains("10:00 10/11/2026")
+                          && n.getTargetPath()
+                              .equals("/client/inspections/" + INSPECTION_ID + "/settlement")));
+    }
+    verify(notifications, times(3)).saveAndFlush(any());
+    verifyNoInteractions(userAccess);
   }
 
   @Test

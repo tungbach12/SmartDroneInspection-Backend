@@ -260,6 +260,16 @@ public interface ServiceRequestOccurrenceRepository
       @Param("to") java.time.Instant to,
       @Param("excludeInspectionId") UUID excludeInspectionId);
 
+  @Query(
+      """
+      select o.id from ServiceRequestOccurrence o join o.payment p
+      where p.paymentStatus = com.smartdroneinspection.contracts.domain.ServiceRequestOccurrence.OccurrencePaymentStatus.PAYMENT_DUE
+        and p.paymentDueAt >= :start and p.paymentDueAt < :end
+      order by o.id
+      """)
+  List<UUID> findPaymentReminderIds(
+      @Param("start") java.time.Instant start, @Param("end") java.time.Instant end);
+
   /**
    * Unpaid occurrences whose customer payment deadline has passed and that have not yet been
    * notified as overdue. Drives the daily overdue-warning job.

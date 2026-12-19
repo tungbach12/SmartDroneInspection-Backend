@@ -54,22 +54,18 @@ public class PaymentDueExpiryService {
   public record Summary(int overdueNotified, int skipped) {}
 
   @Scheduled(cron = "${app.payment-due.expiry-cron:0 15 8 * * *}", zone = "Asia/Ho_Chi_Minh")
+  @Transactional
   public void scanOverduePayments() {
     if (!properties.enabled()) {
       log.debug("Payment overdue scan is disabled; skipping");
       return;
     }
-    try {
-      Summary summary = runOnce(DemoClock.now());
-      if (summary.overdueNotified() > 0) {
-        log.info(
-            "Payment overdue scan finished: overdueNotified={}, skipped={}",
-            summary.overdueNotified(),
-            summary.skipped());
-      }
-    } catch (RuntimeException exception) {
-      // A scheduler must never propagate an exception: the next daily run retries.
-      log.warn("Payment overdue scan failed: {}", exception.getMessage());
+    Summary summary = runOnce(DemoClock.now());
+    if (summary.overdueNotified() > 0) {
+      log.info(
+          "Payment overdue scan finished: overdueNotified={}, skipped={}",
+          summary.overdueNotified(),
+          summary.skipped());
     }
   }
 
@@ -98,7 +94,11 @@ public class PaymentDueExpiryService {
     int notified = 0;
     int skipped = 0;
     for (ServiceRequestOccurrence occurrence : overdue) {
-      if (!occurrence.needsOverdueNotification(now)) {
+      var balance = occurrence.getRemainingBalanceDue();
+      if (!occurrence.needsOverdueNotification(now)
+          || occurrence.getStatus() == ServiceRequestOccurrence.OccurrenceStatus.CANCELLED
+          || balance == null
+          || balance.signum() <= 0) {
         skipped++;
         continue;
       }

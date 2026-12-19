@@ -1,6 +1,7 @@
 package com.smartdroneinspection.notifications.service;
 
 import com.smartdroneinspection.contracts.events.PaymentOverdueEvent;
+import com.smartdroneinspection.contracts.events.PaymentReminderEvent;
 import com.smartdroneinspection.notifications.domain.Notification;
 import com.smartdroneinspection.notifications.domain.enums.NotificationChannel;
 import com.smartdroneinspection.notifications.repository.NotificationRepository;
@@ -16,6 +17,7 @@ import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.event.EventListener;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.modulith.events.ApplicationModuleListener;
 import org.springframework.stereotype.Service;
@@ -60,6 +62,61 @@ public class PaymentOverdueNotificationListener {
     this.contractSyncPort = contractSyncPort != null ? contractSyncPort : Optional.empty();
   }
 
+  // Persist in the same transaction as the locked payment check, before the lock is released.
+  @EventListener
+  @Transactional(propagation = Propagation.MANDATORY)
+  public void onPaymentReminder(PaymentReminderEvent event) {
+    String key =
+        "PAYMENT_REMINDER:"
+            + event.occurrenceId()
+            + ":"
+            + event.daysLeft()
+            + ":"
+            + event.customerId();
+    if (notificationRepository.existsByDeduplicationKey(key)) return;
+    String asset =
+        NotificationText.resolveInspectionAssetName(
+            event.inspectionId(), inspectionLabelLookup, contractSyncPort);
+    String reference = asset != null ? asset : "#" + event.requestId().toString().substring(0, 8);
+    String amount = NotificationText.formatAmount(event.balance(), "VND");
+    String due =
+        DateTimeFormatter.ofPattern("HH:mm dd/MM/yyyy").withZone(VN_ZONE).format(event.dueAt());
+    int days = event.daysLeft();
+    String title =
+        days == 0
+            ? NotificationText.bilingual("Hôm nay là hạn thanh toán", "Payment due today")
+            : NotificationText.bilingual(
+                "Còn " + days + " ngày đến hạn thanh toán",
+                "Payment due in " + days + (days == 1 ? " day" : " days"));
+    String body =
+        NotificationText.bilingual(
+            reference
+                + " · Kỳ "
+                + event.occurrenceIndex()
+                + " · Còn phải trả "
+                + amount
+                + ". Hạn thanh toán "
+                + due
+                + " (giờ Việt Nam).",
+            reference
+                + " · Occurrence "
+                + event.occurrenceIndex()
+                + " · Balance "
+                + amount
+                + " due by "
+                + due
+                + " (Vietnam time).");
+    notificationRepository.saveAndFlush(
+        new Notification(
+            event.customerId(),
+            "PAYMENT_REMINDER",
+            NotificationChannel.IN_APP,
+            title,
+            body,
+            settlementRoute("/client/inspections", event.inspectionId()),
+            key));
+  }
+
   @ApplicationModuleListener
   @Transactional(propagation = Propagation.REQUIRES_NEW)
   public void onPaymentOverdue(PaymentOverdueEvent event) {
@@ -95,7 +152,7 @@ public class PaymentOverdueNotificationListener {
           event.ownerCustomerId(),
           title,
           body,
-          inspectionRoute("/client/inspections", event.inspectionId(), "settlement"),
+          settlementRoute("/client/inspections", event.inspectionId()),
           "PAYMENT_OVERDUE:" + event.occurrenceId() + ":" + event.ownerCustomerId());
     }
 
@@ -108,7 +165,7 @@ public class PaymentOverdueNotificationListener {
           manager.id(),
           title,
           body,
-          inspectionRoute("/manager/inspections", event.inspectionId(), "settlement"),
+          settlementRoute("/manager/inspections", event.inspectionId()),
           "PAYMENT_OVERDUE:" + event.occurrenceId() + ":" + manager.id());
     }
 
@@ -126,19 +183,8 @@ public class PaymentOverdueNotificationListener {
     }
   }
 
-  /**
-   * Builds an inspection route the frontend navigation guard accepts.
-   *
-   * <p>The guard only resolves `/inspections/:id[/subroute]` for a known inspection id, so a
-   * missing id falls back to the list page rather than producing a link that silently does nothing.
-   */
-  private static String inspectionRoute(String base, UUID inspectionId, String subroute) {
-    if (inspectionId == null) {
-      return base;
-    }
-    return subroute == null
-        ? base + "/" + inspectionId
-        : base + "/" + inspectionId + "/" + subroute;
+  private static String settlementRoute(String base, UUID inspectionId) {
+    return inspectionId == null ? base : base + "/" + inspectionId + "/settlement";
   }
 
   private void save(UUID recipientId, String title, String body, String targetPath, String key) {
