@@ -164,6 +164,9 @@ class ReportServiceReviewerScopeTest {
 
     reportService.submitVersion(inspectorId, inspectionId, versionId);
 
+    // A repeated submit of the same version must not publish another event.
+    reportService.submitVersion(inspectorId, inspectionId, versionId);
+
     ArgumentCaptor<ReportSubmittedEvent> eventCaptor =
         ArgumentCaptor.forClass(ReportSubmittedEvent.class);
     verify(events).publishEvent(eventCaptor.capture());
