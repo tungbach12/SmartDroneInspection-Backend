@@ -1,5 +1,6 @@
 package com.smartdroneinspection.inspections.domain;
 
+import com.smartdroneinspection.shared.DemoClock;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
@@ -85,9 +86,9 @@ public class FieldSessionFlight {
     FieldSessionFlight buffer = new FieldSessionFlight();
     buffer.inspectionId = inspectionId;
     buffer.flightNumber = 1;
-    buffer.flightDate = LocalDate.now();
+    buffer.flightDate = DemoClock.today();
     buffer.flightLabel = "Flight #1";
-    buffer.createdAt = Instant.now();
+    buffer.createdAt = DemoClock.now();
     buffer.updatedAt = buffer.createdAt;
     return buffer;
   }
@@ -104,9 +105,9 @@ public class FieldSessionFlight {
       throw new IllegalArgumentException("Flight number must be >= 1");
     }
     this.flightNumber = flightNumber;
-    this.flightDate = flightDate != null ? flightDate : LocalDate.now();
+    this.flightDate = flightDate != null ? flightDate : DemoClock.today();
     this.flightLabel = normalizeLabel(flightLabel, flightNumber);
-    this.createdAt = Instant.now();
+    this.createdAt = DemoClock.now();
     this.updatedAt = this.createdAt;
   }
 
@@ -117,7 +118,7 @@ public class FieldSessionFlight {
     if (flightDate != null) {
       this.flightDate = flightDate;
     }
-    this.updatedAt = Instant.now();
+    this.updatedAt = DemoClock.now();
   }
 
   public void recordReport(
@@ -188,12 +189,12 @@ public class FieldSessionFlight {
     if (debugLogJson != null && !debugLogJson.isBlank()) {
       this.debugLogJson = debugLogJson;
     }
-    this.updatedAt = Instant.now();
+    this.updatedAt = DemoClock.now();
   }
 
   public void recordVideoEvidenceId(UUID evidenceId) {
     this.flightVideoEvidenceId = evidenceId;
-    this.updatedAt = Instant.now();
+    this.updatedAt = DemoClock.now();
   }
 
   public boolean hasPersistedReport() {
