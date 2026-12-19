@@ -42,6 +42,43 @@ class ServiceRequestOccurrenceTest {
   }
 
   @Test
+  void
+      confirmOverdueAdvancePayoutSettlesEvenWhenSepayOrderCodeExistsAndRecoversOnCustomerPayment() {
+    ServiceRequestOccurrence occurrence = assignedOccurrence();
+    occurrence.acceptReport();
+    assertThat(occurrence.isOverduePayoutAdvanceEligible(Instant.now())).isFalse();
+
+    ReflectionTestUtils.setField(
+        ReflectionTestUtils.getField(occurrence, "payment"),
+        "paymentDueAt",
+        Instant.now().minus(Duration.ofHours(2)));
+    assertThat(occurrence.isOverduePayoutAdvanceEligible(Instant.now())).isTrue();
+
+    occurrence.assignSepayPayoutOrder(2009998887L);
+    UUID managerId = UUID.randomUUID();
+    occurrence.confirmOverdueAdvancePayout(
+        "SEPAY-MOCK-2009998887", "Platform advance payout", managerId);
+
+    assertThat(occurrence.getPayoutStatus())
+        .isEqualTo(ServiceRequestOccurrence.OccurrencePayoutStatus.PAID);
+    assertThat(occurrence.getPaymentStatus())
+        .isEqualTo(ServiceRequestOccurrence.OccurrencePaymentStatus.PAYMENT_DUE);
+    assertThat(occurrence.getPayoutReference()).isEqualTo("SEPAY-MOCK-2009998887");
+    assertThat(occurrence.getPayoutAdvanceAmount()).isEqualByComparingTo("850000");
+    assertThat(occurrence.getPayoutAdvanceRecoveredAmount()).isZero();
+    assertThat(occurrence.getInspectorPayoutTransferDue()).isZero();
+    assertThat(occurrence.isOverduePayoutAdvanceEligible(Instant.now())).isFalse();
+
+    occurrence.confirmOnlinePayment("SEPAY-CUST-1", TOTAL, "SEPAY");
+    assertThat(occurrence.getPaymentStatus())
+        .isEqualTo(ServiceRequestOccurrence.OccurrencePaymentStatus.PAID);
+    assertThat(occurrence.getPayoutStatus())
+        .isEqualTo(ServiceRequestOccurrence.OccurrencePayoutStatus.PAID);
+    assertThat(occurrence.getPayoutAdvanceRecoveredAmount()).isEqualByComparingTo("850000");
+    assertThat(occurrence.getInspectorPayoutTransferDue()).isZero();
+  }
+
+  @Test
   void constructorRejectsInvalidOccurrenceDetails() {
     UUID requestId = UUID.randomUUID();
     assertThatThrownBy(() -> new ServiceRequestOccurrence(null, 1, START, END))
