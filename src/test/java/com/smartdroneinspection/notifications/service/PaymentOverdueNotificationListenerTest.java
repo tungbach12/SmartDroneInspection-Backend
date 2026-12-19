@@ -221,6 +221,25 @@ class PaymentOverdueNotificationListenerTest {
     verifyNoInteractions(notifications, userAccess);
   }
 
+  @Test
+  @DisplayName("Active admins receive an overdue notification routed to finance oversight")
+  void notifiesActiveAdminsWithOversightRoute() {
+    UUID adminId = UUID.randomUUID();
+    when(userAccess.listActiveManagers()).thenReturn(List.of());
+    when(userAccess.listActiveAdmins())
+        .thenReturn(List.of(new UserAccess.ActiveUser(adminId, Set.of("ADMIN"))));
+
+    listener.onPaymentOverdue(event(CUSTOMER_ID));
+
+    verify(notifications)
+        .saveAndFlush(
+            argThat(
+                n ->
+                    adminId.equals(n.getRecipientUserId())
+                        && "PAYMENT_OVERDUE".equals(n.getEventType())
+                        && "/admin/finance-oversight".equals(n.getTargetPath())));
+  }
+
   private static PaymentOverdueEvent event(UUID ownerCustomerId) {
     return new PaymentOverdueEvent(
         OCCURRENCE_ID, REQUEST_ID, INSPECTION_ID, ownerCustomerId, DUE_AT, Instant.now());

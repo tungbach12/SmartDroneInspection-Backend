@@ -2970,6 +2970,134 @@ class ContractWorkflowServiceTest {
   }
 
   @Test
+  void sepayPayoutLinkAndWebhookSettleOverdueAdvancePayoutJustLikeNormalPayout() {
+    UUID requestId = UUID.randomUUID();
+    UUID occurrenceId = UUID.randomUUID();
+    UUID inspectionId = UUID.randomUUID();
+    ServiceRequest request =
+        requestWithId(requestId, LocalDate.of(2027, 2, 1), LocalDate.of(2027, 2, 10));
+    ReflectionTestUtils.setField(request, "assignedManagerId", managerId);
+    ServiceRequestOccurrence occurrence =
+        new ServiceRequestOccurrence(
+            requestId,
+            1,
+            Instant.parse("2027-02-01T09:00:00Z"),
+            Instant.parse("2027-02-01T10:00:00Z"));
+    ReflectionTestUtils.setField(occurrence, "id", occurrenceId);
+    occurrence.assign(inspectorId, UUID.randomUUID(), inspectionId, managerId);
+    occurrence.snapshotFinance(new BigDecimal("14500000.00"), new BigDecimal("15.00"));
+    occurrence.acceptReport(inspectionId, customerId);
+
+    when(requests.findWithLockById(requestId)).thenReturn(Optional.of(request));
+    when(requests.findById(requestId)).thenReturn(Optional.of(request));
+    when(occurrences.findWithLockByInspectionId(inspectionId)).thenReturn(Optional.of(occurrence));
+    when(occurrences.findWithLockById(occurrenceId)).thenReturn(Optional.of(occurrence));
+    when(occurrences.findByPayoutOrderCode(anyLong())).thenReturn(Optional.empty());
+    when(users.findInspectorPayoutBankDetails(inspectorId))
+        .thenReturn(
+            Optional.of(
+                new UserAccess.PayoutBankDetails("MBBank", "042042004", "PHAM VAN BAY", "HCM")));
+
+    // Before payment deadline: unpaid occurrence is rejected
+    assertThatThrownBy(() -> service.createSepayPayoutLink(managerId, inspectionId))
+        .isInstanceOf(BusinessException.class)
+        .satisfies(
+            ex ->
+                assertThat(((BusinessException) ex).code()).isEqualTo("CUSTOMER_PAYMENT_REQUIRED"));
+
+    // Move deadline into the past -> overdue advance payout opens normal SePay VietQR checkout
+    ReflectionTestUtils.setField(
+        ReflectionTestUtils.getField(occurrence, "payment"),
+        "paymentDueAt",
+        Instant.now().minus(java.time.Duration.ofHours(2)));
+    when(sepayGateway.createPayoutLink(
+            anyLong(), eq(12325000L), eq("042042004"), eq("MBBank"), eq("PHAM VAN BAY")))
+        .thenAnswer(
+            inv -> {
+              long code = inv.getArgument(0);
+              return new com.smartdroneinspection.contracts.gateway.SepayGateway.SepayPaymentLink(
+                  code,
+                  "https://vietqr.app/img?acc=042042004&bank=MB&amount=12325000&des=SDIPAY" + code,
+                  "SDIPAY" + code,
+                  12325000L,
+                  String.valueOf(code),
+                  "PENDING");
+            });
+
+    var checkout = service.createSepayPayoutLink(managerId, inspectionId);
+    assertThat(checkout.amount()).isEqualTo(12325000L);
+    assertThat(occurrence.getPayoutStatus())
+        .isEqualTo(ServiceRequestOccurrence.OccurrencePayoutStatus.PENDING);
+
+    when(occurrences.findWithLockByPayoutOrderCode(checkout.orderCode()))
+        .thenReturn(Optional.of(occurrence));
+    service.applySepayWebhookPayout(checkout.orderCode(), 12325000L, "FT261219-ADV");
+
+    assertThat(occurrence.getPayoutStatus())
+        .isEqualTo(ServiceRequestOccurrence.OccurrencePayoutStatus.PAID);
+    assertThat(occurrence.getPaymentStatus())
+        .isEqualTo(ServiceRequestOccurrence.OccurrencePaymentStatus.PAYMENT_DUE);
+    assertThat(occurrence.getPayoutAdvanceAmount()).isEqualByComparingTo("12325000");
+    assertThat(occurrence.getPayoutReference()).isEqualTo("FT261219-ADV");
+
+    // Duplicate retry with same ref is idempotent; different ref is rejected with 409
+    service.applySepayWebhookPayout(checkout.orderCode(), 12325000L, "FT261219-ADV");
+    assertThatThrownBy(
+            () -> service.applySepayWebhookPayout(checkout.orderCode(), 12325000L, "OTHER-ADV"))
+        .isInstanceOf(BusinessException.class)
+        .satisfies(
+            ex -> assertThat(((BusinessException) ex).code()).isEqualTo("PAYOUT_ALREADY_SETTLED"));
+  }
+
+  @Test
+  void recordOccurrencePayoutSupportsMockPaySettlementForOverdueAdvancePayout() {
+    UUID requestId = UUID.randomUUID();
+    UUID occurrenceId = UUID.randomUUID();
+    UUID inspectionId = UUID.randomUUID();
+    ServiceRequest request =
+        requestWithId(requestId, LocalDate.of(2027, 2, 1), LocalDate.of(2027, 2, 10));
+    ReflectionTestUtils.setField(request, "assignedManagerId", managerId);
+    ServiceRequestOccurrence occurrence =
+        new ServiceRequestOccurrence(
+            requestId,
+            1,
+            Instant.parse("2027-02-01T09:00:00Z"),
+            Instant.parse("2027-02-01T10:00:00Z"));
+    ReflectionTestUtils.setField(occurrence, "id", occurrenceId);
+    occurrence.assign(inspectorId, UUID.randomUUID(), inspectionId, managerId);
+    occurrence.snapshotFinance(new BigDecimal("14500000.00"), new BigDecimal("15.00"));
+    occurrence.acceptReport(inspectionId, customerId);
+    ReflectionTestUtils.setField(
+        ReflectionTestUtils.getField(occurrence, "payment"),
+        "paymentDueAt",
+        Instant.now().minus(java.time.Duration.ofHours(2)));
+    occurrence.assignSepayPayoutOrder(2005556667L);
+
+    when(requests.findWithLockById(requestId)).thenReturn(Optional.of(request));
+    when(occurrences.findWithLockById(occurrenceId)).thenReturn(Optional.of(occurrence));
+    when(occurrences.findByRequestIdOrderByOccurrenceIndexAsc(requestId))
+        .thenReturn(List.of(occurrence));
+    when(users.findInspectorPayoutBankDetails(inspectorId))
+        .thenReturn(
+            Optional.of(
+                new UserAccess.PayoutBankDetails("MBBank", "042042004", "PHAM VAN BAY", "HCM")));
+
+    service.recordOccurrencePayout(
+        managerId,
+        requestId,
+        occurrenceId,
+        new com.smartdroneinspection.contracts.api.dto.request.RecordOccurrencePayoutRequest(
+            "SEPAY-MOCK-2005556667", null));
+
+    assertThat(occurrence.getPayoutStatus())
+        .isEqualTo(ServiceRequestOccurrence.OccurrencePayoutStatus.PAID);
+    assertThat(occurrence.getPaymentStatus())
+        .isEqualTo(ServiceRequestOccurrence.OccurrencePaymentStatus.PAYMENT_DUE);
+    assertThat(occurrence.getPayoutAdvanceAmount()).isEqualByComparingTo("12325000");
+    assertThat(occurrence.getPayoutReference()).isEqualTo("SEPAY-MOCK-2005556667");
+  }
+
+  @Test
   void unpaidSepayPaymentOrderCanBeClearedWithoutGatewayConfirmation() {
     UUID requestId = UUID.randomUUID();
     UUID occurrenceId = UUID.randomUUID();

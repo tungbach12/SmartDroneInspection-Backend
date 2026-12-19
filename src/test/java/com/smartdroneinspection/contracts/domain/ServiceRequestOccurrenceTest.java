@@ -42,6 +42,69 @@ class ServiceRequestOccurrenceTest {
   }
 
   @Test
+  void
+      confirmOverdueAdvancePayoutSettlesEvenWhenSepayOrderCodeExistsAndRecoversOnCustomerPayment() {
+    ServiceRequestOccurrence occurrence = assignedOccurrence();
+    occurrence.acceptReport();
+    assertThat(occurrence.isOverduePayoutAdvanceEligible(Instant.now())).isFalse();
+
+    ReflectionTestUtils.setField(
+        ReflectionTestUtils.getField(occurrence, "payment"),
+        "paymentDueAt",
+        Instant.now().minus(Duration.ofHours(2)));
+    assertThat(occurrence.isOverduePayoutAdvanceEligible(Instant.now())).isTrue();
+
+    occurrence.assignSepayPayoutOrder(2009998887L);
+    UUID managerId = UUID.randomUUID();
+    occurrence.confirmOverdueAdvancePayout(
+        "SEPAY-MOCK-2009998887", "Platform advance payout", managerId);
+
+    assertThat(occurrence.getPayoutStatus())
+        .isEqualTo(ServiceRequestOccurrence.OccurrencePayoutStatus.PAID);
+    assertThat(occurrence.getPaymentStatus())
+        .isEqualTo(ServiceRequestOccurrence.OccurrencePaymentStatus.PAYMENT_DUE);
+    assertThat(occurrence.getPayoutReference()).isEqualTo("SEPAY-MOCK-2009998887");
+    assertThat(occurrence.getPayoutAdvanceAmount()).isEqualByComparingTo("850000");
+    assertThat(occurrence.getPayoutAdvanceRecoveredAmount()).isZero();
+    assertThat(occurrence.getInspectorPayoutTransferDue()).isZero();
+    assertThat(occurrence.isOverduePayoutAdvanceEligible(Instant.now())).isFalse();
+
+    var beforeSummary =
+        com.smartdroneinspection.contracts.api.dto.response.ManagerFinanceHistoryResponse.summarize(
+            java.util.List.of(occurrence));
+    var beforeItem =
+        com.smartdroneinspection.contracts.api.dto.response.ManagerFinanceHistoryResponse
+            .ManagerFinanceHistoryItem.from(
+            occurrence, "Bridge", null, "Bridge A", null, "Cust", null, "Insp");
+    assertThat(beforeSummary.unrecoveredAdvanceTotal()).isEqualByComparingTo("850000");
+    assertThat(beforeSummary.paidInspectorPayout()).isEqualByComparingTo("850000");
+    assertThat(beforeSummary.totalCommissionEarned()).isZero();
+    assertThat(beforeItem.payoutAdvanced()).isTrue();
+    assertThat(beforeItem.payoutAdvanceAmount()).isEqualByComparingTo("850000");
+    assertThat(beforeItem.payoutAdvanceRecoveredAmount()).isZero();
+
+    occurrence.confirmOnlinePayment("SEPAY-CUST-1", TOTAL, "SEPAY");
+    assertThat(occurrence.getPaymentStatus())
+        .isEqualTo(ServiceRequestOccurrence.OccurrencePaymentStatus.PAID);
+    assertThat(occurrence.getPayoutStatus())
+        .isEqualTo(ServiceRequestOccurrence.OccurrencePayoutStatus.PAID);
+    assertThat(occurrence.getPayoutAdvanceRecoveredAmount()).isEqualByComparingTo("850000");
+    assertThat(occurrence.getInspectorPayoutTransferDue()).isZero();
+
+    var afterSummary =
+        com.smartdroneinspection.contracts.api.dto.response.ManagerFinanceHistoryResponse.summarize(
+            java.util.List.of(occurrence));
+    var afterItem =
+        com.smartdroneinspection.contracts.api.dto.response.ManagerFinanceHistoryResponse
+            .ManagerFinanceHistoryItem.from(
+            occurrence, "Bridge", null, "Bridge A", null, "Cust", null, "Insp");
+    assertThat(afterSummary.unrecoveredAdvanceTotal()).isZero();
+    assertThat(afterSummary.totalCommissionEarned()).isEqualByComparingTo("150000");
+    assertThat(afterItem.payoutAdvanced()).isTrue();
+    assertThat(afterItem.payoutAdvanceRecoveredAmount()).isEqualByComparingTo("850000");
+  }
+
+  @Test
   void constructorRejectsInvalidOccurrenceDetails() {
     UUID requestId = UUID.randomUUID();
     assertThatThrownBy(() -> new ServiceRequestOccurrence(null, 1, START, END))

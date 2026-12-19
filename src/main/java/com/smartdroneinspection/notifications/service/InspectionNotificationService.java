@@ -782,11 +782,34 @@ public class InspectionNotificationService {
       BigDecimal amount,
       String paymentMethod,
       Instant settledAt) {
+    recordPaymentSettled(
+        occurrenceId,
+        inspectionId,
+        inspectorId,
+        paymentReference,
+        amount,
+        paymentMethod,
+        settledAt,
+        BigDecimal.ZERO);
+  }
+
+  @Transactional
+  public void recordPaymentSettled(
+      UUID occurrenceId,
+      UUID inspectionId,
+      UUID inspectorId,
+      String paymentReference,
+      BigDecimal amount,
+      String paymentMethod,
+      Instant settledAt,
+      BigDecimal recoveredAdvanceAmount) {
     if (occurrenceId == null) {
       log.warn("Skipping payment settled notification: occurrence identifier missing");
       return;
     }
     long epoch = settledAt != null ? settledAt.getEpochSecond() : Instant.now().getEpochSecond();
+    boolean hasRecoveredAdvance =
+        recoveredAdvanceAmount != null && recoveredAdvanceAmount.signum() > 0;
     String viSubject = formatInspectionLabel(inspectionId, "đợt kiểm tra này");
     String enSubject = formatInspectionLabel(inspectionId, "this inspection");
     String viAmountText =
@@ -797,54 +820,58 @@ public class InspectionNotificationService {
         paymentMethod != null && !paymentMethod.isBlank() ? paymentMethod : "xác nhận thủ công";
     String enMethodText =
         paymentMethod != null && !paymentMethod.isBlank() ? paymentMethod : "manual confirmation";
-    String body =
-        NotificationText.bilingual(
-            "Thanh toán cho "
-                + viSubject
-                + " đã hoàn tất qua "
-                + viMethodText
-                + " ("
-                + viAmountText
-                + ")"
-                + (paymentReference != null && !paymentReference.isBlank()
-                    ? ", mã tham chiếu " + paymentReference
-                    : "")
-                + ".",
-            "Payment for "
-                + enSubject
-                + " was settled via "
-                + enMethodText
-                + " ("
-                + enAmountText
-                + ")"
-                + (paymentReference != null && !paymentReference.isBlank()
-                    ? ", reference " + paymentReference
-                    : "")
-                + ".");
+    String viBaseBody =
+        "Thanh toán cho "
+            + viSubject
+            + " đã hoàn tất qua "
+            + viMethodText
+            + " ("
+            + viAmountText
+            + ")"
+            + (paymentReference != null && !paymentReference.isBlank()
+                ? ", mã tham chiếu " + paymentReference
+                : "")
+            + ".";
+    String enBaseBody =
+        "Payment for "
+            + enSubject
+            + " was settled via "
+            + enMethodText
+            + " ("
+            + enAmountText
+            + ")"
+            + (paymentReference != null && !paymentReference.isBlank()
+                ? ", reference " + paymentReference
+                : "")
+            + ".";
+    String body = NotificationText.bilingual(viBaseBody, enBaseBody);
+    String managerBody = body;
+    if (hasRecoveredAdvance) {
+      String recoveredText = NotificationText.formatAmount(recoveredAdvanceAmount, "VND");
+      managerBody =
+          NotificationText.bilingual(
+              viBaseBody
+                  + " Khoản tạm ứng "
+                  + recoveredText
+                  + " cho Inspector đã được thu hồi tự động (không cần chi trả thêm).",
+              enBaseBody
+                  + " Platform advance of "
+                  + recoveredText
+                  + " paid to the Inspector has been automatically recovered (no additional payout required).");
+    }
     String title = NotificationText.bilingual("Đã hoàn tất thanh toán", "Payment settled");
 
-    Map<UUID, String> recipients = new LinkedHashMap<>();
+    Map<UUID, String> managerRecipients = new LinkedHashMap<>();
     for (ActiveUser manager : userAccess.listActiveManagers()) {
       if (manager.id() != null) {
-        recipients.put(
+        managerRecipients.put(
             manager.id(),
             inspectionId != null
                 ? "/manager/inspections/" + inspectionId + "/settlement"
                 : "/manager/contracts");
       }
     }
-    if (inspectorId != null) {
-      ActiveUser inspector = userAccess.findActiveUser(inspectorId).orElse(null);
-      if (inspector != null && inspector.hasRole("INSPECTOR")) {
-        recipients.putIfAbsent(
-            inspectorId,
-            inspectionId != null
-                ? "/operations/inspections/" + inspectionId
-                : "/operations/inspections");
-      }
-    }
-
-    for (Map.Entry<UUID, String> recipient : recipients.entrySet()) {
+    for (Map.Entry<UUID, String> recipient : managerRecipients.entrySet()) {
       String key = "PAYMENT_SETTLED:" + occurrenceId + ":" + epoch + ":" + recipient.getKey();
       saveWithDeduplication(
           new Notification(
@@ -852,10 +879,70 @@ public class InspectionNotificationService {
               "PAYMENT_SETTLED",
               NotificationChannel.IN_APP,
               title,
-              body,
+              managerBody,
               recipient.getValue(),
               key),
           key);
+    }
+
+    if (inspectorId != null && !managerRecipients.containsKey(inspectorId)) {
+      ActiveUser inspector = userAccess.findActiveUser(inspectorId).orElse(null);
+      if (inspector != null && inspector.hasRole("INSPECTOR")) {
+        String targetPath =
+            inspectionId != null
+                ? "/operations/inspections/" + inspectionId
+                : "/operations/inspections";
+        String key = "PAYMENT_SETTLED:" + occurrenceId + ":" + epoch + ":" + inspectorId;
+        saveWithDeduplication(
+            new Notification(
+                inspectorId,
+                "PAYMENT_SETTLED",
+                NotificationChannel.IN_APP,
+                title,
+                body,
+                targetPath,
+                key),
+            key);
+      }
+    }
+
+    if (hasRecoveredAdvance) {
+      String recoveredText = NotificationText.formatAmount(recoveredAdvanceAmount, "VND");
+      String adminTitle =
+          NotificationText.bilingual(
+              "Đã thu hồi khoản tạm ứng Inspector", "Inspector advance payout recovered");
+      String adminBody =
+          NotificationText.bilingual(
+              "Customer đã thanh toán cho "
+                  + viSubject
+                  + " ("
+                  + viAmountText
+                  + "). Khoản tạm ứng "
+                  + recoveredText
+                  + " của nền tảng đã được thu hồi hoàn tất.",
+              "Customer settled payment for "
+                  + enSubject
+                  + " ("
+                  + enAmountText
+                  + "). The platform advance of "
+                  + recoveredText
+                  + " has been fully recovered.");
+      for (ActiveUser admin : userAccess.listActiveAdmins()) {
+        if (admin.id() == null) {
+          continue;
+        }
+        String key = "ADVANCE_RECOVERED:" + occurrenceId + ":" + epoch + ":" + admin.id();
+        saveWithDeduplication(
+            new Notification(
+                admin.id(),
+                "ADVANCE_RECOVERED",
+                NotificationChannel.IN_APP,
+                adminTitle,
+                adminBody,
+                "/admin/finance-oversight",
+                key),
+            key);
+      }
     }
   }
 

@@ -325,44 +325,116 @@ public class ContractNotificationService {
     long epoch = epochOf(event.settledAt());
     String amountLabel = formatAmount(event.netPayoutAmount(), "VND");
     String refLabel = NotificationText.safeOrFallback(event.payoutReference(), "N/A");
+    boolean isAdvance = event.advancePayout();
+    String eventType = isAdvance ? "PAYOUT_ADVANCED" : "PAYOUT_SETTLED";
+
     if (event.inspectorId() != null) {
+      String title =
+          isAdvance
+              ? NotificationText.bilingual(
+                  "Đã chi tạm ứng thù lao kiểm định", "Inspector advance payout settled")
+              : NotificationText.bilingual(
+                  "Đã chi trả thù lao kiểm định", "Inspector payout settled");
+      String body =
+          isAdvance
+              ? NotificationText.bilingual(
+                  "Nền tảng đã chi tạm ứng "
+                      + amountLabel
+                      + " cho bạn do Customer thanh toán quá hạn (Mã đối soát: "
+                      + refLabel
+                      + ").",
+                  "The platform advanced your payout of "
+                      + amountLabel
+                      + " while Customer payment is overdue (Ref: "
+                      + refLabel
+                      + ").")
+              : NotificationText.bilingual(
+                  "Khoản chi trả "
+                      + amountLabel
+                      + " đã được thanh toán (Mã đối soát: "
+                      + refLabel
+                      + ").",
+                  "Your payout of " + amountLabel + " has been settled (Ref: " + refLabel + ").");
       save(
           event.inspectorId(),
-          "PAYOUT_SETTLED",
-          NotificationText.bilingual("Đã chi trả thù lao kiểm định", "Inspector payout settled"),
-          NotificationText.bilingual(
-              "Khoản chi trả "
-                  + amountLabel
-                  + " đã được thanh toán (Mã đối soát: "
-                  + refLabel
-                  + ").",
-              "Your payout of " + amountLabel + " has been settled (Ref: " + refLabel + ")."),
+          eventType,
+          title,
+          body,
           "/operations/finance-history",
-          "PAYOUT_SETTLED:" + event.occurrenceId() + ":" + epoch + ":" + event.inspectorId());
+          eventType + ":" + event.occurrenceId() + ":" + epoch + ":" + event.inspectorId());
     }
     if (event.automaticWebhook()) {
       String targetPath =
           event.inspectionId() != null
               ? "/manager/inspections/" + event.inspectionId() + "/payout"
               : "/manager/payout-settlements";
+      String mgrTitle =
+          isAdvance
+              ? NotificationText.bilingual(
+                  "SePay đã xác nhận chi tạm ứng Inspector",
+                  "SePay confirmed inspector advance payout")
+              : NotificationText.bilingual(
+                  "SePay đã xác nhận chi trả Inspector", "SePay confirmed inspector payout");
+      String mgrBody =
+          isAdvance
+              ? NotificationText.bilingual(
+                  "Giao dịch chi tạm ứng "
+                      + amountLabel
+                      + " cho kiểm định viên (đơn Customer quá hạn) đã đối soát tự động qua SePay (Mã: "
+                      + refLabel
+                      + ").",
+                  "Inspector advance payout of "
+                      + amountLabel
+                      + " for an overdue Customer payment was confirmed automatically via SePay (Ref: "
+                      + refLabel
+                      + ").")
+              : NotificationText.bilingual(
+                  "Giao dịch chi trả "
+                      + amountLabel
+                      + " cho kiểm định viên đã đối soát tự động (Mã: "
+                      + refLabel
+                      + ").",
+                  "Inspector payout of "
+                      + amountLabel
+                      + " was confirmed automatically via SePay (Ref: "
+                      + refLabel
+                      + ").");
       notifyAssignedOrAllManagers(
           event.assignedManagerId(),
-          "PAYOUT_SETTLED",
-          NotificationText.bilingual(
-              "SePay đã xác nhận chi trả Inspector", "SePay confirmed inspector payout"),
-          NotificationText.bilingual(
-              "Giao dịch chi trả "
-                  + amountLabel
-                  + " cho kiểm định viên đã đối soát tự động (Mã: "
-                  + refLabel
-                  + ").",
-              "Inspector payout of "
-                  + amountLabel
-                  + " was confirmed automatically via SePay (Ref: "
-                  + refLabel
-                  + ")."),
+          eventType,
+          mgrTitle,
+          mgrBody,
           targetPath,
-          "PAYOUT_SETTLED_MGR:" + event.occurrenceId() + ":" + epoch);
+          eventType + "_MGR:" + event.occurrenceId() + ":" + epoch);
+    }
+    if (isAdvance) {
+      String adminTitle =
+          NotificationText.bilingual(
+              "Nền tảng đã chi tạm ứng cho Inspector", "Platform advance payout recorded");
+      String adminBody =
+          NotificationText.bilingual(
+              "Quỹ nền tảng đã chi tạm ứng "
+                  + amountLabel
+                  + " cho Inspector do Customer thanh toán quá hạn (Mã đối soát: "
+                  + refLabel
+                  + "). Khoản ứng sẽ tự động thu hồi khi Customer thanh toán.",
+              "The platform advanced "
+                  + amountLabel
+                  + " to the Inspector for an overdue Customer payment (Ref: "
+                  + refLabel
+                  + "). It will be recovered automatically when the Customer settles.");
+      for (ActiveUser admin : userAccess.listActiveAdmins()) {
+        if (admin.id() == null) {
+          continue;
+        }
+        save(
+            admin.id(),
+            "PAYOUT_ADVANCED",
+            adminTitle,
+            adminBody,
+            "/admin/finance-oversight?tab=payouts",
+            "PAYOUT_ADVANCED_ADMIN:" + event.occurrenceId() + ":" + epoch + ":" + admin.id());
+      }
     }
   }
 

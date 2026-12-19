@@ -743,4 +743,49 @@ class InspectionNotificationServiceTest {
               assertThat(n.getBody()).doesNotContain(inspectionId.toString(), shortCode);
             });
   }
+
+  @Test
+  void recordPaymentSettledWithRecoveredAdvanceNotifiesManagerAndAdmin() {
+    UUID occurrenceId = UUID.randomUUID();
+    UUID inspectionId = UUID.randomUUID();
+    UUID inspectorId = UUID.randomUUID();
+    UUID managerId = UUID.randomUUID();
+    UUID adminId = UUID.randomUUID();
+    when(userAccess.listActiveManagers())
+        .thenReturn(java.util.List.of(new ActiveUser(managerId, Set.of("MANAGER"), "Manager")));
+    when(userAccess.findActiveUser(inspectorId))
+        .thenReturn(Optional.of(new ActiveUser(inspectorId, Set.of("INSPECTOR"), "Inspector")));
+    when(userAccess.listActiveAdmins())
+        .thenReturn(java.util.List.of(new ActiveUser(adminId, Set.of("ADMIN"), "Admin")));
+
+    service.recordPaymentSettled(
+        occurrenceId,
+        inspectionId,
+        inspectorId,
+        "SEPAY-CUST-88",
+        new java.math.BigDecimal("14500000"),
+        "SEPAY",
+        Instant.now(),
+        new java.math.BigDecimal("12325000"));
+
+    ArgumentCaptor<Notification> captor = ArgumentCaptor.forClass(Notification.class);
+    verify(notificationRepository, org.mockito.Mockito.times(3)).saveAndFlush(captor.capture());
+    assertThat(captor.getAllValues())
+        .filteredOn(n -> managerId.equals(n.getRecipientUserId()))
+        .singleElement()
+        .satisfies(
+            n -> {
+              assertThat(n.getEventType()).isEqualTo("PAYMENT_SETTLED");
+              assertThat(n.getBody()).contains("12,325,000").contains("automatically recovered");
+            });
+    assertThat(captor.getAllValues())
+        .filteredOn(n -> adminId.equals(n.getRecipientUserId()))
+        .singleElement()
+        .satisfies(
+            n -> {
+              assertThat(n.getEventType()).isEqualTo("ADVANCE_RECOVERED");
+              assertThat(n.getTargetPath()).isEqualTo("/admin/finance-oversight");
+              assertThat(n.getBody()).contains("12,325,000");
+            });
+  }
 }

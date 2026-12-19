@@ -1969,7 +1969,8 @@ public class ContractWorkflowService
             occurrence.getPaymentMethod(),
             occurrence.getPaymentConfirmedAt() != null
                 ? occurrence.getPaymentConfirmedAt()
-                : DemoClock.now()));
+                : DemoClock.now(),
+            occurrence.getPayoutAdvanceRecoveredAmount()));
   }
 
   @Transactional
@@ -2299,6 +2300,21 @@ public class ContractWorkflowService
       throw failure(HttpStatus.BAD_REQUEST, "INSPECTOR_ADVANCE_INVALID", ex.getMessage());
     }
     occurrences.saveAndFlush(occurrence);
+    if (events != null) {
+      events.publishEvent(
+          new InspectorPayoutSettledEvent(
+              occurrence.getId(),
+              request.getId(),
+              occurrence.getInspectionId(),
+              occurrence.getInspectorId(),
+              request.getAssignedManagerId(),
+              reference,
+              input.amount(),
+              "MANUAL_WIRE",
+              false,
+              DemoClock.now(),
+              true));
+    }
     recordFinanceAudit(
         manager.id(),
         "SERVICE_OCCURRENCE",
@@ -2332,11 +2348,14 @@ public class ContractWorkflowService
           "PAYOUT_HELD_FOR_REFUND",
           "Inspector payout is held while a customer refund is recorded and reconciled");
     }
-    if (occurrence.getPaymentStatus() != OccurrencePaymentStatus.PAID) {
+    boolean overdueAdvance = occurrence.isOverduePayoutAdvanceEligible(DemoClock.now());
+    if (occurrence.getPaymentStatus() != OccurrencePaymentStatus.PAID && !overdueAdvance) {
       throw failure(
           HttpStatus.CONFLICT, "CUSTOMER_PAYMENT_REQUIRED", CUSTOMER_PAYMENT_REQUIRED_DETAIL);
     }
-    if (occurrence.getPayoutStatus() == ServiceRequestOccurrence.OccurrencePayoutStatus.PENDING) {
+    if (occurrence.getPaymentStatus() == OccurrencePaymentStatus.PAID
+        && occurrence.getPayoutStatus()
+            == ServiceRequestOccurrence.OccurrencePayoutStatus.PENDING) {
       occurrence.markPayoutEligible();
     }
     if (occurrence.getInspectorId() == null) {
@@ -2362,8 +2381,16 @@ public class ContractWorkflowService
           "PAYOUT_REFERENCE_DUPLICATE",
           "External payout reference has already been used for another occurrence");
     }
+    java.math.BigDecimal transferAmount = occurrence.getInspectorPayoutTransferDue();
     try {
-      occurrence.recordPayout(normalizedPayoutRef, manager.id());
+      if (overdueAdvance) {
+        occurrence.confirmOverdueAdvancePayout(
+            normalizedPayoutRef,
+            "Platform advance payout for overdue Customer payment",
+            manager.id());
+      } else {
+        occurrence.recordPayout(normalizedPayoutRef, manager.id());
+      }
     } catch (IllegalStateException ex) {
       throw failure(HttpStatus.CONFLICT, "PAYOUT_RECORD_INVALID", ex.getMessage());
     }
@@ -2377,18 +2404,19 @@ public class ContractWorkflowService
               occurrence.getInspectorId(),
               request.getAssignedManagerId(),
               input.payoutReference(),
-              occurrence.getInspectorPayoutTransferDue(),
+              transferAmount,
               "MANUAL_WIRE",
               false,
-              DemoClock.now()));
+              DemoClock.now(),
+              overdueAdvance));
     }
     recordFinanceAudit(
         manager.id(),
         "SERVICE_OCCURRENCE",
         occurrence.getId(),
-        "PAYOUT_SETTLED",
-        "PAID",
-        "amount=" + occurrence.getInspectorPayoutTransferDue() + ",ref=" + normalizedPayoutRef);
+        overdueAdvance ? "PAYOUT_ADVANCED" : "PAYOUT_SETTLED",
+        overdueAdvance ? "RECORDED" : "PAID",
+        "amount=" + transferAmount + ",ref=" + normalizedPayoutRef);
     return toResponse(request);
   }
 
@@ -4181,11 +4209,14 @@ public class ContractWorkflowService
       return new SepayPaymentLinkResponse(
           existingCode, null, "SDIPAY" + existingCode, paidAmount, String.valueOf(existingCode));
     }
-    if (occurrence.getPaymentStatus() != OccurrencePaymentStatus.PAID) {
+    boolean overdueAdvance = occurrence.isOverduePayoutAdvanceEligible(DemoClock.now());
+    if (occurrence.getPaymentStatus() != OccurrencePaymentStatus.PAID && !overdueAdvance) {
       throw failure(
           HttpStatus.CONFLICT, "CUSTOMER_PAYMENT_REQUIRED", CUSTOMER_PAYMENT_REQUIRED_DETAIL);
     }
-    if (occurrence.getPayoutStatus() == ServiceRequestOccurrence.OccurrencePayoutStatus.PENDING) {
+    if (occurrence.getPaymentStatus() == OccurrencePaymentStatus.PAID
+        && occurrence.getPayoutStatus()
+            == ServiceRequestOccurrence.OccurrencePayoutStatus.PENDING) {
       occurrence.markPayoutEligible();
     }
     if (occurrence.getInspectorId() == null) {
@@ -4269,7 +4300,8 @@ public class ContractWorkflowService
             : ("SEPAY-OUT-" + payoutOrderCode);
     java.math.BigDecimal transferAmount = java.math.BigDecimal.valueOf(amount);
     if (occurrence.getPayoutStatus() == ServiceRequestOccurrence.OccurrencePayoutStatus.PAID) {
-      if (occurrence.getPayoutAdvanceAmount().signum() == 0) {
+      if (occurrence.getPayoutAdvanceAmount().signum() == 0
+          || payoutRef.equals(occurrence.getPayoutReference())) {
         return;
       }
       throw failure(
@@ -4283,11 +4315,14 @@ public class ContractWorkflowService
           "PAYOUT_HELD_FOR_REFUND",
           "Inspector payout is held while a customer refund is recorded and reconciled");
     }
-    if (occurrence.getPaymentStatus() != OccurrencePaymentStatus.PAID) {
+    boolean overdueAdvance = occurrence.isOverduePayoutAdvanceEligible(DemoClock.now());
+    if (occurrence.getPaymentStatus() != OccurrencePaymentStatus.PAID && !overdueAdvance) {
       throw failure(
           HttpStatus.CONFLICT, "CUSTOMER_PAYMENT_REQUIRED", CUSTOMER_PAYMENT_REQUIRED_DETAIL);
     }
-    if (occurrence.getPayoutStatus() == ServiceRequestOccurrence.OccurrencePayoutStatus.PENDING) {
+    if (occurrence.getPaymentStatus() == OccurrencePaymentStatus.PAID
+        && occurrence.getPayoutStatus()
+            == ServiceRequestOccurrence.OccurrencePayoutStatus.PENDING) {
       occurrence.markPayoutEligible();
     }
     if (occurrence.getInspectorId() == null) {
@@ -4309,7 +4344,11 @@ public class ContractWorkflowService
     UUID attributedManagerId =
         requests
             .findById(occurrence.getRequestId())
-            .map(ServiceRequest::getAssignedManagerId)
+            .map(
+                req ->
+                    req.getAssignedManagerId() != null
+                        ? req.getAssignedManagerId()
+                        : req.getCreatedByUserId())
             .orElse(null);
     if (occurrences.existsOtherByPayoutReferenceIgnoreCase(occurrence.getId(), payoutRef)
         || occurrences.existsPayoutAdvanceReference(payoutRef)) {
@@ -4318,8 +4357,24 @@ public class ContractWorkflowService
           "PAYOUT_REFERENCE_DUPLICATE",
           "External payout reference has already been used for another occurrence");
     }
-    occurrence.confirmSepayPayout(payoutRef, attributedManagerId, transferAmount);
+    if (overdueAdvance) {
+      occurrence.confirmOverdueAdvancePayout(
+          payoutRef,
+          "Platform advance payout via SePay for overdue Customer payment",
+          attributedManagerId);
+    } else {
+      occurrence.confirmSepayPayout(payoutRef, attributedManagerId, transferAmount);
+    }
     occurrences.saveAndFlush(occurrence);
+    if (overdueAdvance && attributedManagerId != null) {
+      recordFinanceAudit(
+          attributedManagerId,
+          "SERVICE_OCCURRENCE",
+          occurrence.getId(),
+          "PAYOUT_ADVANCED",
+          "RECORDED",
+          "amount=" + transferAmount + ",ref=" + payoutRef);
+    }
     if (events != null) {
       events.publishEvent(
           new InspectorPayoutSettledEvent(
@@ -4332,7 +4387,8 @@ public class ContractWorkflowService
               transferAmount,
               "SEPAY",
               true,
-              DemoClock.now()));
+              DemoClock.now(),
+              overdueAdvance));
     }
   }
 

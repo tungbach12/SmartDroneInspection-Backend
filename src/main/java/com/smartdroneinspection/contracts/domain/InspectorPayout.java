@@ -147,6 +147,29 @@ public class InspectorPayout {
     recordPayout(advanceReference, managerId, available);
   }
 
+  void confirmOverdueAdvance(
+      BigDecimal available, String reference, String reason, UUID managerId) {
+    if (advanceAmount != null || heldForRefund || payoutStatus == OccurrencePayoutStatus.PAID) {
+      throw new IllegalStateException("Inspector payout does not allow an advance");
+    }
+    if (available == null || available.signum() <= 0) {
+      throw new IllegalArgumentException("Advance must equal the full Inspector net payout");
+    }
+    if (reference == null
+        || reference.isBlank()
+        || reason == null
+        || reason.isBlank()
+        || managerId == null) {
+      throw new IllegalArgumentException("Advance requires a reference, reason, and Manager");
+    }
+    advanceAmount = available;
+    advanceReference = reference.trim();
+    advanceReason = reason.trim();
+    advanceRecordedByUserId = managerId;
+    advanceRecordedAt = DemoClock.now();
+    recordPayout(advanceReference, managerId, available);
+  }
+
   public BigDecimal getAdvanceAmount() {
     return advanceAmount;
   }

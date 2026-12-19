@@ -686,6 +686,31 @@ public class ServiceRequestOccurrence {
     }
   }
 
+  public boolean isOverduePayoutAdvanceEligible(Instant now) {
+    return status == OccurrenceStatus.ASSIGNED
+        && getReportAcceptedAt() != null
+        && getPaymentStatus() == OccurrencePaymentStatus.PAYMENT_DUE
+        && inspectorId != null
+        && payout != null
+        && !payout.isHeldForRefund()
+        && payout.getPayoutStatus() != OccurrencePayoutStatus.PAID
+        && payout.getAdvanceAmount() == null
+        && isPaymentOverdue(now);
+  }
+
+  public void confirmOverdueAdvancePayout(
+      String reference, String reason, UUID attributedManagerId) {
+    if (!isOverduePayoutAdvanceEligible(DemoClock.now())) {
+      throw new IllegalStateException(
+          "Advance payout requires an accepted, overdue unpaid report with an assigned Inspector");
+    }
+    BigDecimal netPayout = getRemainingInspectorNetPayout();
+    BigDecimal fullTransfer =
+        netPayout == null ? null : netPayout.setScale(0, java.math.RoundingMode.HALF_UP);
+    payout.confirmOverdueAdvance(fullTransfer, reference, reason, attributedManagerId);
+    updatedAt = payout.getPayoutRecordedAt();
+  }
+
   public void recordPayoutAdvance(
       BigDecimal amount, String reference, String reason, UUID managerId) {
     if (status != OccurrenceStatus.ASSIGNED
