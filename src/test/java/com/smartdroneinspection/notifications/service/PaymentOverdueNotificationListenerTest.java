@@ -237,7 +237,7 @@ class PaymentOverdueNotificationListenerTest {
                 n ->
                     adminId.equals(n.getRecipientUserId())
                         && "PAYMENT_OVERDUE".equals(n.getEventType())
-                        && "/admin/finance-oversight".equals(n.getTargetPath())));
+                        && "/admin/finance-history".equals(n.getTargetPath())));
   }
 
   private static PaymentOverdueEvent event(UUID ownerCustomerId) {

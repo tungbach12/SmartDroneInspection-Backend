@@ -348,7 +348,7 @@ class ContractNotificationServiceTest {
         .singleElement()
         .satisfies(
             n -> {
-              assertThat(n.getTargetPath()).isEqualTo("/admin/finance-oversight?tab=payouts");
+              assertThat(n.getTargetPath()).isEqualTo("/admin/finance-history?tab=payouts");
               assertThat(n.getBody()).contains("12,325,000").contains("SEPAY-ADV-01");
             });
   }

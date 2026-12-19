@@ -121,7 +121,7 @@ public class PaymentOverdueNotificationListener {
           admin.id(),
           title,
           body,
-          "/admin/finance-oversight",
+          "/admin/finance-history",
           "PAYMENT_OVERDUE:" + event.occurrenceId() + ":" + admin.id());
     }
   }

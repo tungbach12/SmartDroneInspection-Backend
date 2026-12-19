@@ -432,7 +432,7 @@ public class ContractNotificationService {
             "PAYOUT_ADVANCED",
             adminTitle,
             adminBody,
-            "/admin/finance-oversight?tab=payouts",
+            "/admin/finance-history?tab=payouts",
             "PAYOUT_ADVANCED_ADMIN:" + event.occurrenceId() + ":" + epoch + ":" + admin.id());
       }
     }
