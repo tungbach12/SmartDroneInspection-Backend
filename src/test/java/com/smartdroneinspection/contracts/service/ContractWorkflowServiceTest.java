@@ -3087,14 +3087,14 @@ class ContractWorkflowServiceTest {
         requestId,
         occurrenceId,
         new com.smartdroneinspection.contracts.api.dto.request.RecordOccurrencePayoutRequest(
-            "SEPAY-MOCK-2005556667", null));
+            "SEPAY-2005556667", null));
 
     assertThat(occurrence.getPayoutStatus())
         .isEqualTo(ServiceRequestOccurrence.OccurrencePayoutStatus.PAID);
     assertThat(occurrence.getPaymentStatus())
         .isEqualTo(ServiceRequestOccurrence.OccurrencePaymentStatus.PAYMENT_DUE);
     assertThat(occurrence.getPayoutAdvanceAmount()).isEqualByComparingTo("12325000");
-    assertThat(occurrence.getPayoutReference()).isEqualTo("SEPAY-MOCK-2005556667");
+    assertThat(occurrence.getPayoutReference()).isEqualTo("SEPAY-2005556667");
   }
 
   @Test

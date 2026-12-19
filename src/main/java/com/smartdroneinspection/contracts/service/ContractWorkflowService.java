@@ -3995,7 +3995,7 @@ public class ContractWorkflowService
       throw failure(
           HttpStatus.CONFLICT, "PAYMENT_NOT_PAYABLE", "Contract is not awaiting a Sepay deposit");
     }
-    String paymentRef = "SEPAY-MOCK-" + request.getDepositOrderCode();
+    String paymentRef = "SEPAY-" + request.getDepositOrderCode();
     request.confirmOnlineDeposit(paymentRef, request.getDepositAmount(), "SEPAY");
     requests.saveAndFlush(request);
     allocateDepositAcrossOccurrences(request);
@@ -4158,7 +4158,7 @@ public class ContractWorkflowService
           "Occurrence remaining balance must be positive");
     }
 
-    String paymentRef = "SEPAY-MOCK-" + occurrence.getGatewayOrderCode();
+    String paymentRef = "SEPAY-" + occurrence.getGatewayOrderCode();
     occurrence.confirmOnlinePayment(paymentRef, expectedDue, "SEPAY");
     markPayoutEligibleAfterCustomerPayment(occurrence);
     occurrences.saveAndFlush(occurrence);

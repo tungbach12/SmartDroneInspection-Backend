@@ -939,7 +939,7 @@ public class InspectionNotificationService {
                 NotificationChannel.IN_APP,
                 adminTitle,
                 adminBody,
-                "/admin/finance-oversight",
+                "/admin/finance-history",
                 key),
             key);
       }

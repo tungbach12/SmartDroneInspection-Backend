@@ -57,13 +57,13 @@ class ServiceRequestOccurrenceTest {
     occurrence.assignSepayPayoutOrder(2009998887L);
     UUID managerId = UUID.randomUUID();
     occurrence.confirmOverdueAdvancePayout(
-        "SEPAY-MOCK-2009998887", "Platform advance payout", managerId);
+        "SEPAY-2009998887", "Platform advance payout", managerId);
 
     assertThat(occurrence.getPayoutStatus())
         .isEqualTo(ServiceRequestOccurrence.OccurrencePayoutStatus.PAID);
     assertThat(occurrence.getPaymentStatus())
         .isEqualTo(ServiceRequestOccurrence.OccurrencePaymentStatus.PAYMENT_DUE);
-    assertThat(occurrence.getPayoutReference()).isEqualTo("SEPAY-MOCK-2009998887");
+    assertThat(occurrence.getPayoutReference()).isEqualTo("SEPAY-2009998887");
     assertThat(occurrence.getPayoutAdvanceAmount()).isEqualByComparingTo("850000");
     assertThat(occurrence.getPayoutAdvanceRecoveredAmount()).isZero();
     assertThat(occurrence.getInspectorPayoutTransferDue()).isZero();
