@@ -2396,6 +2396,11 @@ public class ContractWorkflowService
     }
     occurrences.saveAndFlush(occurrence);
     if (events != null) {
+      String payoutMethod =
+          occurrence.getPayoutOrderCode() != null
+                  || normalizedPayoutRef.toUpperCase(java.util.Locale.ROOT).startsWith("SEPAY")
+              ? "SEPAY"
+              : "MANUAL_WIRE";
       events.publishEvent(
           new InspectorPayoutSettledEvent(
               occurrence.getId(),
@@ -2405,7 +2410,7 @@ public class ContractWorkflowService
               request.getAssignedManagerId(),
               input.payoutReference(),
               transferAmount,
-              "MANUAL_WIRE",
+              payoutMethod,
               false,
               DemoClock.now(),
               overdueAdvance));

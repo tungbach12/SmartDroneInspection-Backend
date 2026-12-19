@@ -344,11 +344,19 @@ class ContractNotificationServiceTest {
             org.assertj.core.groups.Tuple.tuple(managerId, "PAYOUT_ADVANCED"),
             org.assertj.core.groups.Tuple.tuple(adminId, "PAYOUT_ADVANCED"));
     assertThat(captor.getAllValues())
+        .filteredOn(n -> inspectorId.equals(n.getRecipientUserId()))
+        .singleElement()
+        .satisfies(
+            n ->
+                assertThat(n.getTargetPath())
+                    .isEqualTo("/operations/finance-history?occurrence=" + occurrenceId));
+    assertThat(captor.getAllValues())
         .filteredOn(n -> adminId.equals(n.getRecipientUserId()))
         .singleElement()
         .satisfies(
             n -> {
-              assertThat(n.getTargetPath()).isEqualTo("/admin/finance-history?tab=payouts");
+              assertThat(n.getTargetPath())
+                  .isEqualTo("/admin/finance-history?tab=payouts&occurrence=" + occurrenceId);
               assertThat(n.getBody()).contains("12,325,000").contains("SEPAY-ADV-01");
             });
   }

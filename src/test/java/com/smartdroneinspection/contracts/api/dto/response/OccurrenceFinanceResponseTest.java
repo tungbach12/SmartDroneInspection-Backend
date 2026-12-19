@@ -111,6 +111,36 @@ class OccurrenceFinanceResponseTest {
     assertThat(response.payoutRecordedByUserId()).isNull();
     assertThat(response.inspectorReceivables()).isEmpty();
     assertThat(response.payout()).isNotNull();
+    assertThat(response.inspectionId()).isEqualTo(fixture.occurrence().getInspectionId());
+  }
+
+  @Test
+  void inspectorOverdueSepayAdvancePayoutReportsSepayMethodAndInspectionId() {
+    Instant start = Instant.parse("2027-01-01T08:00:00Z");
+    var occurrence =
+        new ServiceRequestOccurrence(UUID.randomUUID(), 1, start, start.plusSeconds(3600));
+    ReflectionTestUtils.setField(occurrence, "id", UUID.randomUUID());
+    occurrence.snapshotFinance(TOTAL, new BigDecimal("15.00"));
+    UUID inspectorId = UUID.randomUUID();
+    UUID inspectionId = UUID.randomUUID();
+    occurrence.assign(inspectorId, UUID.randomUUID(), inspectionId, UUID.randomUUID());
+    occurrence.acceptReport(UUID.randomUUID(), UUID.randomUUID());
+    ReflectionTestUtils.setField(
+        occurrence.getPayment(), "paymentDueAt", Instant.parse("2020-01-01T00:00:00Z"));
+    occurrence.assignSepayPayoutOrder(2001781611L);
+    occurrence.confirmOverdueAdvancePayout(
+        "SEPAY-2001781611",
+        "Platform advance payout for overdue Customer payment",
+        UUID.randomUUID());
+
+    var item = FinanceHistoryItemResponse.inspector(occurrence, null, null, null, null, null);
+    assertThat(item.paymentMethod()).isEqualTo("SEPAY");
+    assertThat(item.inspectionId()).isEqualTo(inspectionId);
+
+    var detail = OccurrenceFinanceResponse.forInspector(occurrence);
+    assertThat(detail.inspectionId()).isEqualTo(inspectionId);
+    assertThat(detail.payout()).isNotNull();
+    assertThat(detail.payout().method()).isEqualTo("SEPAY");
   }
 
   private static Fixture paidFixture() {

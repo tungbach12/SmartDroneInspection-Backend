@@ -360,14 +360,14 @@ public class ContractNotificationService {
           eventType,
           title,
           body,
-          "/operations/finance-history",
+          "/operations/finance-history?occurrence=" + event.occurrenceId(),
           eventType + ":" + event.occurrenceId() + ":" + epoch + ":" + event.inspectorId());
     }
     if (event.automaticWebhook()) {
       String targetPath =
           event.inspectionId() != null
               ? "/manager/inspections/" + event.inspectionId() + "/payout"
-              : "/manager/payout-settlements";
+              : "/manager/payout-settlements?occurrence=" + event.occurrenceId();
       String mgrTitle =
           isAdvance
               ? NotificationText.bilingual(
@@ -432,7 +432,7 @@ public class ContractNotificationService {
             "PAYOUT_ADVANCED",
             adminTitle,
             adminBody,
-            "/admin/finance-history?tab=payouts",
+            "/admin/finance-history?tab=payouts&occurrence=" + event.occurrenceId(),
             "PAYOUT_ADVANCED_ADMIN:" + event.occurrenceId() + ":" + epoch + ":" + admin.id());
       }
     }

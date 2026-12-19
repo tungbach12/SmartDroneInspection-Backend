@@ -784,7 +784,8 @@ class InspectionNotificationServiceTest {
         .satisfies(
             n -> {
               assertThat(n.getEventType()).isEqualTo("ADVANCE_RECOVERED");
-              assertThat(n.getTargetPath()).isEqualTo("/admin/finance-history");
+              assertThat(n.getTargetPath())
+                  .isEqualTo("/admin/finance-history?tab=payouts&occurrence=" + occurrenceId);
               assertThat(n.getBody()).contains("12,325,000");
             });
   }
