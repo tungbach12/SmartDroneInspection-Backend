@@ -170,6 +170,7 @@ public class PartnerRegistryService {
         .filter(drone -> drone.getInspectorOwnerId() != null)
         .filter(drone -> drone.isEligibleForAssignment(now))
         .filter(Drone::hasKnownMtow)
+        .filter(drone -> !users.hasPausedNewAssignments(drone.getInspectorOwnerId()))
         .filter(drone -> isEligibleInspector(drone.getInspectorOwnerId(), now))
         .map(
             drone ->

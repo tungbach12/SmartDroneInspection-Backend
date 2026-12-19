@@ -10,6 +10,10 @@ public interface UserAccess {
 
   Optional<ActiveUser> findActiveUser(UUID userId);
 
+  boolean hasPausedNewAssignments(UUID inspectorId);
+
+  void requireInspectorAcceptingNewAssignments(UUID inspectorId);
+
   default Optional<ServiceManagerContact> findActiveServiceManager(UUID userId) {
     return Optional.empty();
   }
