@@ -81,6 +81,7 @@ public class SecurityConfig {
                         "/api/v1/auth/otp/send",
                         "/api/v1/auth/otp/verify",
                         "/api/v1/auth/google",
+                        "/api/v1/auth/google/register",
                         "/api/v1/auth/oauth2/**")
                     .permitAll()
                     .anyRequest()

@@ -37,7 +37,7 @@ public class GoogleTokenVerifier {
     this.decoder = decoder;
   }
 
-  public String verifyGmail(String idToken) {
+  public VerifiedGmail verifyGmail(String idToken) {
     String clientId = properties.getGoogle().getClientId();
     if (clientId == null || clientId.isBlank()) {
       throw new AuthException(
@@ -72,8 +72,17 @@ public class GoogleTokenVerifier {
       throw new AuthException(
           HttpStatus.FORBIDDEN, "GOOGLE_GMAIL_REQUIRED", "Choose a verified Gmail address.");
     }
-    return email;
+    String name = token.getClaimAsString("name");
+    String fullName =
+        name == null || name.isBlank() ? email.substring(0, email.indexOf('@')) : name.strip();
+    int maxNameLength = 200;
+    if (fullName.codePointCount(0, fullName.length()) > maxNameLength) {
+      fullName = fullName.substring(0, fullName.offsetByCodePoints(0, maxNameLength));
+    }
+    return new VerifiedGmail(email, fullName);
   }
+
+  public record VerifiedGmail(String email, String fullName) {}
 
   private AuthException invalidCredential() {
     return new AuthException(
