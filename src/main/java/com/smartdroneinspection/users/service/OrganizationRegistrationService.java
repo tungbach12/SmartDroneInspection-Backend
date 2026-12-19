@@ -15,6 +15,8 @@ import com.smartdroneinspection.users.domain.enums.UserStatus;
 import com.smartdroneinspection.users.repository.InspectorProfileRepository;
 import com.smartdroneinspection.users.repository.UserRepository;
 import java.util.Locale;
+import org.hibernate.exception.ConstraintViolationException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -22,6 +24,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class OrganizationRegistrationService {
+
+  private static final String UNIQUE_EMAIL_CONSTRAINT = "uq_users_normalized_email";
 
   private final UserRepository users;
   private final InspectorProfileRepository inspectorProfiles;
@@ -111,8 +115,7 @@ public class OrganizationRegistrationService {
     }
 
     if (users.findByNormalizedEmail(email).isPresent()) {
-      throw new AuthException(
-          HttpStatus.CONFLICT, "EMAIL_ALREADY_EXISTS", "Email is already in use.");
+      throw duplicateEmail();
     }
     passwordPolicy.validate(request.password(), email, fullName);
     if (registrationOtp.isReady()) {
@@ -142,7 +145,15 @@ public class OrganizationRegistrationService {
             UserStatus.ACTIVE);
     customer.setOtpVerified(true);
     customer.addRole(UserRole.CUSTOMER);
-    customer = users.saveAndFlush(customer);
+    try {
+      customer = users.saveAndFlush(customer);
+    } catch (DataIntegrityViolationException failure) {
+      if (failure.getCause() instanceof ConstraintViolationException violation
+          && UNIQUE_EMAIL_CONSTRAINT.equals(violation.getConstraintName())) {
+        throw duplicateEmail();
+      }
+      throw failure;
+    }
 
     if (firstAsset != null) {
       events.publishEvent(
@@ -181,6 +192,11 @@ public class OrganizationRegistrationService {
         null,
         airspaceClassification,
         airspaceMessage);
+  }
+
+  private static AuthException duplicateEmail() {
+    return new AuthException(
+        HttpStatus.CONFLICT, "EMAIL_ALREADY_EXISTS", "Email is already in use.");
   }
 
   @Transactional

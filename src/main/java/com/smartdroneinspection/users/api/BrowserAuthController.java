@@ -5,6 +5,8 @@ import static com.smartdroneinspection.users.api.AuthHttpSupport.correlationId;
 import static com.smartdroneinspection.users.api.AuthHttpSupport.userAgent;
 
 import com.smartdroneinspection.shared.api.ApiResponse;
+import com.smartdroneinspection.shared.config.AuthProperties;
+import com.smartdroneinspection.users.api.dto.request.GoogleLoginRequest;
 import com.smartdroneinspection.users.api.dto.request.InitialPasswordChangeRequest;
 import com.smartdroneinspection.users.api.dto.request.InspectorApplicationSubmissionRequest;
 import com.smartdroneinspection.users.api.dto.request.LoginRequest;
@@ -13,6 +15,7 @@ import com.smartdroneinspection.users.api.dto.request.PasswordChangeRequest;
 import com.smartdroneinspection.users.api.dto.request.SendLoginOtpRequest;
 import com.smartdroneinspection.users.api.dto.request.VerifyLoginOtpRequest;
 import com.smartdroneinspection.users.api.dto.response.AuthFlowResponse;
+import com.smartdroneinspection.users.api.dto.response.GoogleSignInConfigResponse;
 import com.smartdroneinspection.users.api.dto.response.OrganizationRegistrationResponse;
 import com.smartdroneinspection.users.api.dto.response.UserResponse;
 import com.smartdroneinspection.users.domain.enums.ClientType;
@@ -44,6 +47,7 @@ public class BrowserAuthController {
   private final AuthService auth;
   private final OrganizationRegistrationService registration;
   private final RefreshCookieService cookies;
+  private final AuthProperties properties;
   private final com.smartdroneinspection.users.service.RegistrationOtpService registrationOtp;
   private final com.smartdroneinspection.users.service.PasswordResetService passwordReset;
 
@@ -51,11 +55,13 @@ public class BrowserAuthController {
       AuthService auth,
       OrganizationRegistrationService registration,
       RefreshCookieService cookies,
+      AuthProperties properties,
       com.smartdroneinspection.users.service.RegistrationOtpService registrationOtp,
       com.smartdroneinspection.users.service.PasswordResetService passwordReset) {
     this.auth = auth;
     this.registration = registration;
     this.cookies = cookies;
+    this.properties = properties;
     this.registrationOtp = registrationOtp;
     this.passwordReset = passwordReset;
   }
@@ -168,17 +174,21 @@ public class BrowserAuthController {
     return webResponse(result);
   }
 
+  @GetMapping("/google")
+  public ResponseEntity<ApiResponse<GoogleSignInConfigResponse>> googleSignInConfig() {
+    return ResponseEntity.ok()
+        .cacheControl(CacheControl.noStore())
+        .body(
+            ApiResponse.success(
+                new GoogleSignInConfigResponse(properties.getGoogle().getClientId())));
+  }
+
   @PostMapping("/google")
   public ResponseEntity<ApiResponse<AuthFlowResponse>> loginWithGoogle(
-      @Valid @RequestBody com.smartdroneinspection.users.api.dto.request.GoogleLoginRequest body,
-      HttpServletRequest request) {
+      @Valid @RequestBody GoogleLoginRequest body, HttpServletRequest request) {
     var result =
         auth.loginWithGoogle(
-            body.idToken(),
-            ClientType.WEB,
-            clientIp(request),
-            userAgent(request),
-            correlationId(request));
+            body.idToken(), clientIp(request), userAgent(request), correlationId(request));
     return webResponse(result);
   }
 

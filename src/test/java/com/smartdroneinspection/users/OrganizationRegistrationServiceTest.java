@@ -4,8 +4,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.smartdroneinspection.shared.api.CustomerAirspaceEvaluation;
@@ -28,11 +30,15 @@ import com.smartdroneinspection.users.service.PasswordPolicy;
 import com.smartdroneinspection.users.service.RegistrationOtpService;
 import com.smartdroneinspection.users.service.SecurityAuditService;
 import java.math.BigDecimal;
+import java.sql.SQLException;
 import java.util.Optional;
 import java.util.UUID;
+import org.hibernate.exception.ConstraintViolationException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -178,7 +184,7 @@ class OrganizationRegistrationServiceTest {
 
     OrganizationRegistrationRequest req =
         new OrganizationRegistrationRequest(
-            existingEmail,
+            " Existing@Company.test ",
             "Name",
             "Org",
             "ORG_CODE",
@@ -196,8 +202,42 @@ class OrganizationRegistrationServiceTest {
                 null));
 
     assertThatThrownBy(() -> service.register(req, "127.0.0.1", "agent", "corr-3"))
-        .isInstanceOf(AuthException.class)
-        .hasMessageContaining("Email is already in use");
+        .isInstanceOfSatisfying(
+            AuthException.class,
+            error -> {
+              assertThat(error.status()).isEqualTo(HttpStatus.CONFLICT);
+              assertThat(error.code()).isEqualTo("EMAIL_ALREADY_EXISTS");
+            });
+    verifyNoInteractions(events, audit, registrationOtp);
+  }
+
+  @Test
+  void registrationReturnsDuplicateEmailWhenAnotherRequestRegistersItFirst() {
+    when(users.saveAndFlush(any()))
+        .thenThrow(
+            new DataIntegrityViolationException(
+                "Duplicate key",
+                new ConstraintViolationException(
+                    "Duplicate normalized email",
+                    new SQLException(),
+                    "uq_users_normalized_email")));
+    var request =
+        new OrganizationRegistrationRequest(
+            "concurrent@company.test",
+            "Customer",
+            "Organization",
+            "ORG_CODE",
+            "ValidPassw0rd!2026",
+            null);
+
+    assertThatThrownBy(() -> service.register(request, "127.0.0.1", "agent", "corr-concurrent"))
+        .isInstanceOfSatisfying(
+            AuthException.class,
+            error -> {
+              assertThat(error.status()).isEqualTo(HttpStatus.CONFLICT);
+              assertThat(error.code()).isEqualTo("EMAIL_ALREADY_EXISTS");
+            });
+    verifyNoInteractions(events, audit);
   }
 
   @Test
@@ -221,14 +261,22 @@ class OrganizationRegistrationServiceTest {
 
     var otpResult = otpService.send(freshEmail, LoginOtpChannel.EMAIL, "127.0.0.1");
     assertThat(otpResult.challengeToken()).isNotBlank();
+    verify(delivery).deliver(eq(LoginOtpChannel.EMAIL), eq(freshEmail), any());
+    clearInvocations(delivery, challenges);
 
     String activeEmail = "active@company.test";
     User activeUser = new User(activeEmail, "Active", null, null, "hash", UserStatus.ACTIVE);
     activeUser.addRole(UserRole.CUSTOMER);
     when(users.findByNormalizedEmail(activeEmail)).thenReturn(Optional.of(activeUser));
 
-    assertThatThrownBy(() -> otpService.send(activeEmail, LoginOtpChannel.EMAIL, "127.0.0.1"))
-        .isInstanceOf(AuthException.class)
-        .hasMessageContaining("Email is already registered");
+    assertThatThrownBy(
+            () -> otpService.send(" Active@Company.test ", LoginOtpChannel.EMAIL, "127.0.0.1"))
+        .isInstanceOfSatisfying(
+            AuthException.class,
+            error -> {
+              assertThat(error.status()).isEqualTo(HttpStatus.CONFLICT);
+              assertThat(error.code()).isEqualTo("EMAIL_ALREADY_EXISTS");
+            });
+    verifyNoInteractions(delivery, challenges);
   }
 }

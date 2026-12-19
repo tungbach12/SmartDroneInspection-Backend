@@ -1,5 +1,6 @@
 package com.smartdroneinspection.users.service;
 
+import com.smartdroneinspection.shared.auth.Roles;
 import com.smartdroneinspection.shared.config.AuthProperties;
 import com.smartdroneinspection.shared.exception.AuthException;
 import com.smartdroneinspection.users.api.dto.response.AuthFlowResponse;
@@ -17,7 +18,9 @@ import com.smartdroneinspection.users.repository.UserRepository;
 import com.smartdroneinspection.users.security.AccessTokenService;
 import com.smartdroneinspection.users.security.AuthCrypto;
 import com.smartdroneinspection.users.security.AuthSecurityBeans.AuthSecrets;
+import com.smartdroneinspection.users.security.GoogleTokenVerifier;
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
@@ -41,7 +44,7 @@ public class AuthService {
   private final LoginOtpService loginOtp;
   private final InspectorProfileRepository inspectorProfiles;
   private final PilotLicenseClassService pilotLicenseClassService;
-  private final com.smartdroneinspection.users.security.GoogleTokenVerifier googleVerifier;
+  private final GoogleTokenVerifier googleVerifier;
   private final String dummyPasswordHash;
   private ApplicationEventPublisher eventPublisher;
 
@@ -63,7 +66,7 @@ public class AuthService {
       LoginOtpService loginOtp,
       InspectorProfileRepository inspectorProfiles,
       PilotLicenseClassService pilotLicenseClassService,
-      com.smartdroneinspection.users.security.GoogleTokenVerifier googleVerifier) {
+      GoogleTokenVerifier googleVerifier) {
     this.users = users;
     this.sessions = sessions;
     this.passwords = passwords;
@@ -156,67 +159,34 @@ public class AuthService {
 
   @Transactional(noRollbackFor = AuthException.class)
   public AuthResult loginWithGoogle(
-      String idToken,
-      ClientType clientType,
-      String ipAddress,
-      String userAgent,
-      String correlationId) {
-    com.smartdroneinspection.users.security.GoogleTokenVerifier.GoogleUser googleUser =
-        googleVerifier.verify(idToken);
-    String email = User.normalizeEmail(googleUser.email());
+      String idToken, String ipAddress, String userAgent, String correlationId) {
+    String email = googleVerifier.verifyGmail(idToken);
     User user = users.findByNormalizedEmail(email).orElse(null);
 
-    if (user == null) {
+    if (user == null || !user.active() || !user.roleValues().equals(List.of(Roles.CUSTOMER))) {
       audit.record(
           null,
-          null,
+          user == null ? null : user.getId(),
           "AUTH_GOOGLE_LOGIN",
-          "DENIED_UNREGISTERED",
+          "DENIED",
           ipAddress,
           userAgent,
           correlationId);
       throw new AuthException(
           HttpStatus.FORBIDDEN,
-          "GOOGLE_ACCOUNT_NOT_PROVISIONED",
-          "Tài khoản Google ("
-              + googleUser.email()
-              + ") chưa được Manager cấp quyền truy cập hệ thống. Vui lòng liên hệ quản lý.");
+          "GOOGLE_CUSTOMER_ACCOUNT_REQUIRED",
+          "Use the Gmail address of an active Customer account.");
     }
 
-    if (!user.active()) {
-      audit.record(
-          null,
-          user.getId(),
-          "AUTH_GOOGLE_LOGIN",
-          "DENIED_INACTIVE",
-          ipAddress,
-          userAgent,
-          correlationId);
-      throw AuthException.invalidCredentials();
-    }
-
-    if (clientType == ClientType.WEB
-        && user.roleValues().contains(com.smartdroneinspection.shared.auth.Roles.INSPECTOR)
-        && !user.isOtpVerified()) {
-      if (!loginOtp.isReady()) {
-        throw new AuthException(
-            HttpStatus.SERVICE_UNAVAILABLE,
-            "OTP_NOT_CONFIGURED",
-            "Inspector web verification is not configured.");
-      }
-      audit.record(
-          user.getId(),
-          user.getId(),
-          "AUTH_GOOGLE_LOGIN_OTP_REQUIRED",
-          "SUCCESS",
-          ipAddress,
-          userAgent,
-          correlationId);
-      return new AuthResult(loginOtp.createChallenge(user, ipAddress), null);
+    if (user.isMustChangePassword()) {
+      throw new AuthException(
+          HttpStatus.FORBIDDEN,
+          "GOOGLE_PASSWORD_SETUP_REQUIRED",
+          "Sign in with your temporary password to finish setting up your account.");
     }
 
     user.recordSuccessfulLogin(ipAddress);
-    AuthResult result = createSession(user, clientType);
+    AuthResult result = createSession(user, ClientType.WEB);
     audit.record(
         user.getId(),
         user.getId(),

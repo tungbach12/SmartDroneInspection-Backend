@@ -60,7 +60,11 @@ public class SecurityConfig {
         .authorizeHttpRequests(
             requests ->
                 requests
-                    .requestMatchers(HttpMethod.GET, "/api/v1/auth/csrf", "/api/v1/auth/oauth2/**")
+                    .requestMatchers(
+                        HttpMethod.GET,
+                        "/api/v1/auth/csrf",
+                        "/api/v1/auth/google",
+                        "/api/v1/auth/oauth2/**")
                     .permitAll()
                     .requestMatchers(
                         HttpMethod.POST,
