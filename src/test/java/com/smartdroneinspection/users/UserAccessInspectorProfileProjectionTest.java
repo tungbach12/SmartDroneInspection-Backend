@@ -8,6 +8,7 @@ import com.smartdroneinspection.users.domain.RolePolicy;
 import com.smartdroneinspection.users.domain.User;
 import com.smartdroneinspection.users.domain.enums.UserRole;
 import com.smartdroneinspection.users.domain.enums.UserStatus;
+import com.smartdroneinspection.users.repository.InspectorAssignmentPauseRepository;
 import com.smartdroneinspection.users.repository.InspectorProfileRepository;
 import com.smartdroneinspection.users.repository.UserRepository;
 import com.smartdroneinspection.users.service.AdminUserService;
@@ -32,6 +33,7 @@ class UserAccessInspectorProfileProjectionTest {
   @Mock private SecurityAuditService securityAudit;
   @Mock private InspectorProfileService inspectorProfiles;
   @Mock private InspectorProfileRepository inspectorProfileRepository;
+  @Mock private InspectorAssignmentPauseRepository assignmentPauses;
 
   @Test
   void activeUserLicenseProjectionReadsInspectorProfile() {
@@ -52,7 +54,8 @@ class UserAccessInspectorProfileProjectionTest {
                 rolePolicy,
                 securityAudit,
                 inspectorProfiles,
-                inspectorProfileRepository)
+                inspectorProfileRepository,
+                assignmentPauses)
             .findActiveUser(userId)
             .orElseThrow();
 
@@ -85,7 +88,8 @@ class UserAccessInspectorProfileProjectionTest {
                 rolePolicy,
                 securityAudit,
                 inspectorProfiles,
-                inspectorProfileRepository)
+                inspectorProfileRepository,
+                assignmentPauses)
             .findActiveServiceManager(managerId)
             .orElseThrow();
 
@@ -202,7 +206,8 @@ class UserAccessInspectorProfileProjectionTest {
                 rolePolicy,
                 securityAudit,
                 inspectorProfiles,
-                inspectorProfileRepository)
+                inspectorProfileRepository,
+                assignmentPauses)
             .findActiveUser(userId)
             .orElseThrow();
 

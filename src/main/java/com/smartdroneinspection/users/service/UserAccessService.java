@@ -2,13 +2,16 @@ package com.smartdroneinspection.users.service;
 
 import com.smartdroneinspection.shared.auth.Roles;
 import com.smartdroneinspection.shared.exception.AuthException;
+import com.smartdroneinspection.shared.exception.BusinessException;
 import com.smartdroneinspection.users.UserAccess;
 import com.smartdroneinspection.users.api.dto.request.CreateUserRequest;
+import com.smartdroneinspection.users.domain.InspectorAssignmentPause;
 import com.smartdroneinspection.users.domain.InspectorProfile;
 import com.smartdroneinspection.users.domain.RolePolicy;
 import com.smartdroneinspection.users.domain.User;
 import com.smartdroneinspection.users.domain.enums.UserRole;
 import com.smartdroneinspection.users.domain.enums.UserStatus;
+import com.smartdroneinspection.users.repository.InspectorAssignmentPauseRepository;
 import com.smartdroneinspection.users.repository.InspectorProfileRepository;
 import com.smartdroneinspection.users.repository.UserRepository;
 import java.util.List;
@@ -28,6 +31,7 @@ public class UserAccessService implements UserAccess {
   private final SecurityAuditService securityAudit;
   private final InspectorProfileService inspectorProfiles;
   private final InspectorProfileRepository inspectorProfileRepository;
+  private final InspectorAssignmentPauseRepository assignmentPauses;
 
   public UserAccessService(
       UserRepository users,
@@ -35,13 +39,59 @@ public class UserAccessService implements UserAccess {
       RolePolicy rolePolicy,
       SecurityAuditService securityAudit,
       InspectorProfileService inspectorProfiles,
-      InspectorProfileRepository inspectorProfileRepository) {
+      InspectorProfileRepository inspectorProfileRepository,
+      InspectorAssignmentPauseRepository assignmentPauses) {
     this.users = users;
     this.adminUsers = adminUsers;
     this.rolePolicy = rolePolicy;
     this.securityAudit = securityAudit;
     this.inspectorProfiles = inspectorProfiles;
     this.inspectorProfileRepository = inspectorProfileRepository;
+    this.assignmentPauses = assignmentPauses;
+  }
+
+  @Transactional(readOnly = true)
+  public boolean getOwnAssignmentAvailability(UUID inspectorId) {
+    requireActiveInspector(users.findDetailedById(inspectorId));
+    return !hasPausedNewAssignments(inspectorId);
+  }
+
+  @Transactional
+  public boolean setOwnAssignmentAvailability(UUID inspectorId, boolean accepting) {
+    requireActiveInspector(users.findForAssignmentUpdate(inspectorId));
+    if (accepting) {
+      assignmentPauses.deleteById(inspectorId);
+    } else {
+      assignmentPauses.save(new InspectorAssignmentPause(inspectorId));
+    }
+    return accepting;
+  }
+
+  @Override
+  @Transactional(readOnly = true)
+  public boolean hasPausedNewAssignments(UUID inspectorId) {
+    return assignmentPauses.existsById(inspectorId);
+  }
+
+  @Override
+  @Transactional
+  public void requireInspectorAcceptingNewAssignments(UUID inspectorId) {
+    requireActiveInspector(users.findForAssignmentUpdate(inspectorId));
+    if (hasPausedNewAssignments(inspectorId)) {
+      throw new BusinessException(
+          HttpStatus.CONFLICT,
+          "INSPECTOR_ASSIGNMENTS_PAUSED",
+          "This Inspector has paused new assignments.");
+    }
+  }
+
+  private static void requireActiveInspector(Optional<User> user) {
+    if (user.filter(User::active)
+        .filter(account -> account.roleValues().contains(Roles.INSPECTOR))
+        .isEmpty()) {
+      throw new BusinessException(
+          HttpStatus.FORBIDDEN, "FORBIDDEN", "An active Inspector is required.");
+    }
   }
 
   @Override

@@ -2,10 +2,12 @@ package com.smartdroneinspection.users.repository;
 
 import com.smartdroneinspection.users.domain.User;
 import com.smartdroneinspection.users.domain.enums.UserRole;
+import jakarta.persistence.LockModeType;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -14,6 +16,10 @@ public interface UserRepository extends JpaRepository<User, UUID> {
   Optional<User> findByNormalizedEmail(String normalizedEmail);
 
   Optional<User> findDetailedById(UUID id);
+
+  @Lock(LockModeType.PESSIMISTIC_WRITE)
+  @Query("select u from User u where u.id = :id")
+  Optional<User> findForAssignmentUpdate(@Param("id") UUID id);
 
   /**
    * Every account the platform administrator manages, with its roles.
@@ -27,6 +33,7 @@ public interface UserRepository extends JpaRepository<User, UUID> {
   @Query(
       "select u from User u where u.role = com.smartdroneinspection.users.domain.enums.UserRole.INSPECTOR "
           + "and u.status = com.smartdroneinspection.users.domain.enums.UserStatus.ACTIVE "
+          + "and not exists (select p from InspectorAssignmentPause p where p.inspectorId = u.id) "
           + "order by u.fullName asc")
   List<User> findActiveInspectorPartners();
 

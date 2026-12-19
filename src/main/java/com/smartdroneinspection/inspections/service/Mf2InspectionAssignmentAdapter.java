@@ -302,6 +302,7 @@ public class Mf2InspectionAssignmentAdapter implements Mf2InspectionAssignment {
     if (sourceInspectionId != null) {
       validateReinspectionSource(ownerCustomerId, asset.getId(), sourceInspectionId);
     }
+    users.requireInspectorAcceptingNewAssignments(inspector.id());
     if (inspections.hasPlatformPartnerScheduleConflict(
         inspector.id(), drone.getId(), plannedStartAt, plannedEndAt)) {
       throw failure(

@@ -327,6 +327,7 @@ public class InspectionCreationService {
           "Assigned drone has MTOW >= 2 kg (Category 3+ under Decree 288/2025/ND-CP) and requires a Class B pilot license.");
     }
 
+    userAccess.requireInspectorAcceptingNewAssignments(inspector.id());
     if (inspections.hasScheduleConflictByOwner(
         ownerCustomerId,
         inspector.id(),
@@ -515,6 +516,7 @@ public class InspectionCreationService {
           "An active re-inspection already exists for this source inspection.");
     }
 
+    userAccess.requireInspectorAcceptingNewAssignments(targetInspectorId);
     if (targetDroneId != null) {
       boolean conflict =
           usePartnerPool
@@ -1318,6 +1320,9 @@ public class InspectionCreationService {
 
     boolean assignmentUpdated = crewChanged || wasReassignmentRequired;
 
+    if (inspectorChanged || wasReassignmentRequired) {
+      userAccess.requireInspectorAcceptingNewAssignments(targetInspector.id());
+    }
     if (hasScheduleConflictExcluding(
         inspection, targetInspector.id(), effectiveDroneId, plannedStartAt, plannedEndAt)) {
       throw new BusinessException(
@@ -1618,6 +1623,9 @@ public class InspectionCreationService {
     UUID previousDroneId = inspection.getDroneId();
     boolean sameInspector = java.util.Objects.equals(previousInspectorId, newInspector.id());
     boolean droneChanged = !java.util.Objects.equals(previousDroneId, effectiveDroneId);
+    if (!sameInspector || inspection.isReassignmentRequired()) {
+      userAccess.requireInspectorAcceptingNewAssignments(newInspector.id());
+    }
     inspection.reassign(newInspector.id(), effectiveDroneId);
     Inspection saved = inspections.saveAndFlush(inspection);
 
