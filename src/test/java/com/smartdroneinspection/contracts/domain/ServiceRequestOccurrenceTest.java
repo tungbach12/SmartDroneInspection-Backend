@@ -32,10 +32,15 @@ class ServiceRequestOccurrenceTest {
         ReflectionTestUtils.getField(occurrence, "payment"),
         "paymentDueAt",
         Instant.now().minus(Duration.ofHours(1)));
+    occurrence.reservePayoutAdvance();
     assertThatThrownBy(
             () ->
                 occurrence.recordPayoutAdvance(
-                    new BigDecimal("400000"), "BANK-ADV", "Platform funds", UUID.randomUUID()))
+                    occurrence.getPayout().getAdvanceReservationId(),
+                    new BigDecimal("400000"),
+                    "BANK-ADV",
+                    "Platform funds",
+                    UUID.randomUUID()))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("full Inspector net payout");
     assertThat(occurrence.getPayoutAdvanceAmount()).isZero();

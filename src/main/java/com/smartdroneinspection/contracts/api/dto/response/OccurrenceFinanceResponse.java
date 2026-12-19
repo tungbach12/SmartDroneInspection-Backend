@@ -89,6 +89,8 @@ public record OccurrenceFinanceResponse(
       BigDecimal finalTransferAmount,
       BigDecimal remainingToPay) {}
 
+  public record PayoutAdvanceReservation(UUID id, BigDecimal amount) {}
+
   public record InspectorPayoutSummary(
       UUID inspectorId,
       OccurrencePayoutStatus status,
@@ -101,7 +103,8 @@ public record OccurrenceFinanceResponse(
       String bankAccountNumber,
       String bankAccountHolder,
       String bankBranch,
-      PayoutAdvanceSummary advance) {
+      PayoutAdvanceSummary advance,
+      PayoutAdvanceReservation advanceReservation) {
 
     public InspectorPayoutSummary(
         UUID inspectorId,
@@ -119,6 +122,7 @@ public record OccurrenceFinanceResponse(
           recordedByUserId,
           heldForRefund,
           finalPayoutAmount,
+          null,
           null,
           null,
           null,
@@ -340,7 +344,11 @@ public record OccurrenceFinanceResponse(
         bankDetails != null ? bankDetails.accountNumber() : null,
         bankDetails != null ? bankDetails.accountHolder() : null,
         bankDetails != null ? bankDetails.bankBranch() : null,
-        advance);
+        advance,
+        internal && occurrence.hasPayoutAdvanceReservation()
+            ? new PayoutAdvanceReservation(
+                payout.getAdvanceReservationId(), payout.getAdvanceReservedAmount())
+            : null);
   }
 
   /** Full financial view for Managers and Admins. */

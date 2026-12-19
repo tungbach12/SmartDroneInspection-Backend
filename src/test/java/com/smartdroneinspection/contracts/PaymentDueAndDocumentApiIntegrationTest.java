@@ -655,10 +655,6 @@ class PaymentDueAndDocumentApiIntegrationTest {
     assignAndSeedPublishedReport(requestId, occurrenceId);
     acceptReport(requestId, occurrenceId);
     String base = "/api/v1/contracts/requests/" + requestId + "/occurrences/" + occurrenceId;
-    String advance =
-        """
-        {"amount":4000000,"payoutReference":"BANK-NO-ADV","reason":"Platform funds"}
-        """;
     assertThat(occurrences.findById(occurrenceId).orElseThrow().getPaymentDueAt())
         .isAfter(Instant.now());
     mockMvc
@@ -666,11 +662,7 @@ class PaymentDueAndDocumentApiIntegrationTest {
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.data.paymentOverdue").value(false));
     mockMvc
-        .perform(
-            post(base + "/payout-advance")
-                .with(principal(managerUserId, "MANAGER"))
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(advance))
+        .perform(post(base + "/payout-advance/reserve").with(principal(managerUserId, "MANAGER")))
         .andExpect(status().isConflict())
         .andExpect(
             jsonPath("$.detail")
@@ -706,10 +698,12 @@ class PaymentDueAndDocumentApiIntegrationTest {
     acceptReport(requestId, occurrenceId);
     makePaymentOverdue(occurrenceId);
     String base = "/api/v1/contracts/requests/" + requestId + "/occurrences/" + occurrenceId;
+    String reservationId = reservePayoutAdvance(base);
     String advance =
         """
-        {"amount":4000000,"payoutReference":"BANK-ADV-1","reason":"Platform funds"}
-        """;
+        {"reservationId":"%s","amount":4000000,"payoutReference":"BANK-ADV-1","reason":"Platform funds"}
+        """
+            .formatted(reservationId);
     mockMvc
         .perform(
             post(base + "/payout-advance")
@@ -742,19 +736,16 @@ class PaymentDueAndDocumentApiIntegrationTest {
         occurrences.findByRequestIdOrderByOccurrenceIndexAsc(requestId).getFirst().getId();
     assignAndSeedPublishedReport(requestId, occurrenceId);
     String base = "/api/v1/contracts/requests/" + requestId + "/occurrences/" + occurrenceId;
-    String advance =
-        """
-        {"amount":9350000,"payoutReference":"BANK-ADV-FULL","reason":"Platform funds"}
-        """;
     mockMvc
-        .perform(
-            post(base + "/payout-advance")
-                .with(principal(managerUserId, "MANAGER"))
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(advance))
+        .perform(post(base + "/payout-advance/reserve").with(principal(managerUserId, "MANAGER")))
         .andExpect(status().isConflict());
     acceptReport(requestId, occurrenceId);
     makePaymentOverdue(occurrenceId);
+    String advance =
+        """
+        {"reservationId":"%s","amount":9350000,"payoutReference":"BANK-ADV-FULL","reason":"Platform funds"}
+        """
+            .formatted(reservePayoutAdvance(base));
     mockMvc
         .perform(
             post(base + "/payout-advance")
@@ -813,6 +804,112 @@ class PaymentDueAndDocumentApiIntegrationTest {
                 String.class,
                 occurrenceId))
         .contains("amount=7700000");
+  }
+
+  @Test
+  void reservedAdvanceBlocksOrdinaryPayoutWhenCustomerPaysBeforeRecordingTransfer()
+      throws Exception {
+    configureFinance();
+    UUID requestId = createRequestWithAcceptedRevisedQuote(11_000_000);
+    UUID occurrenceId =
+        occurrences.findByRequestIdOrderByOccurrenceIndexAsc(requestId).getFirst().getId();
+    assignAndSeedPublishedReport(requestId, occurrenceId);
+    acceptReport(requestId, occurrenceId);
+    makePaymentOverdue(occurrenceId);
+    String base = "/api/v1/contracts/requests/" + requestId + "/occurrences/" + occurrenceId;
+    String body =
+        mockMvc
+            .perform(
+                post(base + "/payout-advance/reserve").with(principal(managerUserId, "MANAGER")))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.payout.advanceReservation.amount").value(9350000))
+            .andExpect(jsonPath("$.data.payout.advance").doesNotExist())
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+    String reservationId =
+        com.jayway.jsonpath.JsonPath.read(body, "$.data.payout.advanceReservation.id");
+    mockMvc
+        .perform(
+            post(base + "/confirm-payment")
+                .with(principal(managerUserId, "MANAGER"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"paymentReference\":\"BANK-DURING-ADV\",\"amount\":7700000}"))
+        .andExpect(status().isOk());
+    mockMvc
+        .perform(post(base + "/sepay/create-payout-link").with(principal(managerUserId, "MANAGER")))
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("INSPECTOR_ADVANCE_RESERVED"));
+    mockMvc
+        .perform(
+            post(base + "/record-payout")
+                .with(principal(managerUserId, "MANAGER"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"payoutReference\":\"BANK-NO-SECOND\"}"))
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("INSPECTOR_ADVANCE_RESERVED"));
+    mockMvc
+        .perform(
+            post(base + "/payout-advance")
+                .with(principal(managerUserId, "MANAGER"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    """
+            {"reservationId":"%s","amount":9350000,"payoutReference":"BANK-RESERVED-ADV","reason":"Platform funds"}
+            """
+                        .formatted(reservationId)))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.payout.advanceReservation").doesNotExist())
+        .andExpect(jsonPath("$.data.payout.finalPayoutAmount").value(9350000))
+        .andExpect(jsonPath("$.data.payout.advance.recoveredAmount").value(9350000));
+    mockMvc
+        .perform(post(base + "/sepay/create-payout-link").with(principal(managerUserId, "MANAGER")))
+        .andExpect(status().isConflict());
+  }
+
+  @Test
+  void cancelledAdvanceReservationCannotRecordAgainstNewReservation() throws Exception {
+    configureFinance();
+    UUID requestId = createRequestWithAcceptedRevisedQuote(11_000_000);
+    UUID occurrenceId =
+        occurrences.findByRequestIdOrderByOccurrenceIndexAsc(requestId).getFirst().getId();
+    assignAndSeedPublishedReport(requestId, occurrenceId);
+    acceptReport(requestId, occurrenceId);
+    makePaymentOverdue(occurrenceId);
+    String base = "/api/v1/contracts/requests/" + requestId + "/occurrences/" + occurrenceId;
+    String reservationId = reservePayoutAdvance(base);
+    assertThat(reservePayoutAdvance(base)).isEqualTo(reservationId);
+    mockMvc
+        .perform(
+            org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete(
+                    base + "/payout-advance/reserve/" + reservationId)
+                .with(principal(managerUserId, "MANAGER")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.payout.advanceReservation").doesNotExist());
+    assertThat(reservePayoutAdvance(base)).isNotEqualTo(reservationId);
+    mockMvc
+        .perform(
+            post(base + "/payout-advance")
+                .with(principal(managerUserId, "MANAGER"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    """
+            {"reservationId":"%s","amount":9350000,"payoutReference":"BANK-STALE-ADV","reason":"Platform funds"}
+            """
+                        .formatted(reservationId)))
+        .andExpect(status().isConflict());
+  }
+
+  private String reservePayoutAdvance(String base) throws Exception {
+    String body =
+        mockMvc
+            .perform(
+                post(base + "/payout-advance/reserve").with(principal(managerUserId, "MANAGER")))
+            .andExpect(status().isOk())
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+    return com.jayway.jsonpath.JsonPath.read(body, "$.data.payout.advanceReservation.id");
   }
 
   private void assertRevenueAfterAdvance(int settlement, int collected) throws Exception {

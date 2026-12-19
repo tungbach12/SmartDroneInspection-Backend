@@ -2252,6 +2252,53 @@ public class ContractWorkflowService
     return toResponse(request);
   }
 
+  @Transactional
+  public OccurrenceFinanceResponse reserveOccurrencePayoutAdvance(
+      UUID actorId, UUID requestId, UUID occurrenceId) {
+    UserAccess.ActiveUser manager = requireActor(actorId, Mf2ActorPolicy.ActorKind.MANAGER);
+    requireAssignedManager(requireRequestForManagerLocked(manager, requestId), manager);
+    ServiceRequestOccurrence occurrence = requireOccurrenceLocked(requestId, occurrenceId);
+    UserAccess.PayoutBankDetails bank = advancePayoutBank(occurrence);
+    if (!occurrence.hasPayoutAdvanceReservation()) {
+      try {
+        occurrence.reservePayoutAdvance();
+      } catch (IllegalStateException ex) {
+        throw failure(HttpStatus.CONFLICT, "INSPECTOR_ADVANCE_UNAVAILABLE", ex.getMessage());
+      }
+      occurrences.saveAndFlush(occurrence);
+      recordFinanceAudit(
+          manager.id(),
+          "SERVICE_OCCURRENCE",
+          occurrenceId,
+          "PAYOUT_ADVANCE_RESERVED",
+          "RESERVED",
+          "amount=" + occurrence.getPayout().getAdvanceReservedAmount());
+    }
+    return OccurrenceFinanceResponse.forManager(occurrence, requireReceivables(), bank);
+  }
+
+  @Transactional
+  public OccurrenceFinanceResponse cancelOccurrencePayoutAdvanceReservation(
+      UUID actorId, UUID requestId, UUID occurrenceId, UUID reservationId) {
+    UserAccess.ActiveUser manager = requireActor(actorId, Mf2ActorPolicy.ActorKind.MANAGER);
+    requireAssignedManager(requireRequestForManagerLocked(manager, requestId), manager);
+    ServiceRequestOccurrence occurrence = requireOccurrenceLocked(requestId, occurrenceId);
+    try {
+      occurrence.cancelPayoutAdvanceReservation(reservationId);
+    } catch (IllegalStateException ex) {
+      throw failure(HttpStatus.CONFLICT, "INSPECTOR_ADVANCE_UNAVAILABLE", ex.getMessage());
+    }
+    occurrences.saveAndFlush(occurrence);
+    recordFinanceAudit(
+        manager.id(),
+        "SERVICE_OCCURRENCE",
+        occurrenceId,
+        "PAYOUT_ADVANCE_RESERVATION_CANCELLED",
+        "CANCELLED",
+        "reservation=" + reservationId);
+    return OccurrenceFinanceResponse.forManager(occurrence, requireReceivables());
+  }
+
   /**
    * Record an already completed platform-funded transfer, without settling the Customer invoice.
    */
@@ -2261,28 +2308,13 @@ public class ContractWorkflowService
     UserAccess.ActiveUser manager = requireActor(actorId, Mf2ActorPolicy.ActorKind.MANAGER);
     ServiceRequest request = requireRequestForManagerLocked(manager, requestId);
     requireAssignedManager(request, manager);
-    ServiceRequestOccurrence occurrence =
-        occurrences
-            .findWithLockById(occurrenceId)
-            .filter(value -> requestId.equals(value.getRequestId()))
-            .orElseThrow(
-                () ->
-                    failure(HttpStatus.NOT_FOUND, "OCCURRENCE_NOT_FOUND", "Occurrence not found"));
-    if (occurrence.getPayout() == null || occurrence.getInspectorId() == null) {
-      throw failure(
-          HttpStatus.CONFLICT,
-          "INSPECTOR_ADVANCE_UNAVAILABLE",
-          "Inspector payout is not available");
-    }
+    ServiceRequestOccurrence occurrence = requireOccurrenceLocked(requestId, occurrenceId);
     UserAccess.PayoutBankDetails bank =
-        users.findInspectorPayoutBankDetails(occurrence.getInspectorId()).orElse(null);
-    if (bank == null || !bank.isComplete()) {
-      throw failure(
-          HttpStatus.CONFLICT,
-          "INSPECTOR_PAYOUT_BANK_INFO_REQUIRED",
-          "Inspector must enter payout bank account details");
-    }
+        occurrence.getInspectorId() == null
+            ? null
+            : users.findInspectorPayoutBankDetails(occurrence.getInspectorId()).orElse(null);
     String reference = input.payoutReference().trim();
+    lockPayoutReference(reference);
     if (occurrences.existsPayoutAdvanceReference(reference)
         || occurrences.existsOtherByPayoutReferenceIgnoreCase(occurrenceId, reference)) {
       throw failure(
@@ -2291,7 +2323,8 @@ public class ContractWorkflowService
           "External payout reference is already used");
     }
     try {
-      occurrence.recordPayoutAdvance(input.amount(), reference, input.reason(), manager.id());
+      occurrence.recordPayoutAdvance(
+          input.reservationId(), input.amount(), reference, input.reason(), manager.id());
     } catch (IllegalStateException ex) {
       throw failure(HttpStatus.CONFLICT, "INSPECTOR_ADVANCE_UNAVAILABLE", ex.getMessage());
     } catch (IllegalArgumentException ex) {
@@ -2308,6 +2341,44 @@ public class ContractWorkflowService
     return OccurrenceFinanceResponse.forManager(occurrence, requireReceivables(), bank);
   }
 
+  private UserAccess.PayoutBankDetails advancePayoutBank(ServiceRequestOccurrence occurrence) {
+    if (occurrence.getPayout() == null || occurrence.getInspectorId() == null) {
+      throw failure(
+          HttpStatus.CONFLICT,
+          "INSPECTOR_ADVANCE_UNAVAILABLE",
+          "Inspector payout is not available");
+    }
+    UserAccess.PayoutBankDetails bank =
+        users.findInspectorPayoutBankDetails(occurrence.getInspectorId()).orElse(null);
+    if (bank == null || !bank.isComplete()) {
+      throw failure(
+          HttpStatus.CONFLICT,
+          "INSPECTOR_PAYOUT_BANK_INFO_REQUIRED",
+          "Inspector must enter payout bank account details");
+    }
+    return bank;
+  }
+
+  private void requireNoReservedAdvance(ServiceRequestOccurrence occurrence) {
+    if (occurrence.hasPayoutAdvanceReservation()) {
+      throw failure(
+          HttpStatus.CONFLICT,
+          "INSPECTOR_ADVANCE_RESERVED",
+          "Resolve the reserved Inspector advance before making another payout");
+    }
+  }
+
+  // The occurrence lock serializes payout paths for one invoice. Serialize the duplicate
+  // reference check across different invoices as well, using the same normalization as the DB.
+  private void lockPayoutReference(String reference) {
+    if (jdbcTemplate != null && !reference.isBlank()) {
+      jdbcTemplate.query(
+          "select pg_advisory_xact_lock(hashtextextended(lower(?), 0))",
+          statement -> statement.setString(1, "inspector-payout:" + reference),
+          result -> {});
+    }
+  }
+
   /** Manager manually records external bank transfer payout to the assigned Inspector. */
   @Transactional
   public ServiceRequestResponse recordOccurrencePayout(
@@ -2321,6 +2392,7 @@ public class ContractWorkflowService
             .orElseThrow(
                 () ->
                     failure(HttpStatus.NOT_FOUND, "OCCURRENCE_NOT_FOUND", "Occurrence not found"));
+    requireNoReservedAdvance(occurrence);
     if (occurrence.getPayout() == null) {
       throw failure(
           HttpStatus.CONFLICT, "INSPECTOR_PAYOUT_UNAVAILABLE", "Inspector payout is not available");
@@ -2352,6 +2424,7 @@ public class ContractWorkflowService
     }
     String normalizedPayoutRef =
         input.payoutReference() == null ? "" : input.payoutReference().trim();
+    lockPayoutReference(normalizedPayoutRef);
     if (!normalizedPayoutRef.isEmpty()
         && (occurrences.existsOtherByPayoutReferenceIgnoreCase(
                 occurrence.getId(), normalizedPayoutRef)
@@ -4149,6 +4222,7 @@ public class ContractWorkflowService
             .orElseThrow(
                 () ->
                     failure(HttpStatus.NOT_FOUND, "OCCURRENCE_NOT_FOUND", "Occurrence not found"));
+    requireNoReservedAdvance(occurrence);
     if (occurrence.getPayout() == null) {
       throw failure(
           HttpStatus.CONFLICT, "INSPECTOR_PAYOUT_UNAVAILABLE", "Inspector payout is not available");
@@ -4267,6 +4341,7 @@ public class ContractWorkflowService
             ? reference.trim()
             : ("SEPAY-OUT-" + payoutOrderCode);
     java.math.BigDecimal transferAmount = java.math.BigDecimal.valueOf(amount);
+    requireNoReservedAdvance(occurrence);
     if (occurrence.getPayoutStatus() == ServiceRequestOccurrence.OccurrencePayoutStatus.PAID) {
       if (occurrence.getPayoutAdvanceAmount().signum() == 0) {
         return;
@@ -4310,6 +4385,7 @@ public class ContractWorkflowService
             .findById(occurrence.getRequestId())
             .map(ServiceRequest::getAssignedManagerId)
             .orElse(null);
+    lockPayoutReference(payoutRef);
     if (occurrences.existsOtherByPayoutReferenceIgnoreCase(occurrence.getId(), payoutRef)
         || occurrences.existsPayoutAdvanceReference(payoutRef)) {
       throw failure(

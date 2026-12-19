@@ -66,6 +66,12 @@ public class InspectorPayout {
   @Column(name = "advance_recorded_by_user_id")
   private UUID advanceRecordedByUserId;
 
+  @Column(name = "advance_reservation_id")
+  private UUID advanceReservationId;
+
+  @Column(name = "advance_reserved_amount", precision = 15, scale = 2)
+  private BigDecimal advanceReservedAmount;
+
   @Column(name = "payout_order_code")
   private Long payoutOrderCode;
 
@@ -117,18 +123,46 @@ public class InspectorPayout {
     updatedAt = Instant.now();
   }
 
-  void recordAdvance(
-      BigDecimal amount, BigDecimal available, String reference, String reason, UUID managerId) {
-    if (advanceAmount != null
+  void reserveAdvance(BigDecimal available) {
+    if (advanceReservationId != null
+        || advanceAmount != null
         || heldForRefund
         || payoutStatus == OccurrencePayoutStatus.PAID
         || payoutOrderCode != null) {
       throw new IllegalStateException("Inspector payout does not allow an advance");
     }
-    if (amount == null
-        || amount.signum() <= 0
-        || available == null
-        || amount.compareTo(available) != 0) {
+    if (available == null || available.signum() <= 0) {
+      throw new IllegalStateException("No Inspector payout is available to reserve");
+    }
+    advanceReservationId = UUID.randomUUID();
+    advanceReservedAmount = available;
+    updatedAt = Instant.now();
+  }
+
+  void cancelAdvanceReservation(UUID reservationId) {
+    requireAdvanceReservation(reservationId);
+    clearAdvanceReservation();
+    updatedAt = Instant.now();
+  }
+
+  private void requireAdvanceReservation(UUID reservationId) {
+    if (advanceReservationId == null || !advanceReservationId.equals(reservationId)) {
+      throw new IllegalStateException("An active Inspector advance reservation is required");
+    }
+  }
+
+  private void clearAdvanceReservation() {
+    advanceReservationId = null;
+    advanceReservedAmount = null;
+  }
+
+  void recordAdvance(
+      UUID reservationId, BigDecimal amount, String reference, String reason, UUID managerId) {
+    requireAdvanceReservation(reservationId);
+    if (heldForRefund || payoutStatus == OccurrencePayoutStatus.PAID || payoutOrderCode != null) {
+      throw new IllegalStateException("Inspector payout does not allow an advance");
+    }
+    if (amount == null || amount.compareTo(advanceReservedAmount) != 0) {
       throw new IllegalArgumentException("Advance must equal the full Inspector net payout");
     }
     if (reference == null
@@ -138,12 +172,27 @@ public class InspectorPayout {
         || managerId == null) {
       throw new IllegalArgumentException("Advance requires a reference, reason, and Manager");
     }
-    advanceAmount = available;
+    advanceAmount = advanceReservedAmount;
     advanceReference = reference.trim();
     advanceReason = reason.trim();
     advanceRecordedByUserId = managerId;
     advanceRecordedAt = Instant.now();
-    recordPayout(advanceReference, managerId, available);
+    clearAdvanceReservation();
+    recordPayout(advanceReference, managerId, advanceAmount);
+  }
+
+  public UUID getAdvanceReservationId() {
+    return advanceReservationId;
+  }
+
+  public BigDecimal getAdvanceReservedAmount() {
+    return advanceReservedAmount;
+  }
+
+  void requireNoAdvanceReservation() {
+    if (advanceReservationId != null) {
+      throw new IllegalStateException("Resolve the reserved Inspector advance first");
+    }
   }
 
   public BigDecimal getAdvanceAmount() {
@@ -167,6 +216,7 @@ public class InspectorPayout {
   }
 
   void recordPayout(String reference, UUID managerId, java.math.BigDecimal originalNetAmount) {
+    requireNoAdvanceReservation();
     if (heldForRefund) {
       throw new IllegalStateException("Inspector payout is held pending refund reconciliation");
     }
@@ -189,6 +239,7 @@ public class InspectorPayout {
   }
 
   void assignPayoutOrderCode(long orderCode) {
+    requireNoAdvanceReservation();
     if (orderCode <= 0) {
       throw new IllegalArgumentException("Payout order code must be positive");
     }
@@ -198,6 +249,7 @@ public class InspectorPayout {
 
   void confirmSepayWebhookPayout(
       String reference, UUID attributedManagerId, java.math.BigDecimal originalNetAmount) {
+    requireNoAdvanceReservation();
     if (heldForRefund) {
       throw new IllegalStateException("Inspector payout is held pending refund reconciliation");
     }

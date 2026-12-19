@@ -427,6 +427,26 @@ public class ContractWorkflowController {
         workflow.cancelUnpaidPaymentOrder(actorId(jwt), requestId, occurrenceId));
   }
 
+  @PostMapping("/{requestId}/occurrences/{occurrenceId}/payout-advance/reserve")
+  public ApiResponse<OccurrenceFinanceResponse> reserveOccurrencePayoutAdvance(
+      @AuthenticationPrincipal Jwt jwt,
+      @PathVariable UUID requestId,
+      @PathVariable UUID occurrenceId) {
+    return ApiResponse.success(
+        workflow.reserveOccurrencePayoutAdvance(actorId(jwt), requestId, occurrenceId));
+  }
+
+  @DeleteMapping("/{requestId}/occurrences/{occurrenceId}/payout-advance/reserve/{reservationId}")
+  public ApiResponse<OccurrenceFinanceResponse> cancelOccurrencePayoutAdvanceReservation(
+      @AuthenticationPrincipal Jwt jwt,
+      @PathVariable UUID requestId,
+      @PathVariable UUID occurrenceId,
+      @PathVariable UUID reservationId) {
+    return ApiResponse.success(
+        workflow.cancelOccurrencePayoutAdvanceReservation(
+            actorId(jwt), requestId, occurrenceId, reservationId));
+  }
+
   @PostMapping("/{requestId}/occurrences/{occurrenceId}/payout-advance")
   public ApiResponse<OccurrenceFinanceResponse> recordOccurrencePayoutAdvance(
       @AuthenticationPrincipal Jwt jwt,

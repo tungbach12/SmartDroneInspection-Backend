@@ -282,6 +282,9 @@ public class ServiceRequestOccurrence {
       BigDecimal inspectorReceivableAmount,
       BigDecimal platformAbsorbedAmount,
       UUID managerId) {
+    if (hasPayoutAdvanceReservation()) {
+      throw new IllegalStateException("Resolve the reserved Inspector advance before refunding");
+    }
     if (payment.getRefunds().stream()
         .anyMatch(r -> r.getStatus() == ServiceRefund.RefundStatus.INITIATED)) {
       throw new IllegalStateException("An existing refund must be completed or cancelled first");
@@ -685,8 +688,7 @@ public class ServiceRequestOccurrence {
     }
   }
 
-  public void recordPayoutAdvance(
-      BigDecimal amount, String reference, String reason, UUID managerId) {
+  public void reservePayoutAdvance() {
     if (status != OccurrenceStatus.ASSIGNED
         || getReportAcceptedAt() == null
         || getPaymentStatus() != OccurrencePaymentStatus.PAYMENT_DUE
@@ -699,10 +701,34 @@ public class ServiceRequestOccurrence {
       throw new IllegalStateException(
           "Customer payment must be overdue before recording an Inspector advance");
     }
+    BigDecimal balance = getRemainingBalanceDue();
+    if (balance == null || balance.signum() <= 0) {
+      throw new IllegalStateException("An Inspector advance requires a positive Customer balance");
+    }
     BigDecimal netPayout = getRemainingInspectorNetPayout();
-    BigDecimal fullTransfer =
-        netPayout == null ? null : netPayout.setScale(0, java.math.RoundingMode.HALF_UP);
-    payout.recordAdvance(amount, fullTransfer, reference, reason, managerId);
+    payout.reserveAdvance(
+        netPayout == null ? null : netPayout.setScale(0, java.math.RoundingMode.HALF_UP));
+    updatedAt = payout.getUpdatedAt();
+  }
+
+  public void cancelPayoutAdvanceReservation(UUID reservationId) {
+    if (payout == null) {
+      throw new IllegalStateException("Inspector payout is not available");
+    }
+    payout.cancelAdvanceReservation(reservationId);
+    updatedAt = payout.getUpdatedAt();
+  }
+
+  public boolean hasPayoutAdvanceReservation() {
+    return payout != null && payout.getAdvanceReservationId() != null;
+  }
+
+  public void recordPayoutAdvance(
+      UUID reservationId, BigDecimal amount, String reference, String reason, UUID managerId) {
+    if (payout == null) {
+      throw new IllegalStateException("Inspector payout is not available");
+    }
+    payout.recordAdvance(reservationId, amount, reference, reason, managerId);
     updatedAt = payout.getAdvanceRecordedAt();
   }
 
@@ -889,8 +915,7 @@ public class ServiceRequestOccurrence {
     if (status != OccurrenceStatus.ASSIGNED) {
       return;
     }
-    if (payout.getPayoutStatus() == OccurrencePayoutStatus.PAID
-        || getPayoutAdvanceAmount().signum() > 0) {
+    if (payout.getPayoutStatus() == OccurrencePayoutStatus.PAID || hasPayoutAdvanceReservation()) {
       throw new IllegalStateException(
           "Cannot reassign occurrence after inspector payout has been recorded");
     }
