@@ -18,7 +18,9 @@ import com.smartdroneinspection.inspections.repository.InspectionRepository;
 import com.smartdroneinspection.users.domain.User;
 import com.smartdroneinspection.users.domain.enums.UserStatus;
 import com.smartdroneinspection.users.repository.UserRepository;
+import java.io.IOException;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
@@ -27,7 +29,9 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.annotation.Transactional;
 
 @SpringBootTest
 @Import(TestcontainersConfiguration.class)
@@ -239,6 +243,303 @@ class ServicePaymentSchemaMigrationTest {
                 String.class,
                 occurrenceId))
         .isEqualTo("BANK-TRANSFER-REF");
+  }
+
+  @Test
+  @Transactional
+  void v117BackfillsMissingInspectorPayoutsIdempotently() throws IOException {
+    assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT success FROM flyway_schema_history WHERE version = '117'", Boolean.class))
+        .isTrue();
+
+    String suffix = UUID.randomUUID().toString().substring(0, 8);
+    User customer =
+        users.saveAndFlush(
+            new User(
+                "payout-backfill-cust-" + suffix + "@test.com",
+                "Customer Backfill",
+                "test-password-hash",
+                UserStatus.ACTIVE));
+    User inspector =
+        users.saveAndFlush(
+            new User(
+                "payout-backfill-insp-" + suffix + "@test.com",
+                "Inspector Backfill",
+                "test-password-hash",
+                UserStatus.ACTIVE));
+    AssetCategory category =
+        categories.saveAndFlush(
+            new AssetCategory("BACKFILL-" + suffix, "Backfill Category", null, true));
+    Asset asset =
+        assets.saveAndFlush(
+            new Asset(
+                customer.getId(),
+                category.getId(),
+                "BACKFILL-" + suffix,
+                "Backfill Asset",
+                null,
+                "{}",
+                null,
+                null,
+                null,
+                java.util.List.of("Structure"),
+                customer.getId()));
+    ServiceRequest request =
+        requests.saveAndFlush(
+            new ServiceRequest(
+                customer.getId(),
+                asset.getId(),
+                customer.getId(),
+                "Backfill Request",
+                LocalDate.now(),
+                LocalDate.now(),
+                "UTC",
+                LocalTime.of(8, 0),
+                LocalTime.of(17, 0),
+                ServiceRequest.RequestType.ONE_TIME,
+                null,
+                null,
+                null,
+                null));
+
+    Drone drone =
+        drones.saveAndFlush(
+            Drone.createInspectorOwned(
+                inspector.getId(),
+                "BACKFILL-DRONE-" + suffix,
+                "Backfill Drone",
+                "Test Manufacturer",
+                "BACKFILL-REG-" + suffix,
+                "backfill-test/registration.pdf",
+                Instant.now().plusSeconds(365L * 24 * 60 * 60)));
+
+    Instant now = Instant.now();
+    UUID unpaidAssigned =
+        insertOccurrenceForBackfill(
+            request.getId(),
+            customer.getId(),
+            asset.getId(),
+            drone.getId(),
+            1,
+            inspector.getId(),
+            "PAYMENT_DUE",
+            now);
+    UUID pendingUnassigned =
+        insertOccurrenceForBackfill(
+            request.getId(),
+            customer.getId(),
+            asset.getId(),
+            drone.getId(),
+            2,
+            null,
+            "PENDING",
+            now);
+    UUID paidNoRefund =
+        insertOccurrenceForBackfill(
+            request.getId(),
+            customer.getId(),
+            asset.getId(),
+            drone.getId(),
+            3,
+            inspector.getId(),
+            "PAID",
+            now);
+    UUID paidInitiatedRefund =
+        insertOccurrenceForBackfill(
+            request.getId(),
+            customer.getId(),
+            asset.getId(),
+            drone.getId(),
+            4,
+            inspector.getId(),
+            "PAID",
+            now);
+    UUID paidUnallocatedRefund =
+        insertOccurrenceForBackfill(
+            request.getId(),
+            customer.getId(),
+            asset.getId(),
+            drone.getId(),
+            5,
+            inspector.getId(),
+            "PAID",
+            now);
+    UUID paidAllocatedRefund =
+        insertOccurrenceForBackfill(
+            request.getId(),
+            customer.getId(),
+            asset.getId(),
+            drone.getId(),
+            6,
+            inspector.getId(),
+            "PAID",
+            now);
+    UUID existingPaid =
+        insertOccurrenceForBackfill(
+            request.getId(),
+            customer.getId(),
+            asset.getId(),
+            drone.getId(),
+            7,
+            inspector.getId(),
+            "PAID",
+            now);
+
+    jdbcTemplate.update(
+        """
+        INSERT INTO service_refunds (
+            occurrence_id, amount, reason, refund_status, initiated_by_user_id, initiated_at)
+        VALUES (?, 100000.00, 'Pending refund', 'INITIATED', ?, ?)
+        """,
+        paidInitiatedRefund,
+        customer.getId(),
+        java.sql.Timestamp.from(now));
+    jdbcTemplate.update(
+        """
+        INSERT INTO service_refunds (
+            occurrence_id, amount, refund_reference, reason, refund_status,
+            initiated_by_user_id, initiated_at, completed_by_user_id, completed_at)
+        VALUES (?, 100000.00, ?, 'Unallocated refund', 'COMPLETED', ?, ?, ?, ?)
+        """,
+        paidUnallocatedRefund,
+        "REF-UNALLOC-" + suffix,
+        customer.getId(),
+        java.sql.Timestamp.from(now),
+        customer.getId(),
+        java.sql.Timestamp.from(now));
+    jdbcTemplate.update(
+        """
+        INSERT INTO service_refunds (
+            occurrence_id, amount, refund_reference, reason, refund_status,
+            inspector_payout_reduction, platform_commission_adjustment, platform_absorbed_amount,
+            allocation_reconciled_by_user_id, allocation_reconciliation_reference,
+            allocation_reconciliation_note, allocation_reconciled_at,
+            initiated_by_user_id, initiated_at, completed_by_user_id, completed_at)
+        VALUES (?, 100000.00, ?, 'Allocated refund', 'COMPLETED',
+                100000.00, 0.00, 0.00,
+                ?, ?, 'Reconciled', ?, ?, ?, ?, ?)
+        """,
+        paidAllocatedRefund,
+        "REF-ALLOC-" + suffix,
+        customer.getId(),
+        "REC-" + suffix,
+        java.sql.Timestamp.from(now),
+        customer.getId(),
+        java.sql.Timestamp.from(now),
+        customer.getId(),
+        java.sql.Timestamp.from(now));
+
+    jdbcTemplate.update(
+        """
+        INSERT INTO inspector_payouts (
+            occurrence_id, inspector_id, payout_status, payout_reference,
+            payout_held_for_refund, final_payout_amount, payout_recorded_by_user_id,
+            payout_recorded_at)
+        VALUES (?, ?, 'PAID', ?, false, 8500000.00, ?, ?)
+        """,
+        existingPaid,
+        inspector.getId(),
+        "EXISTING-REF-" + suffix,
+        customer.getId(),
+        java.sql.Timestamp.from(now));
+
+    String migrationSql =
+        new ClassPathResource("db/migration/V117__backfill_missing_inspector_payouts.sql")
+            .getContentAsString(StandardCharsets.UTF_8);
+    jdbcTemplate.execute(migrationSql);
+    jdbcTemplate.execute(migrationSql);
+
+    assertPayoutRow(unpaidAssigned, inspector.getId(), "PENDING", false, null);
+    assertPayoutRow(pendingUnassigned, null, "PENDING", false, null);
+    assertPayoutRow(paidNoRefund, inspector.getId(), "ELIGIBLE", false, null);
+    assertPayoutRow(paidInitiatedRefund, inspector.getId(), "PENDING", true, null);
+    assertPayoutRow(paidUnallocatedRefund, inspector.getId(), "PENDING", true, null);
+    assertPayoutRow(paidAllocatedRefund, inspector.getId(), "ELIGIBLE", false, null);
+    assertPayoutRow(existingPaid, inspector.getId(), "PAID", false, "EXISTING-REF-" + suffix);
+  }
+
+  private UUID insertOccurrenceForBackfill(
+      UUID requestId,
+      UUID customerId,
+      UUID assetId,
+      UUID droneId,
+      int index,
+      UUID inspectorId,
+      String paymentStatus,
+      Instant now) {
+    UUID occurrenceId = UUID.randomUUID();
+    java.sql.Timestamp ts = java.sql.Timestamp.from(now);
+    UUID inspectionId = null;
+    UUID assignedDroneId = null;
+    if (inspectorId != null) {
+      Inspection inspection =
+          inspections.saveAndFlush(
+              new Inspection(
+                  customerId, assetId, inspectorId, droneId, now, now.plusSeconds(3600)));
+      inspection.markPartnerAssignment();
+      inspections.saveAndFlush(inspection);
+      inspectionId = inspection.getId();
+      assignedDroneId = droneId;
+    }
+    jdbcTemplate.update(
+        """
+        INSERT INTO service_request_occurrences (
+            id, request_id, occurrence_index, planned_start_at, planned_end_at,
+            status, inspector_id, drone_id, inspection_id, created_at, updated_at, row_version)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+        """,
+        occurrenceId,
+        requestId,
+        index,
+        ts,
+        java.sql.Timestamp.from(now.plusSeconds(3600)),
+        inspectorId == null ? "PENDING_ASSIGNMENT" : "ASSIGNED",
+        inspectorId,
+        assignedDroneId,
+        inspectionId,
+        ts,
+        ts);
+    jdbcTemplate.update(
+        """
+        INSERT INTO service_invoices (
+            occurrence_id, total_price, commission_rate, created_at, updated_at, row_version)
+        VALUES (?, 10000000.00, 15.00, ?, ?, 0)
+        """,
+        occurrenceId,
+        ts,
+        ts);
+    jdbcTemplate.update(
+        """
+        INSERT INTO service_payments (
+            occurrence_id, payment_status, created_at, updated_at, row_version)
+        VALUES (?, ?, ?, ?, 0)
+        """,
+        occurrenceId,
+        paymentStatus,
+        ts,
+        ts);
+    return occurrenceId;
+  }
+
+  private void assertPayoutRow(
+      UUID occurrenceId,
+      UUID expectedInspectorId,
+      String expectedStatus,
+      boolean expectedHeld,
+      String expectedRef) {
+    var row =
+        jdbcTemplate.queryForMap(
+            """
+            SELECT inspector_id, payout_status, payout_held_for_refund, payout_reference
+            FROM inspector_payouts
+            WHERE occurrence_id = ?
+            """,
+            occurrenceId);
+    assertThat(row.get("inspector_id")).isEqualTo(expectedInspectorId);
+    assertThat(row.get("payout_status")).isEqualTo(expectedStatus);
+    assertThat(row.get("payout_held_for_refund")).isEqualTo(expectedHeld);
+    assertThat(row.get("payout_reference")).isEqualTo(expectedRef);
   }
 
   private void assertColumns(String table, String... expectedColumns) {
