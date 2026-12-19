@@ -507,7 +507,7 @@ public class InspectionFieldSessionService {
         && (targetStatus == InspectionStatus.SCHEDULED
             || targetStatus == InspectionStatus.FIELD_COMPLETED)) {
       Inspection inspection = inspections.findById(inspectionId).orElse(null);
-      Instant now = Instant.now();
+      Instant now = DemoClock.now();
       boolean windowExpired =
           inspection != null
               && inspection.getPlannedEndAt() != null

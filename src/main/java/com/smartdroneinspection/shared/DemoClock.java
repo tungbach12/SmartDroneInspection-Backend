@@ -1,69 +1,96 @@
 package com.smartdroneinspection.shared;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
-import java.time.format.DateTimeParseException;
-import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * Request-scoped mock clock for local/demo testing. Only populated by {@code DemoClockFilter} when
- * {@code app.demo.mock-clock-enabled=true}, and never used for authentication or JWT validation.
+ * Global server-side demo clock offset controlled solely by {@code ADMIN} when {@code
+ * app.demo.mock-clock-enabled=true}. Never used for authentication, JWT, or payment expiry.
  */
 public final class DemoClock {
 
-  public static final String HEADER_NAME = "X-Demo-Now";
   public static final ZoneId DEFAULT_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
 
+  private static final long MAX_OFFSET_MS = 20L * 365 * 24 * 60 * 60 * 1000;
   private static final Instant MIN_ALLOWED = Instant.parse("2000-01-01T00:00:00Z");
   private static final Instant MAX_ALLOWED = Instant.parse("2100-01-01T00:00:00Z");
-  private static final ThreadLocal<Instant> OVERRIDE = new ThreadLocal<>();
+  private static final AtomicBoolean GLOBAL_ENABLED = new AtomicBoolean(true);
+  private static final AtomicLong GLOBAL_OFFSET_MS = new AtomicLong(0L);
+  private static final ThreadLocal<Instant> TEST_OVERRIDE = new ThreadLocal<>();
 
   private DemoClock() {}
 
   public static Instant now() {
-    Instant override = OVERRIDE.get();
-    return override != null ? override : Instant.now();
+    Instant testOverride = TEST_OVERRIDE.get();
+    if (testOverride != null) {
+      return testOverride;
+    }
+    if (!GLOBAL_ENABLED.get()) {
+      return Instant.now();
+    }
+    long offsetMs = GLOBAL_OFFSET_MS.get();
+    return offsetMs != 0L ? Instant.now().plusMillis(offsetMs) : Instant.now();
   }
 
   public static LocalDate today() {
-    Instant override = OVERRIDE.get();
-    return override != null ? LocalDate.ofInstant(override, DEFAULT_ZONE) : LocalDate.now();
+    return isOverridden() ? LocalDate.ofInstant(now(), DEFAULT_ZONE) : LocalDate.now();
   }
 
   public static LocalDate today(ZoneId zone) {
-    Instant override = OVERRIDE.get();
-    return override != null ? LocalDate.ofInstant(override, zone) : LocalDate.now(zone);
+    return isOverridden() ? LocalDate.ofInstant(now(), zone) : LocalDate.now(zone);
   }
 
   public static boolean isOverridden() {
-    return OVERRIDE.get() != null;
+    return TEST_OVERRIDE.get() != null || (GLOBAL_ENABLED.get() && GLOBAL_OFFSET_MS.get() != 0L);
+  }
+
+  public static void setGlobalEnabled(boolean enabled) {
+    GLOBAL_ENABLED.set(enabled);
+  }
+
+  public static boolean isGlobalEnabled() {
+    return GLOBAL_ENABLED.get();
+  }
+
+  public static long getGlobalOffsetMs() {
+    return GLOBAL_ENABLED.get() ? GLOBAL_OFFSET_MS.get() : 0L;
+  }
+
+  public static void setGlobalOffsetMs(long offsetMs) {
+    if (Math.abs(offsetMs) > MAX_OFFSET_MS) {
+      throw new IllegalArgumentException("Demo clock offset exceeds the allowed ±20 year range.");
+    }
+    GLOBAL_OFFSET_MS.set(offsetMs);
+  }
+
+  public static void setGlobalTarget(Instant targetNow) {
+    if (targetNow == null) {
+      throw new IllegalArgumentException("Target timestamp is required.");
+    }
+    if (targetNow.isBefore(MIN_ALLOWED) || targetNow.isAfter(MAX_ALLOWED)) {
+      throw new IllegalArgumentException("Target timestamp must be between 2000 and 2100.");
+    }
+    long offsetMs = Duration.between(Instant.now(), targetNow).toMillis();
+    setGlobalOffsetMs(offsetMs);
+  }
+
+  public static void resetGlobalOffset() {
+    GLOBAL_OFFSET_MS.set(0L);
   }
 
   public static void setOverride(Instant instant) {
     if (instant == null) {
-      OVERRIDE.remove();
+      TEST_OVERRIDE.remove();
       return;
     }
-    OVERRIDE.set(instant);
+    TEST_OVERRIDE.set(instant);
   }
 
   public static void clear() {
-    OVERRIDE.remove();
-  }
-
-  public static Optional<Instant> parseHeader(String raw) {
-    if (raw == null || raw.isBlank()) {
-      return Optional.empty();
-    }
-    try {
-      Instant parsed = Instant.parse(raw.trim());
-      if (parsed.isBefore(MIN_ALLOWED) || parsed.isAfter(MAX_ALLOWED)) {
-        return Optional.empty();
-      }
-      return Optional.of(parsed);
-    } catch (DateTimeParseException ex) {
-      return Optional.empty();
-    }
+    TEST_OVERRIDE.remove();
   }
 }
