@@ -332,6 +332,7 @@ public record ServiceRequestOccurrenceResponse(
         new OccurrenceFinanceResponse.InspectorPayoutSummary(
             payout.inspectorId(),
             payout.status(),
+            payout.method(),
             payout.reference(),
             payout.recordedAt(),
             payout.recordedByUserId(),

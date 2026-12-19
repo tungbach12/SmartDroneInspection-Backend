@@ -11,6 +11,7 @@ import java.util.UUID;
 public record OccurrenceFinanceResponse(
     UUID occurrenceId,
     UUID requestId,
+    UUID inspectionId,
     int occurrenceIndex,
     String currency,
     BigDecimal totalPrice,
@@ -93,6 +94,7 @@ public record OccurrenceFinanceResponse(
   public record InspectorPayoutSummary(
       UUID inspectorId,
       OccurrencePayoutStatus status,
+      String method,
       String reference,
       Instant recordedAt,
       UUID recordedByUserId,
@@ -111,10 +113,40 @@ public record OccurrenceFinanceResponse(
         Instant recordedAt,
         UUID recordedByUserId,
         boolean heldForRefund,
+        BigDecimal finalPayoutAmount,
+        String bankName,
+        String bankAccountNumber,
+        String bankAccountHolder,
+        String bankBranch,
+        PayoutAdvanceSummary advance) {
+      this(
+          inspectorId,
+          status,
+          null,
+          reference,
+          recordedAt,
+          recordedByUserId,
+          heldForRefund,
+          finalPayoutAmount,
+          bankName,
+          bankAccountNumber,
+          bankAccountHolder,
+          bankBranch,
+          advance);
+    }
+
+    public InspectorPayoutSummary(
+        UUID inspectorId,
+        OccurrencePayoutStatus status,
+        String reference,
+        Instant recordedAt,
+        UUID recordedByUserId,
+        boolean heldForRefund,
         BigDecimal finalPayoutAmount) {
       this(
           inspectorId,
           status,
+          null,
           reference,
           recordedAt,
           recordedByUserId,
@@ -329,9 +361,16 @@ public record OccurrenceFinanceResponse(
                 payout.getFinalPayoutAmount() != null
                     ? BigDecimal.ZERO
                     : occurrence.getInspectorPayoutTransferDue());
+    String resolvedPayoutRef =
+        occurrence.getPayoutReference() != null
+            ? occurrence.getPayoutReference()
+            : payout.getAdvanceReference();
+    String payoutMethod =
+        FinanceHistoryItemResponse.resolveInspectorPayoutMethod(occurrence, resolvedPayoutRef);
     return new InspectorPayoutSummary(
         occurrence.getPayout().getInspectorId(),
         occurrence.getPayoutStatus(),
+        payoutMethod,
         occurrence.getPayoutReference(),
         occurrence.getPayoutRecordedAt(),
         occurrence.getPayout().getPayoutRecordedByUserId(),
@@ -359,6 +398,7 @@ public record OccurrenceFinanceResponse(
     return new OccurrenceFinanceResponse(
         occurrence.getId(),
         occurrence.getRequestId(),
+        occurrence.getInspectionId(),
         occurrence.getOccurrenceIndex(),
         occurrence.getCurrency(),
         occurrence.getTotalPrice(),
@@ -395,6 +435,7 @@ public record OccurrenceFinanceResponse(
     return new OccurrenceFinanceResponse(
         occurrence.getId(),
         occurrence.getRequestId(),
+        occurrence.getInspectionId(),
         occurrence.getOccurrenceIndex(),
         occurrence.getCurrency(),
         occurrence.getTotalPrice(),
@@ -448,6 +489,7 @@ public record OccurrenceFinanceResponse(
     return new OccurrenceFinanceResponse(
         occurrence.getId(),
         occurrence.getRequestId(),
+        occurrence.getInspectionId(),
         occurrence.getOccurrenceIndex(),
         occurrence.getCurrency(),
         occurrence.getTotalPrice(),

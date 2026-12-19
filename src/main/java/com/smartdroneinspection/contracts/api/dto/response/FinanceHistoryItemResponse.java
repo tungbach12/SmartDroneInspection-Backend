@@ -3,11 +3,13 @@ package com.smartdroneinspection.contracts.api.dto.response;
 import com.smartdroneinspection.contracts.domain.ServiceRequestOccurrence;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.Locale;
 import java.util.UUID;
 
 public record FinanceHistoryItemResponse(
     UUID occurrenceId,
     UUID requestId,
+    UUID inspectionId,
     int occurrenceIndex,
     String requestDescription,
     UUID assetId,
@@ -32,6 +34,7 @@ public record FinanceHistoryItemResponse(
     return new FinanceHistoryItemResponse(
         occurrence.getId(),
         occurrence.getRequestId(),
+        occurrence.getInspectionId(),
         occurrence.getOccurrenceIndex(),
         requestDescription,
         assetId,
@@ -56,9 +59,15 @@ public record FinanceHistoryItemResponse(
     var payout = occurrence.getPayout();
     boolean settled =
         occurrence.getPayoutStatus() == ServiceRequestOccurrence.OccurrencePayoutStatus.PAID;
+    String resolvedReference =
+        occurrence.getPayoutReference() != null
+            ? occurrence.getPayoutReference()
+            : payout == null ? null : payout.getAdvanceReference();
+    String resolvedMethod = resolveInspectorPayoutMethod(occurrence, resolvedReference);
     return new FinanceHistoryItemResponse(
         occurrence.getId(),
         occurrence.getRequestId(),
+        occurrence.getInspectionId(),
         occurrence.getOccurrenceIndex(),
         requestDescription,
         assetId,
@@ -68,14 +77,22 @@ public record FinanceHistoryItemResponse(
         occurrence.getCurrency(),
         settled ? occurrence.getFinalPayoutAmount() : occurrence.getPayoutAdvanceAmount(),
         settled ? "PAID" : "ADVANCED",
-        occurrence.getPayoutAdvanceAmount().signum() > 0
-            ? "MANUAL_WIRE"
-            : occurrence.getPaymentMethod(),
-        occurrence.getPayoutReference() != null
-            ? occurrence.getPayoutReference()
-            : payout == null ? null : payout.getAdvanceReference(),
+        resolvedMethod,
+        resolvedReference,
         occurrence.getPayoutRecordedAt() != null
             ? occurrence.getPayoutRecordedAt()
             : payout == null ? null : payout.getAdvanceRecordedAt());
+  }
+
+  public static String resolveInspectorPayoutMethod(
+      ServiceRequestOccurrence occurrence, String reference) {
+    if (occurrence.getPayoutOrderCode() != null
+        || (reference != null && reference.toUpperCase(Locale.ROOT).startsWith("SEPAY"))) {
+      return "SEPAY";
+    }
+    if (occurrence.getPayoutAdvanceAmount().signum() > 0) {
+      return "MANUAL_WIRE";
+    }
+    return occurrence.getPaymentMethod();
   }
 }

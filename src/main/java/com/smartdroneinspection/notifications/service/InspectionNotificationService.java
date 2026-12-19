@@ -939,7 +939,7 @@ public class InspectionNotificationService {
                 NotificationChannel.IN_APP,
                 adminTitle,
                 adminBody,
-                "/admin/finance-history",
+                "/admin/finance-history?tab=payouts&occurrence=" + occurrenceId,
                 key),
             key);
       }
