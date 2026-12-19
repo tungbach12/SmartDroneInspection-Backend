@@ -2,6 +2,7 @@ package com.smartdroneinspection.inspections.domain;
 
 import com.smartdroneinspection.inspections.api.dto.FieldSessionChecklistDto.ChecklistItemSnapshot;
 import com.smartdroneinspection.inspections.api.dto.FieldSessionChecklistDto.PreFlightConditions;
+import com.smartdroneinspection.shared.DemoClock;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.FetchType;
@@ -107,7 +108,7 @@ public class FieldSession {
     this.inspectionId = inspectionId;
     this.status = status;
     this.startedAt = startedAt;
-    this.createdAt = Instant.now();
+    this.createdAt = DemoClock.now();
     this.updatedAt = createdAt;
   }
 
@@ -120,7 +121,7 @@ public class FieldSession {
 
   public void recordPreFlightDetails(
       LocalDate sessionDate, List<ChecklistItemSnapshot> snapshot, PreFlightConditions conditions) {
-    this.sessionDate = sessionDate != null ? sessionDate : LocalDate.now();
+    this.sessionDate = sessionDate != null ? sessionDate : DemoClock.today();
     this.preFlightChecklistSnapshot =
         snapshot == null ? new ArrayList<>() : new ArrayList<>(snapshot);
     this.preFlightConditions = conditions;
@@ -148,17 +149,21 @@ public class FieldSession {
   }
 
   public void abort(String abortReason, UUID actorUserId) {
+    abort(abortReason, actorUserId, DemoClock.now());
+  }
+
+  public void abort(String abortReason, UUID actorUserId, Instant abortedAt) {
     requireOpenSession();
     this.abortReason = requireReason(abortReason);
     this.abortedByUserId = actorUserId;
     this.status = ABORTED;
-    this.endedAt = Instant.now();
+    this.endedAt = resolveEndedAt(abortedAt);
     this.updatedAt = endedAt;
   }
 
   public void markHungNotified(Instant at) {
     this.hungNotifiedAt = Objects.requireNonNull(at, "Timestamp is required");
-    this.updatedAt = Instant.now();
+    this.updatedAt = DemoClock.now();
   }
 
   public Instant getHungNotifiedAt() {
@@ -170,12 +175,16 @@ public class FieldSession {
   }
 
   public void complete(String outcomeNotes) {
+    complete(outcomeNotes, DemoClock.now());
+  }
+
+  public void complete(String outcomeNotes, Instant completedAt) {
     if (!IN_PROGRESS.equals(status)) {
       throw new IllegalStateException("Only an in-progress session can be completed");
     }
     this.outcomeNotes = requireReason(outcomeNotes);
     this.status = FIELD_COMPLETED;
-    this.endedAt = Instant.now();
+    this.endedAt = resolveEndedAt(completedAt);
     this.updatedAt = endedAt;
   }
 
@@ -186,7 +195,15 @@ public class FieldSession {
     this.outcomeNotes = requireReason(outcomeNotes);
     this.postFlightChecklistSnapshot =
         snapshot == null ? new ArrayList<>() : new ArrayList<>(snapshot);
-    this.updatedAt = Instant.now();
+    this.updatedAt = DemoClock.now();
+  }
+
+  private Instant resolveEndedAt(Instant candidate) {
+    Instant resolved = candidate != null ? candidate : DemoClock.now();
+    if (this.startedAt != null && resolved.isBefore(this.startedAt)) {
+      return this.startedAt;
+    }
+    return resolved;
   }
 
   private void requireOpenSession() {
@@ -321,18 +338,18 @@ public class FieldSession {
             note,
             flightTraceJson,
             debugLogJson);
-    this.updatedAt = Instant.now();
+    this.updatedAt = DemoClock.now();
   }
 
   public void recordFlightVideoEvidenceId(UUID evidenceId) {
     ensureTelemetry().recordVideoEvidenceId(evidenceId);
-    this.updatedAt = Instant.now();
+    this.updatedAt = DemoClock.now();
   }
 
   public void clearFlightReport() {
     this.transientFlightReport = null;
     this.transientCleared = true;
-    this.updatedAt = Instant.now();
+    this.updatedAt = DemoClock.now();
   }
 
   public void removeFlight(UUID flightId) {
@@ -353,7 +370,7 @@ public class FieldSession {
     }
     this.transientCleared = false;
     this.transientFlightReport = flight;
-    this.updatedAt = Instant.now();
+    this.updatedAt = DemoClock.now();
   }
 
   private FieldSessionFlight ensureTelemetry() {

@@ -431,7 +431,7 @@ public class InspectionCreationService {
     Instant plannedStartAt =
         request != null && request.plannedStartAt() != null
             ? request.plannedStartAt()
-            : Instant.now().plusSeconds(3600);
+            : DemoClock.now().plusSeconds(3600);
     Instant plannedEndAt =
         request != null && request.plannedEndAt() != null
             ? request.plannedEndAt()
@@ -978,7 +978,7 @@ public class InspectionCreationService {
       throw new BusinessException(HttpStatus.FORBIDDEN, "FORBIDDEN", "Access denied.");
     }
 
-    Instant effectiveFrom = from != null ? from : Instant.now().minus(1, ChronoUnit.DAYS);
+    Instant effectiveFrom = from != null ? from : DemoClock.now().minus(1, ChronoUnit.DAYS);
     Instant effectiveTo = to != null ? to : effectiveFrom.plus(45, ChronoUnit.DAYS);
     if (!effectiveTo.isAfter(effectiveFrom)) {
       throw new BusinessException(
@@ -1172,7 +1172,7 @@ public class InspectionCreationService {
       throw new BusinessException(
           HttpStatus.BAD_REQUEST, "INVALID_DATES", "Planned end must be after planned start.");
     }
-    if (!plannedEndAt.isAfter(Instant.now())) {
+    if (!plannedEndAt.isAfter(DemoClock.now())) {
       throw new BusinessException(
           HttpStatus.BAD_REQUEST,
           "SCHEDULE_WINDOW_EXPIRED",
@@ -1260,7 +1260,7 @@ public class InspectionCreationService {
       throw new BusinessException(
           HttpStatus.BAD_REQUEST, "INVALID_DATES", "Planned end must be after planned start.");
     }
-    if (!plannedEndAt.isAfter(Instant.now())) {
+    if (!plannedEndAt.isAfter(DemoClock.now())) {
       throw new BusinessException(
           HttpStatus.BAD_REQUEST,
           "SCHEDULE_WINDOW_EXPIRED",
@@ -1489,7 +1489,7 @@ public class InspectionCreationService {
         "Only a scheduled or field-completed inspection can be reassigned.",
         "Cannot reassign an inspection after a report has been submitted, approved, or published.");
     if (inspection.getPlannedEndAt() != null
-        && Instant.now().isAfter(inspection.getPlannedEndAt())) {
+        && DemoClock.now().isAfter(inspection.getPlannedEndAt())) {
       throw new BusinessException(
           HttpStatus.CONFLICT,
           "SCHEDULE_WINDOW_EXPIRED",
@@ -1508,7 +1508,7 @@ public class InspectionCreationService {
                         "Assigned inspector must be active and eligible for this inspection."));
 
     Instant checkAt =
-        inspection.getPlannedStartAt() != null ? inspection.getPlannedStartAt() : Instant.now();
+        inspection.getPlannedStartAt() != null ? inspection.getPlannedStartAt() : DemoClock.now();
     if (!newInspector.hasValidPilotLicense(checkAt)) {
       throw new BusinessException(
           HttpStatus.BAD_REQUEST,
@@ -1806,7 +1806,7 @@ public class InspectionCreationService {
             ? plannedStartAt
             : (inspection.getPlannedStartAt() != null
                 ? inspection.getPlannedStartAt()
-                : Instant.now());
+                : DemoClock.now());
     Instant endAt =
         plannedEndAt != null
             ? plannedEndAt

@@ -487,7 +487,7 @@ public class InspectionFieldSessionService {
     FieldSession session = requireOwnedOpenSession(inspectionId, sessionId, inspectorId);
 
     try {
-      session.abort(reason, inspectorId);
+      session.abort(reason, inspectorId, DemoClock.now());
     } catch (IllegalArgumentException exception) {
       throw sessionFailure("ABORT_REASON_REQUIRED", exception.getMessage());
     } catch (IllegalStateException exception) {
@@ -546,8 +546,9 @@ public class InspectionFieldSessionService {
         sessions
             .findByIdAndInspectionId(sessionId, inspectionId)
             .orElseThrow(() -> sessionFailure(SESSION_NOT_FOUND, FIELD_SESSION_NOT_FOUND));
+    Instant now = DemoClock.now();
     try {
-      session.abort(reason, manager.id());
+      session.abort(reason, manager.id(), now);
     } catch (IllegalArgumentException exception) {
       throw sessionFailure("ABORT_REASON_REQUIRED", exception.getMessage());
     } catch (IllegalStateException exception) {
@@ -578,7 +579,7 @@ public class InspectionFieldSessionService {
               inspection.getInspectorId(),
               manager.id(),
               reason,
-              Instant.now()));
+              now));
     }
     return savedSession;
   }
@@ -601,7 +602,7 @@ public class InspectionFieldSessionService {
     if (repo != null) {
       repo.save(
           new InspectorReliabilityEvent(
-              inspectorId, inspectionId, sessionId, eventType, reason, Instant.now()));
+              inspectorId, inspectionId, sessionId, eventType, reason, DemoClock.now()));
     }
   }
 
@@ -638,7 +639,7 @@ public class InspectionFieldSessionService {
       throw sessionFailure(SESSION_NOT_IN_PROGRESS, "The inspection has no active field session.");
     }
     try {
-      session.complete(outcomeNotes);
+      session.complete(outcomeNotes, DemoClock.now());
       if (postFlightChecklistSnapshot != null && !postFlightChecklistSnapshot.isEmpty()) {
         session.recordPostFlightSnapshot(postFlightChecklistSnapshot);
       }
@@ -773,7 +774,7 @@ public class InspectionFieldSessionService {
             ? session.getSessionDate()
             : session.getStartedAt() != null
                 ? session.getStartedAt().atZone(java.time.ZoneOffset.UTC).toLocalDate()
-                : java.time.LocalDate.now();
+                : DemoClock.today();
 
     if (userAccess != null && inspection.getInspectorId() != null) {
       try {

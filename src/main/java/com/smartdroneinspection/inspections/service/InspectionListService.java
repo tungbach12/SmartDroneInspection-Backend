@@ -15,6 +15,7 @@ import com.smartdroneinspection.inspections.domain.enums.ReportStatus;
 import com.smartdroneinspection.inspections.repository.FieldSessionRepository;
 import com.smartdroneinspection.inspections.repository.InspectionReportRepository;
 import com.smartdroneinspection.inspections.repository.InspectionRepository;
+import com.smartdroneinspection.shared.DemoClock;
 import com.smartdroneinspection.shared.api.InspectionReportAcceptancePort;
 import com.smartdroneinspection.shared.auth.Roles;
 import com.smartdroneinspection.shared.exception.BusinessException;
@@ -129,7 +130,7 @@ public class InspectionListService {
             ? scope.query(pageable)
             : inspections.findAll(
                 Specification.where(scope.toSpecification())
-                    .and(statusSpecification(filter, Instant.now())),
+                    .and(statusSpecification(filter, DemoClock.now())),
                 pageable);
     logCrossTenantRead(scope, actorId, result, "inspection");
     return toPage(result, page, pageSize, scope);
@@ -152,7 +153,7 @@ public class InspectionListService {
     int safePage = Math.max(page, 1);
     int safePageSize = clampPageSize(pageSize);
     List<Inspection> content = result.getContent();
-    Instant now = Instant.now();
+    Instant now = DemoClock.now();
     Map<UUID, InspectionReport> reportByInspection = reportsFor(content);
     Map<UUID, FieldSession> latestSessionByInspection = sessionsFor(content);
     Map<UUID, Asset> assetById = assetsFor(content);

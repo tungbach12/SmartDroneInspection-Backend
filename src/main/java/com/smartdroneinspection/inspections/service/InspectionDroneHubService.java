@@ -641,7 +641,7 @@ public class InspectionDroneHubService {
     UUID hubSlotId = flightId != null ? flightId : sessionId;
     activeHubStreams.remove(hubSlotId);
     return fetchAndPersistHubFlightReport(
-        inspectionId, sessionId, flightId, session, Instant.now());
+        inspectionId, sessionId, flightId, session, DemoClock.now());
   }
 
   /** Aborts one active flight sortie while keeping its parent field session open. */
@@ -667,7 +667,7 @@ public class InspectionDroneHubService {
           "Enter a reason before aborting this flight.");
     }
     UUID hubSlotId = flightId != null ? flightId : sessionId;
-    Instant endedAt = Instant.now();
+    Instant endedAt = DemoClock.now();
     activeHubStreams.remove(hubSlotId);
 
     SmartDroneHubPort.FlightReport hubReport = null;
@@ -787,8 +787,8 @@ public class InspectionDroneHubService {
       return persistHubFlightReport(
           session, flightId, report, sanitizedFinalState, report.note(), endedAt);
     } catch (RuntimeException ex) {
-      Instant started = session.getStartedAt() != null ? session.getStartedAt() : Instant.now();
-      Instant resolvedEnded = endedAt != null ? endedAt : Instant.now();
+      Instant started = session.getStartedAt() != null ? session.getStartedAt() : DemoClock.now();
+      Instant resolvedEnded = endedAt != null ? endedAt : DemoClock.now();
       int durationSec = (int) Math.max(0L, Duration.between(started, resolvedEnded).getSeconds());
       String finalState =
           FieldSession.ABORTED.equals(session.getStatus()) ? "ABORTED" : "NO_FLIGHT";
@@ -1013,7 +1013,7 @@ public class InspectionDroneHubService {
     LocalDate date =
         flightDate != null
             ? flightDate
-            : session.getSessionDate() != null ? session.getSessionDate() : LocalDate.now();
+            : session.getSessionDate() != null ? session.getSessionDate() : DemoClock.today();
     int nextNumber =
         InspectionFieldSessionService.resolveNextFlightNumber(
             flights, session.getInspectionId(), session.getId());
