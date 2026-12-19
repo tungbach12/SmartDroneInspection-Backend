@@ -14,6 +14,7 @@ import com.smartdroneinspection.inspections.repository.FieldSessionRepository;
 import com.smartdroneinspection.inspections.repository.InspectionRepository;
 import com.smartdroneinspection.inspections.spi.InspectionReportAccess;
 import com.smartdroneinspection.inspections.spi.SmartDroneHubPort;
+import com.smartdroneinspection.shared.DemoClock;
 import com.smartdroneinspection.shared.api.AirspaceZoneAdvisor;
 import com.smartdroneinspection.shared.api.PlatformOperationsPolicyPort;
 import com.smartdroneinspection.shared.auth.Roles;
@@ -199,7 +200,7 @@ public class InspectionDroneHubService {
             ? request.flightDate()
             : scope.session().getSessionDate() != null
                 ? scope.session().getSessionDate()
-                : LocalDate.now();
+                : DemoClock.today();
     String label = request != null ? request.flightLabel() : null;
     FieldSessionFlight created =
         new FieldSessionFlight(sessionId, inspectionId, nextNumber, date, label);
@@ -258,7 +259,7 @@ public class InspectionDroneHubService {
   public SmartDroneHubPort.Mission start(
       UUID actorId, UUID inspectionId, UUID sessionId, String telemetrySource, UUID flightId) {
     Scope scope = requireInspectorSession(actorId, inspectionId, sessionId);
-    FlightPermitPolicy.requireApprovedForFlight(scope.inspection(), null, Instant.now());
+    FlightPermitPolicy.requireApprovedForFlight(scope.inspection(), null, DemoClock.now());
     if (scope.inspection().getStatus() != InspectionStatus.IN_PROGRESS
         || !scope.session().isInProgress()) {
       throw failure(
@@ -302,7 +303,7 @@ public class InspectionDroneHubService {
   public SmartDroneHubPort.BridgeTicket issueBridgeTicket(
       UUID actorId, UUID inspectionId, UUID sessionId, UUID flightId) {
     Scope scope = requireInspectorSession(actorId, inspectionId, sessionId);
-    FlightPermitPolicy.requireApprovedForFlight(scope.inspection(), null, Instant.now());
+    FlightPermitPolicy.requireApprovedForFlight(scope.inspection(), null, DemoClock.now());
     if (scope.inspection().getStatus() != InspectionStatus.IN_PROGRESS
         || !scope.session().isInProgress()) {
       throw failure(
@@ -1325,7 +1326,7 @@ public class InspectionDroneHubService {
     if (!isActive && !isPreSubmissionCompleted) {
       if (scope.inspection().getStatus() == InspectionStatus.IN_PROGRESS
           || scope.session().isInProgress()) {
-        FlightPermitPolicy.requireApprovedForFlight(scope.inspection(), null, Instant.now());
+        FlightPermitPolicy.requireApprovedForFlight(scope.inspection(), null, DemoClock.now());
       }
       throw failure(
           HttpStatus.CONFLICT,
@@ -1333,7 +1334,7 @@ public class InspectionDroneHubService {
           "Flight logs can only be uploaded while the session is active or before the inspection is submitted for review.");
     }
     if (isActive) {
-      FlightPermitPolicy.requireApprovedForFlight(scope.inspection(), null, Instant.now());
+      FlightPermitPolicy.requireApprovedForFlight(scope.inspection(), null, DemoClock.now());
     }
   }
 

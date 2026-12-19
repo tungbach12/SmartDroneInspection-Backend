@@ -704,9 +704,11 @@ public class Inspection {
    */
   public void bringForwardForImmediateStart(Instant now) {
     Instant effectiveNow = Objects.requireNonNull(now, "Timestamp is required");
-    if (status != InspectionStatus.SCHEDULED && status != InspectionStatus.FIELD_COMPLETED) {
+    if (status != InspectionStatus.SCHEDULED
+        && status != InspectionStatus.IN_PROGRESS
+        && status != InspectionStatus.FIELD_COMPLETED) {
       throw new IllegalStateException(
-          "Only a scheduled or field-completed inspection may start immediately");
+          "Only a scheduled, in-progress, or field-completed inspection may start immediately");
     }
     if (!isFlightPermitApproved()) {
       throw new IllegalStateException("Cannot bring forward an unapproved flight permit");

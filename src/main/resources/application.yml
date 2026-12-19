@@ -53,6 +53,8 @@ springdoc:
   api-docs:
     path: /v3/api-docs
 app:
+  demo:
+    mock-clock-enabled: ${APP_DEMO_MOCK_CLOCK_ENABLED:true}
   payment:
     mock-enabled: ${APP_PAYMENT_MOCK_ENABLED:false}
     sepay:

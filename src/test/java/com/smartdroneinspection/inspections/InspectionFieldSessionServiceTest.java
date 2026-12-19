@@ -15,6 +15,7 @@ import com.smartdroneinspection.inspections.domain.FieldSession;
 import com.smartdroneinspection.inspections.repository.FieldSessionRepository;
 import com.smartdroneinspection.inspections.repository.InspectionRepository;
 import com.smartdroneinspection.inspections.service.InspectionFieldSessionService;
+import com.smartdroneinspection.shared.DemoClock;
 import com.smartdroneinspection.shared.exception.BusinessException;
 import com.smartdroneinspection.users.UserAccess;
 import com.smartdroneinspection.users.domain.User;
@@ -461,6 +462,69 @@ class InspectionFieldSessionServiceTest {
             error ->
                 assertThat(((BusinessException) error).code())
                     .isEqualTo("FLIGHT_PERMIT_PENDING_REVIEW"));
+  }
+
+  @Test
+  void bringForwardPermitForActiveSessionShiftsFuturePermitStartIntoRange() {
+    Instant futureStart = Instant.now().plus(5, ChronoUnit.DAYS);
+    jdbcTemplate.update(
+        "UPDATE inspections SET planned_start_at = ?, planned_end_at = ? WHERE id = ?",
+        Timestamp.from(futureStart),
+        Timestamp.from(futureStart.plus(2, ChronoUnit.HOURS)),
+        inspectionId);
+    jdbcTemplate.update(
+        "UPDATE inspection_flight_permits SET valid_from = ?, valid_to = ? WHERE inspection_id = ?",
+        Timestamp.from(futureStart),
+        Timestamp.from(futureStart.plus(4, ChronoUnit.HOURS)),
+        inspectionId);
+    entityManager.clear();
+
+    FieldSession session =
+        service.start(inspectorId, inspectionId, "Confirmed bridge is accessible", true);
+    jdbcTemplate.update(
+        "UPDATE inspections SET planned_start_at = ?, planned_end_at = ? WHERE id = ?",
+        Timestamp.from(futureStart),
+        Timestamp.from(futureStart.plus(2, ChronoUnit.HOURS)),
+        inspectionId);
+    jdbcTemplate.update(
+        "UPDATE inspection_flight_permits SET valid_from = ?, valid_to = ? WHERE inspection_id = ?",
+        Timestamp.from(futureStart),
+        Timestamp.from(futureStart.plus(4, ChronoUnit.HOURS)),
+        inspectionId);
+    entityManager.clear();
+
+    var updated =
+        service.bringForwardPermitForActiveSession(inspectorId, inspectionId, session.getId());
+    entityManager.flush();
+
+    assertThat(updated.getFlightPermitValidFrom()).isBeforeOrEqualTo(Instant.now());
+    assertThat(updated.getPlannedStartAt()).isBeforeOrEqualTo(Instant.now());
+  }
+
+  @Test
+  void startHonorsDemoClockOverrideWithinFuturePermitWindow() {
+    Instant futureStart = Instant.now().plus(10, ChronoUnit.DAYS);
+    jdbcTemplate.update(
+        "UPDATE inspections SET planned_start_at = ?, planned_end_at = ? WHERE id = ?",
+        Timestamp.from(futureStart),
+        Timestamp.from(futureStart.plus(2, ChronoUnit.HOURS)),
+        inspectionId);
+    jdbcTemplate.update(
+        "UPDATE inspection_flight_permits SET valid_from = ?, valid_to = ? WHERE inspection_id = ?",
+        Timestamp.from(futureStart),
+        Timestamp.from(futureStart.plus(4, ChronoUnit.HOURS)),
+        inspectionId);
+    entityManager.clear();
+
+    DemoClock.setOverride(futureStart.plus(15, ChronoUnit.MINUTES));
+    try {
+      FieldSession session =
+          service.start(inspectorId, inspectionId, "Confirmed bridge is accessible");
+      assertThat(session.getStatus()).isEqualTo("IN_PROGRESS");
+      assertThat(session.getStartedAt()).isEqualTo(futureStart.plus(15, ChronoUnit.MINUTES));
+    } finally {
+      DemoClock.clear();
+    }
   }
 
   @Test

@@ -1,5 +1,6 @@
 package com.smartdroneinspection.shared.config;
 
+import com.smartdroneinspection.shared.DemoClock;
 import com.smartdroneinspection.shared.RequestLocale;
 import com.smartdroneinspection.shared.RequestTraceId;
 import com.smartdroneinspection.shared.exception.ProblemText;
@@ -9,8 +10,11 @@ import java.io.IOException;
 import java.net.URI;
 import java.time.Instant;
 import java.util.List;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
@@ -41,6 +45,15 @@ public class SecurityConfig {
   public SecurityConfig(ObjectMapper objectMapper, ProblemText problemText) {
     this.objectMapper = objectMapper;
     this.problemText = problemText;
+  }
+
+  @Bean
+  FilterRegistrationBean<DemoClockFilter> demoClockFilter(
+      @Value("${app.demo.mock-clock-enabled:true}") boolean demoClockEnabled) {
+    var registration = new FilterRegistrationBean<>(new DemoClockFilter(demoClockEnabled));
+    registration.setOrder(Ordered.HIGHEST_PRECEDENCE + 20);
+    registration.addUrlPatterns("/api/*");
+    return registration;
   }
 
   @Bean
@@ -172,6 +185,7 @@ public class SecurityConfig {
             "X-XSRF-TOKEN",
             "X-CSRF-TOKEN",
             "X-Correlation-ID",
+            DemoClock.HEADER_NAME,
             "Accept-Language",
             "Accept",
             "Origin",

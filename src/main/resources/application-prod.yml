@@ -1,4 +1,6 @@
 app:
+  demo:
+    mock-clock-enabled: ${APP_DEMO_MOCK_CLOCK_ENABLED:true}
   auth:
     secure-cookies: true
   storage:
