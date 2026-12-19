@@ -23,6 +23,7 @@ import com.smartdroneinspection.inspections.repository.FieldSessionRepository;
 import com.smartdroneinspection.inspections.repository.InspectionReportRepository;
 import com.smartdroneinspection.inspections.repository.InspectionRepository;
 import com.smartdroneinspection.inspections.repository.InspectorReliabilityEventRepository;
+import com.smartdroneinspection.shared.DemoClock;
 import com.smartdroneinspection.shared.api.PlatformAuditPort;
 import com.smartdroneinspection.shared.auth.Roles;
 import com.smartdroneinspection.shared.exception.BusinessException;
@@ -228,8 +229,8 @@ public class InspectionFieldSessionService {
           "ASSIGNMENT_NOT_ACCEPTED",
           "You must accept this mission assignment before starting the field session.");
     }
-    if (inspection.getPlannedEndAt() != null
-        && Instant.now().isAfter(inspection.getPlannedEndAt())) {
+    Instant checkAt = DemoClock.now();
+    if (inspection.getPlannedEndAt() != null && checkAt.isAfter(inspection.getPlannedEndAt())) {
       throw sessionFailure(
           "SCHEDULE_WINDOW_EXPIRED",
           "Cannot start field work after the scheduled window has elapsed; ask a manager to reschedule.");
@@ -240,7 +241,6 @@ public class InspectionFieldSessionService {
             .orElseThrow(
                 () ->
                     sessionFailure("INSPECTOR_NOT_FOUND", "The assigned Inspector is not active."));
-    Instant checkAt = Instant.now();
     if (!inspector.hasValidPilotLicense(checkAt)) {
       throw sessionFailure(
           "PILOT_LICENSE_INVALID",
@@ -252,7 +252,7 @@ public class InspectionFieldSessionService {
         .filter(
             actor ->
                 actor.pilotLicenseExpiresAt() != null
-                    && !actor.pilotLicenseExpiresAt().isAfter(Instant.now()))
+                    && !actor.pilotLicenseExpiresAt().isAfter(checkAt))
         .ifPresent(
             actor -> {
               throw sessionFailure(
@@ -328,7 +328,7 @@ public class InspectionFieldSessionService {
         || preFlightConditions != null) {
       session.recordPreFlightDetails(sessionDate, preFlightChecklistSnapshot, preFlightConditions);
     }
-    session.start(Instant.now());
+    session.start(checkAt);
 
     inspection.moveTo(InspectionStatus.IN_PROGRESS);
     inspections.save(inspection);
@@ -343,6 +343,56 @@ public class InspectionFieldSessionService {
     return savedSession;
   }
 
+  /**
+   * Brings an approved, unexpired flight permit start (and future planned start) forward to now for
+   * an already-active field session.
+   */
+  @Transactional
+  public Inspection bringForwardPermitForActiveSession(
+      UUID inspectorId, UUID inspectionId, UUID sessionId) {
+    requireInspector(inspectorId);
+    Inspection inspection = lockInspection(inspectionId, inspectorId);
+    if (!inspection.isInspectedBy(inspectorId)) {
+      throw sessionFailure(SESSION_SCOPE_DENIED, "This inspection is not assigned to you.");
+    }
+    FieldSession session =
+        sessions
+            .findByIdAndInspectionId(sessionId, inspectionId)
+            .orElseThrow(() -> sessionFailure(SESSION_NOT_FOUND, FIELD_SESSION_NOT_FOUND));
+    if (inspection.getStatus() != InspectionStatus.IN_PROGRESS || !session.isInProgress()) {
+      throw sessionFailure(
+          "FIELD_SESSION_NOT_IN_PROGRESS",
+          "The field session must be active before starting field operations immediately.");
+    }
+    if (!inspection.isFlightPermitApproved()) {
+      throw sessionFailure(
+          "FLIGHT_PERMIT_REQUIRED",
+          "The assigned inspector must upload a valid flight permit before starting the field session.");
+    }
+    Instant checkAt = DemoClock.now();
+    if (inspection.getFlightPermitValidTo() != null
+        && !inspection.getFlightPermitValidTo().isAfter(checkAt)) {
+      throw new BusinessException(
+          HttpStatus.BAD_REQUEST,
+          "FLIGHT_PERMIT_EXPIRED",
+          "Cannot start field work because the flight permit has expired.");
+    }
+    if (inspection.getPlannedEndAt() != null && !inspection.getPlannedEndAt().isAfter(checkAt)) {
+      throw sessionFailure(
+          "SCHEDULE_WINDOW_EXPIRED",
+          "Cannot start field work after the scheduled window has elapsed; ask a manager to reschedule.");
+    }
+    inspection.bringForwardForImmediateStart(checkAt);
+    Inspection saved = inspections.save(inspection);
+    recordAudit(
+        inspectorId,
+        session.getId(),
+        "FLIGHT_PERMIT_STARTED_NOW",
+        "IN_PROGRESS",
+        "inspectionId=" + inspectionId);
+    return saved;
+  }
+
   private void ensureInitialFlight(FieldSession session) {
     FieldSessionFlightRepository flightRepo =
         flightsProvider != null ? flightsProvider.getIfAvailable() : null;
@@ -353,7 +403,7 @@ public class InspectionFieldSessionService {
       return;
     }
     LocalDate defaultFlightDate =
-        session.getSessionDate() != null ? session.getSessionDate() : LocalDate.now();
+        session.getSessionDate() != null ? session.getSessionDate() : DemoClock.today();
     int nextNumber =
         resolveNextFlightNumber(flightRepo, session.getInspectionId(), session.getId());
     flightRepo.saveAndFlush(

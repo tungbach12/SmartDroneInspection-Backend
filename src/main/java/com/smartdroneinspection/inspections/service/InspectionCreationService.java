@@ -37,6 +37,7 @@ import com.smartdroneinspection.inspections.repository.InspectionRepository;
 import com.smartdroneinspection.inspections.repository.InspectorRatingRepository;
 import com.smartdroneinspection.inspections.repository.InspectorReliabilityEventRepository;
 import com.smartdroneinspection.inspections.spi.InspectionItemRequirement;
+import com.smartdroneinspection.shared.DemoClock;
 import com.smartdroneinspection.shared.api.InspectionContractSyncPort;
 import com.smartdroneinspection.shared.api.InspectionReassignCandidatePort;
 import com.smartdroneinspection.shared.auth.Roles;
@@ -719,7 +720,7 @@ public class InspectionCreationService {
           "The assigned inspector must accept this mission before uploading a flight permit.");
     }
 
-    Instant now = Instant.now();
+    Instant now = DemoClock.now();
     Drone assignedDrone = requireValidPilotAndDroneForPermit(inspection, now);
     Asset asset =
         assets

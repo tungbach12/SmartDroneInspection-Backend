@@ -5,6 +5,7 @@ import com.smartdroneinspection.inspections.api.dto.request.CreateFieldSessionFl
 import com.smartdroneinspection.inspections.api.dto.request.EndFieldSessionRequest;
 import com.smartdroneinspection.inspections.api.dto.request.ManualFlightDeclarationRequest;
 import com.smartdroneinspection.inspections.api.dto.request.StartFieldSessionRequest;
+import com.smartdroneinspection.inspections.api.dto.response.BringForwardPermitResponse;
 import com.smartdroneinspection.inspections.api.dto.response.EvidenceResponse;
 import com.smartdroneinspection.inspections.api.dto.response.FieldSessionFlightResponse;
 import com.smartdroneinspection.inspections.api.dto.response.FieldSessionResponse;
@@ -14,6 +15,7 @@ import com.smartdroneinspection.inspections.api.dto.response.SmartDroneHubFlight
 import com.smartdroneinspection.inspections.api.dto.response.SmartDroneHubMissionResponse;
 import com.smartdroneinspection.inspections.api.dto.response.SmartDroneHubTelemetryResponse;
 import com.smartdroneinspection.inspections.domain.FieldSession;
+import com.smartdroneinspection.inspections.domain.Inspection;
 import com.smartdroneinspection.inspections.service.FlightAirspaceMonitorService;
 import com.smartdroneinspection.inspections.service.InspectionDroneHubService;
 import com.smartdroneinspection.inspections.service.InspectionFieldSessionService;
@@ -127,6 +129,23 @@ public class InspectionFieldSessionController {
             : List.of();
     return ApiResponse.success(
         response(started, sessionFlights != null ? sessionFlights : List.of()));
+  }
+
+  @PostMapping("/{sessionId}/permit/start-now")
+  @PreAuthorize("hasRole('INSPECTOR')")
+  public ApiResponse<BringForwardPermitResponse> startPermitNow(
+      @AuthenticationPrincipal Jwt jwt,
+      @PathVariable UUID inspectionId,
+      @PathVariable UUID sessionId) {
+    Inspection updated =
+        fieldSessions.bringForwardPermitForActiveSession(subject(jwt), inspectionId, sessionId);
+    return ApiResponse.success(
+        new BringForwardPermitResponse(
+            updated.getId(),
+            sessionId,
+            updated.getFlightPermitValidFrom(),
+            updated.getPlannedStartAt(),
+            updated.getPlannedEndAt()));
   }
 
   @PostMapping("/{sessionId}/completion")
