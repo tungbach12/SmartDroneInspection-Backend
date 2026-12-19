@@ -23,6 +23,7 @@ import com.smartdroneinspection.users.security.GoogleTokenVerifier;
 import com.smartdroneinspection.users.service.AuthService;
 import com.smartdroneinspection.users.service.LoginFailureService;
 import com.smartdroneinspection.users.service.LoginOtpService;
+import com.smartdroneinspection.users.service.OrganizationRegistrationService;
 import com.smartdroneinspection.users.service.PasswordPolicy;
 import com.smartdroneinspection.users.service.PilotLicenseClassService;
 import com.smartdroneinspection.users.service.SecurityAuditService;
@@ -63,7 +64,8 @@ class AuthServiceProfileTest {
             mock(LoginOtpService.class),
             inspectorProfiles,
             mock(PilotLicenseClassService.class),
-            mock(GoogleTokenVerifier.class));
+            mock(GoogleTokenVerifier.class),
+            mock(OrganizationRegistrationService.class));
   }
 
   @Test

@@ -45,6 +45,7 @@ public class AuthService {
   private final InspectorProfileRepository inspectorProfiles;
   private final PilotLicenseClassService pilotLicenseClassService;
   private final GoogleTokenVerifier googleVerifier;
+  private final OrganizationRegistrationService registration;
   private final String dummyPasswordHash;
   private ApplicationEventPublisher eventPublisher;
 
@@ -66,7 +67,8 @@ public class AuthService {
       LoginOtpService loginOtp,
       InspectorProfileRepository inspectorProfiles,
       PilotLicenseClassService pilotLicenseClassService,
-      GoogleTokenVerifier googleVerifier) {
+      GoogleTokenVerifier googleVerifier,
+      OrganizationRegistrationService registration) {
     this.users = users;
     this.sessions = sessions;
     this.passwords = passwords;
@@ -80,6 +82,7 @@ public class AuthService {
     this.inspectorProfiles = inspectorProfiles;
     this.pilotLicenseClassService = pilotLicenseClassService;
     this.googleVerifier = googleVerifier;
+    this.registration = registration;
     this.dummyPasswordHash = passwords.encode(AuthCrypto.randomToken());
   }
 
@@ -160,7 +163,7 @@ public class AuthService {
   @Transactional(noRollbackFor = AuthException.class)
   public AuthResult loginWithGoogle(
       String idToken, String ipAddress, String userAgent, String correlationId) {
-    String email = googleVerifier.verifyGmail(idToken);
+    String email = googleVerifier.verifyGmail(idToken).email();
     User user = users.findByNormalizedEmail(email).orElse(null);
 
     if (user == null || !user.active() || !user.roleValues().equals(List.of(Roles.CUSTOMER))) {
@@ -191,6 +194,23 @@ public class AuthService {
         user.getId(),
         user.getId(),
         "AUTH_GOOGLE_LOGIN",
+        "SUCCESS",
+        ipAddress,
+        userAgent,
+        correlationId);
+    return result;
+  }
+
+  @Transactional
+  public AuthResult registerWithGoogle(
+      String idToken, String ipAddress, String userAgent, String correlationId) {
+    User customer = registration.registerVerifiedCustomer(googleVerifier.verifyGmail(idToken));
+    customer.recordSuccessfulLogin(ipAddress);
+    AuthResult result = createSession(customer, ClientType.WEB);
+    audit.record(
+        customer.getId(),
+        customer.getId(),
+        "AUTH_GOOGLE_REGISTER",
         "SUCCESS",
         ipAddress,
         userAgent,
