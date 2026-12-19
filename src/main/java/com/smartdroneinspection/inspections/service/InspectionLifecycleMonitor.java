@@ -10,11 +10,14 @@ import com.smartdroneinspection.inspections.events.InspectionOverdueEvent;
 import com.smartdroneinspection.inspections.repository.FieldSessionRepository;
 import com.smartdroneinspection.inspections.repository.InspectionRepository;
 import com.smartdroneinspection.inspections.repository.InspectorReliabilityEventRepository;
+import com.smartdroneinspection.shared.DemoClock;
+import com.smartdroneinspection.shared.DemoClockUpdatedEvent;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.context.event.EventListener;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -51,9 +54,19 @@ public class InspectionLifecycleMonitor {
   @Scheduled(fixedDelayString = "${app.inspections.monitor-interval-ms:300000}")
   @Transactional
   public void scanAndNotify() {
-    Instant now = Instant.now();
+    Instant now = DemoClock.now();
     detectOverdueInspections(now);
     detectHungFieldSessions(now);
+  }
+
+  @EventListener
+  @Transactional
+  public void onDemoClockUpdated(DemoClockUpdatedEvent event) {
+    if (event == null || event.effectiveNow() == null) {
+      return;
+    }
+    detectOverdueInspections(event.effectiveNow());
+    detectHungFieldSessions(event.effectiveNow());
   }
 
   void detectOverdueInspections(Instant now) {

@@ -35,6 +35,7 @@ import com.smartdroneinspection.inspections.repository.ReinspectionDefectVerific
 import com.smartdroneinspection.inspections.spi.ReportDraftPort;
 import com.smartdroneinspection.inspections.spi.ReportDraftPort.InspectionSummary;
 import com.smartdroneinspection.inspections.spi.ReportRenderPort;
+import com.smartdroneinspection.shared.DemoClock;
 import com.smartdroneinspection.shared.api.MediaCompressionPolicyPort;
 import com.smartdroneinspection.shared.api.MediaCompressionPolicyPort.MediaCompressionPolicy;
 import com.smartdroneinspection.shared.auth.Roles;
@@ -499,7 +500,7 @@ public class ReportService {
             saved.getId(),
             saved.getVersionNo(),
             actorId,
-            saved.getSubmittedAt() != null ? saved.getSubmittedAt() : java.time.Instant.now()));
+            saved.getSubmittedAt() != null ? saved.getSubmittedAt() : DemoClock.now()));
   }
 
   /** A draft created before the latest findings confirmation is stale. */
@@ -534,9 +535,7 @@ public class ReportService {
           "All target defects must be verified with fresh evidence or inspector field notes before authoring, submitting, or publishing the re-inspection report");
     }
     long expired =
-        verifications.stream()
-            .filter(item -> item.isResolutionExpired(java.time.Instant.now()))
-            .count();
+        verifications.stream().filter(item -> item.isResolutionExpired(DemoClock.now())).count();
     if (expired > 0) {
       throw new BusinessException(
           HttpStatus.CONFLICT,
@@ -622,7 +621,7 @@ public class ReportService {
             inspection.getInspectorId(),
             reviewer.id(),
             version.getReturnReason(),
-            version.getReviewedAt() != null ? version.getReviewedAt() : java.time.Instant.now()));
+            version.getReviewedAt() != null ? version.getReviewedAt() : DemoClock.now()));
     return new ReportPublishedResponse(
         version.getId(),
         version.getVersionNo(),
@@ -682,7 +681,7 @@ public class ReportService {
             inspection.getInspectorId(),
             actorId,
             version.getReturnReason(),
-            version.getReviewedAt() != null ? version.getReviewedAt() : java.time.Instant.now()));
+            version.getReviewedAt() != null ? version.getReviewedAt() : DemoClock.now()));
     events.publishEvent(
         new ReportClarificationRequestedEvent(
             inspectionId,
@@ -692,7 +691,7 @@ public class ReportService {
             inspection.getInspectorId(),
             version.getReturnReason(),
             inspection.getClarificationCount(),
-            version.getReviewedAt() != null ? version.getReviewedAt() : java.time.Instant.now()));
+            version.getReviewedAt() != null ? version.getReviewedAt() : DemoClock.now()));
     return new ReportPublishedResponse(
         version.getId(),
         version.getVersionNo(),
@@ -756,7 +755,7 @@ public class ReportService {
             version.getId(),
             version.getVersionNo(),
             inspection.getInspectorId(),
-            java.time.Instant.now()));
+            DemoClock.now()));
     return toResponse(version, inspection.getInspectorId());
   }
 
@@ -785,7 +784,7 @@ public class ReportService {
             version.getVersionNo(),
             inspection.getInspectorId(),
             reviewer.id(),
-            java.time.Instant.now()));
+            DemoClock.now()));
     return new ReportPublishedResponse(
         version.getId(),
         version.getVersionNo(),
@@ -872,7 +871,7 @@ public class ReportService {
             inspection.getAssetId(),
             publisher.id(),
             List.of(),
-            version.getPublishedAt() != null ? version.getPublishedAt() : java.time.Instant.now()));
+            version.getPublishedAt() != null ? version.getPublishedAt() : DemoClock.now()));
 
     return new ReportPublishedResponse(
         version.getId(),

@@ -9,6 +9,7 @@
       "shared::auth",
       "shared::exception",
       "shared::storage",
+      "shared",
       "inspections::spi"
     })
 package com.smartdroneinspection.contracts;

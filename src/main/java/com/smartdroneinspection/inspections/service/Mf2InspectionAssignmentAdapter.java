@@ -17,6 +17,7 @@ import com.smartdroneinspection.inspections.repository.InspectionRepository;
 import com.smartdroneinspection.inspections.spi.InspectionItemRequirement;
 import com.smartdroneinspection.inspections.spi.Mf2InspectionAssignment;
 import com.smartdroneinspection.inspections.spi.Mf2InspectionAssignment.AssignmentAcceptance;
+import com.smartdroneinspection.shared.DemoClock;
 import com.smartdroneinspection.shared.auth.Roles;
 import com.smartdroneinspection.shared.exception.BusinessException;
 import com.smartdroneinspection.users.UserAccess;
@@ -384,7 +385,7 @@ public class Mf2InspectionAssignmentAdapter implements Mf2InspectionAssignment {
             saved.getOwnerCustomerId(),
             saved.getInspectorId(),
             reason,
-            Instant.now()));
+            DemoClock.now()));
   }
 
   @Override
@@ -421,7 +422,7 @@ public class Mf2InspectionAssignmentAdapter implements Mf2InspectionAssignment {
     if (notifyRevokedInspector) {
       events.publishEvent(
           new InspectionAssignmentRevokedEvent(
-              saved.getId(), previousInspectorId, null, Instant.now()));
+              saved.getId(), previousInspectorId, null, DemoClock.now()));
     }
   }
 

@@ -1,5 +1,6 @@
 package com.smartdroneinspection.contracts.domain;
 
+import com.smartdroneinspection.shared.DemoClock;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Enumerated;
@@ -50,7 +51,7 @@ public class ServiceRefund {
   private UUID initiatedByUserId;
 
   @Column(name = "initiated_at", nullable = false, updatable = false)
-  private Instant initiatedAt = Instant.now();
+  private Instant initiatedAt = DemoClock.now();
 
   @Column(name = "completed_by_user_id")
   private UUID completedByUserId;
@@ -114,7 +115,7 @@ public class ServiceRefund {
         platformAbsorbedPlanAmount.setScale(2, java.math.RoundingMode.HALF_UP);
     this.status = RefundStatus.INITIATED;
     this.initiatedByUserId = actorId;
-    this.initiatedAt = Instant.now();
+    this.initiatedAt = DemoClock.now();
   }
 
   public void completeExternalTransfer(
@@ -145,7 +146,7 @@ public class ServiceRefund {
     }
     this.reference = externalReference.trim();
     this.completedByUserId = actorId;
-    this.completedAt = Instant.now();
+    this.completedAt = DemoClock.now();
     this.status = RefundStatus.COMPLETED;
   }
 
@@ -157,7 +158,7 @@ public class ServiceRefund {
       throw new IllegalArgumentException("Refund cancellation actor and reason are required");
     }
     this.cancelledByUserId = actorId;
-    this.cancelledAt = Instant.now();
+    this.cancelledAt = DemoClock.now();
     this.cancellationReason = cancellationReason.trim();
     this.status = RefundStatus.CANCELLED;
   }
@@ -219,7 +220,7 @@ public class ServiceRefund {
     this.allocationReconciledByUserId = managerId;
     this.allocationReconciliationReference = reference.trim();
     this.allocationReconciliationNote = note.trim();
-    this.allocationReconciledAt = Instant.now();
+    this.allocationReconciledAt = DemoClock.now();
   }
 
   boolean isAllocationMissing() {

@@ -1,6 +1,7 @@
 package com.smartdroneinspection.inspections.domain;
 
 import com.smartdroneinspection.inspections.domain.enums.DefectResolutionStatus;
+import com.smartdroneinspection.shared.DemoClock;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -64,7 +65,7 @@ public class ReinspectionDefectVerification {
     this.reinspectionId = Objects.requireNonNull(reinspectionId, "reinspectionId is required");
     this.sourceFindingId = Objects.requireNonNull(sourceFindingId, "sourceFindingId is required");
     this.resolutionStatus = DefectResolutionStatus.UNRESOLVED;
-    this.createdAt = Instant.now();
+    this.createdAt = DemoClock.now();
     this.updatedAt = this.createdAt;
   }
 
@@ -85,7 +86,7 @@ public class ReinspectionDefectVerification {
     this.resolutionStatus = Objects.requireNonNull(status, "resolutionStatus is required");
     this.newEvidenceId = newEvidenceId;
     this.inspectorNotes = inspectorNotes;
-    Instant now = Instant.now();
+    Instant now = DemoClock.now();
     if (status == DefectResolutionStatus.RESOLVED && validityDuration != null) {
       this.verifiedAt = now;
       this.validUntil = now.plus(validityDuration);

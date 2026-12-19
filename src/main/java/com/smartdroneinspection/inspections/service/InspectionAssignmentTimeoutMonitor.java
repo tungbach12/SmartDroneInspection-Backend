@@ -3,6 +3,8 @@ package com.smartdroneinspection.inspections.service;
 import com.smartdroneinspection.inspections.domain.Inspection;
 import com.smartdroneinspection.inspections.events.InspectionAssignmentTimedOutEvent;
 import com.smartdroneinspection.inspections.repository.InspectionRepository;
+import com.smartdroneinspection.shared.DemoClock;
+import com.smartdroneinspection.shared.DemoClockUpdatedEvent;
 import com.smartdroneinspection.shared.api.InspectionContractSyncPort;
 import com.smartdroneinspection.shared.api.PlatformOperationsPolicyPort;
 import java.time.Duration;
@@ -12,6 +14,7 @@ import java.util.Optional;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.context.event.EventListener;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -43,7 +46,16 @@ public class InspectionAssignmentTimeoutMonitor {
   @Scheduled(fixedDelayString = "${app.inspections.assignment-timeout-interval-ms:60000}")
   @Transactional
   public void expireUnacceptedAssignments() {
-    expireUnacceptedAssignments(Instant.now());
+    expireUnacceptedAssignments(DemoClock.now());
+  }
+
+  @EventListener
+  @Transactional
+  public void onDemoClockUpdated(DemoClockUpdatedEvent event) {
+    if (event == null || event.effectiveNow() == null) {
+      return;
+    }
+    expireUnacceptedAssignments(event.effectiveNow());
   }
 
   @Transactional

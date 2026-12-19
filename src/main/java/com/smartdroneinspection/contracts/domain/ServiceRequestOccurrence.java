@@ -1,6 +1,7 @@
 package com.smartdroneinspection.contracts.domain;
 
 import com.smartdroneinspection.contracts.repository.InspectorReceivableRepository;
+import com.smartdroneinspection.shared.DemoClock;
 import jakarta.persistence.CascadeType;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -84,10 +85,10 @@ public class ServiceRequestOccurrence {
   private InspectorPayout payout;
 
   @Column(name = "created_at", nullable = false, updatable = false)
-  private Instant createdAt = Instant.now();
+  private Instant createdAt = DemoClock.now();
 
   @Column(name = "updated_at", nullable = false)
-  private Instant updatedAt = Instant.now();
+  private Instant updatedAt = DemoClock.now();
 
   @Version
   @Column(name = "row_version", nullable = false)
@@ -115,7 +116,7 @@ public class ServiceRequestOccurrence {
 
   public void snapshotFinance(BigDecimal totalPrice, BigDecimal commissionRate) {
     invoice.snapshotFinance(totalPrice, commissionRate);
-    this.updatedAt = Instant.now();
+    this.updatedAt = DemoClock.now();
   }
 
   public UUID getAssetId() {
@@ -199,8 +200,8 @@ public class ServiceRequestOccurrence {
     if (defaultDeposit != null && defaultDeposit.signum() > 0) {
       this.depositAllocatedAmount = defaultDeposit.setScale(2, java.math.RoundingMode.HALF_UP);
     }
-    this.legacyDepositPaidAt = paidAt != null ? paidAt : Instant.now();
-    this.updatedAt = Instant.now();
+    this.legacyDepositPaidAt = paidAt != null ? paidAt : DemoClock.now();
+    this.updatedAt = DemoClock.now();
   }
 
   public void snapshotFinance(
@@ -215,7 +216,7 @@ public class ServiceRequestOccurrence {
   public void acceptReport() {
     invoice.acceptReport();
     payment.paymentDue();
-    updatedAt = Instant.now();
+    updatedAt = DemoClock.now();
   }
 
   public void acceptReport(UUID versionId, UUID customerUserId) {
@@ -231,7 +232,7 @@ public class ServiceRequestOccurrence {
       throw new IllegalStateException("Report must be accepted before starting payment deadline");
     }
     payment.startPaymentDueWindow(acceptedAt, dueWindow);
-    updatedAt = Instant.now();
+    updatedAt = DemoClock.now();
   }
 
   public void markPayoutEligible() {
@@ -239,7 +240,7 @@ public class ServiceRequestOccurrence {
       return;
     }
     payout.markEligible();
-    updatedAt = Instant.now();
+    updatedAt = DemoClock.now();
   }
 
   public void confirmPayment(String reference, BigDecimal amount, UUID managerUserId) {
@@ -254,7 +255,7 @@ public class ServiceRequestOccurrence {
 
   public void assignSepayOrder(long orderCode) {
     payment.assignSepayOrder(orderCode);
-    updatedAt = Instant.now();
+    updatedAt = DemoClock.now();
   }
 
   public void assignSepayOrder(long orderCode, String paymentLinkId) {
@@ -263,7 +264,7 @@ public class ServiceRequestOccurrence {
 
   public void assignVnPayOrder(long orderCode) {
     payment.assignVnPayOrder(orderCode);
-    updatedAt = Instant.now();
+    updatedAt = DemoClock.now();
   }
 
   public void confirmOnlinePayment(String reference, BigDecimal amount, String method) {
@@ -332,7 +333,7 @@ public class ServiceRequestOccurrence {
       throw new IllegalStateException(
           "A paid Inspector payout must retain its recipient before a refund");
     }
-    updatedAt = Instant.now();
+    updatedAt = DemoClock.now();
     return refund;
   }
 
@@ -405,13 +406,13 @@ public class ServiceRequestOccurrence {
               managerId));
     }
     releaseRefundHoldIfResolved();
-    updatedAt = Instant.now();
+    updatedAt = DemoClock.now();
   }
 
   public void cancelRefund(UUID refundId, String reason, UUID managerId) {
     payment.cancelRefund(findRefund(refundId), reason, managerId);
     releaseRefundHoldIfResolved();
-    updatedAt = Instant.now();
+    updatedAt = DemoClock.now();
   }
 
   private ServiceRefund findRefund(UUID refundId) {
@@ -512,7 +513,7 @@ public class ServiceRequestOccurrence {
               refund.getId(), this, inspectorId, receivableAmount, reference, note, managerId));
     }
     releaseRefundHoldIfResolved();
-    updatedAt = Instant.now();
+    updatedAt = DemoClock.now();
   }
 
   public void recordReceivableRecovery(
@@ -626,7 +627,7 @@ public class ServiceRequestOccurrence {
 
   public void clearUnpaidPaymentOrder(long orderCode, String method) {
     payment.clearUnpaidGatewayOrder(orderCode, method);
-    updatedAt = Instant.now();
+    updatedAt = DemoClock.now();
   }
 
   public boolean isGatewayOrderExpired(Instant now, java.time.Duration lifetime) {
@@ -650,13 +651,13 @@ public class ServiceRequestOccurrence {
   /** Marks the overdue reminder as sent so the job does not notify the same occurrence twice. */
   public void markOverdueNotified(Instant notifiedAt) {
     payment.markOverdueNotified(notifiedAt);
-    updatedAt = Instant.now();
+    updatedAt = DemoClock.now();
   }
 
   /** Clears the payment deadline (e.g. after the unpaid gateway order is cancelled). */
   public void clearPaymentDeadline() {
     payment.clearPaymentDeadline();
-    updatedAt = Instant.now();
+    updatedAt = DemoClock.now();
   }
 
   public Instant getPaymentDueAt() {
@@ -695,7 +696,7 @@ public class ServiceRequestOccurrence {
       throw new IllegalStateException(
           "Advance requires an accepted, unpaid report with an assigned Inspector");
     }
-    if (!isPaymentOverdue(Instant.now())) {
+    if (!isPaymentOverdue(DemoClock.now())) {
       throw new IllegalStateException(
           "Customer payment must be overdue before recording an Inspector advance");
     }
@@ -753,7 +754,7 @@ public class ServiceRequestOccurrence {
 
   public void assignSepayPayoutOrder(long payoutOrderCode) {
     payout.assignPayoutOrderCode(payoutOrderCode);
-    updatedAt = Instant.now();
+    updatedAt = DemoClock.now();
   }
 
   public void confirmSepayPayout(
@@ -809,7 +810,7 @@ public class ServiceRequestOccurrence {
     this.lastTimeoutCancelledAt = null;
     this.lastTimeoutInspectorId = null;
     this.status = OccurrenceStatus.ASSIGNED;
-    this.updatedAt = Instant.now();
+    this.updatedAt = DemoClock.now();
   }
 
   public boolean revertTimeoutToPendingAssignment(UUID timedOutInspectorId, Instant timedOutAt) {
@@ -819,7 +820,7 @@ public class ServiceRequestOccurrence {
         || getReportAcceptedAt() != null) {
       return false;
     }
-    this.lastTimeoutCancelledAt = timedOutAt != null ? timedOutAt : Instant.now();
+    this.lastTimeoutCancelledAt = timedOutAt != null ? timedOutAt : DemoClock.now();
     this.lastTimeoutInspectorId =
         timedOutInspectorId != null ? timedOutInspectorId : this.inspectorId;
     this.inspectorId = null;
@@ -846,7 +847,7 @@ public class ServiceRequestOccurrence {
     this.lastTimeoutCancelledAt = null;
     this.lastTimeoutInspectorId = null;
     this.status = OccurrenceStatus.PENDING_ASSIGNMENT;
-    this.updatedAt = Instant.now();
+    this.updatedAt = DemoClock.now();
   }
 
   public UUID getId() {
@@ -870,7 +871,7 @@ public class ServiceRequestOccurrence {
     }
     plannedStartAt = start;
     plannedEndAt = end;
-    updatedAt = Instant.now();
+    updatedAt = DemoClock.now();
   }
 
   public void syncRescheduleFromInspection(Instant start, Instant end) {
@@ -882,7 +883,7 @@ public class ServiceRequestOccurrence {
     }
     this.plannedStartAt = start;
     this.plannedEndAt = end;
-    this.updatedAt = Instant.now();
+    this.updatedAt = DemoClock.now();
   }
 
   public void syncReassignFromInspection(UUID newInspectorId, UUID newDroneId) {
@@ -902,7 +903,7 @@ public class ServiceRequestOccurrence {
       this.droneId = newDroneId;
     }
     this.payout.assignInspector(newInspectorId);
-    this.updatedAt = Instant.now();
+    this.updatedAt = DemoClock.now();
   }
 
   public void syncCancelFromInspection() {
@@ -914,7 +915,7 @@ public class ServiceRequestOccurrence {
           "Cannot cancel an occurrence whose report was accepted or payment was settled");
     }
     this.status = OccurrenceStatus.CANCELLED;
-    this.updatedAt = Instant.now();
+    this.updatedAt = DemoClock.now();
   }
 
   public Instant getPlannedStartAt() {
@@ -971,7 +972,7 @@ public class ServiceRequestOccurrence {
     }
     this.depositAllocatedAmount =
         amount != null ? amount.setScale(2, java.math.RoundingMode.HALF_UP) : null;
-    this.updatedAt = Instant.now();
+    this.updatedAt = DemoClock.now();
   }
 
   public BigDecimal getCommissionRate() {

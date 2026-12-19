@@ -17,6 +17,7 @@ import com.smartdroneinspection.inspections.repository.FindingRepository;
 import com.smartdroneinspection.inspections.repository.InspectionReportRepository;
 import com.smartdroneinspection.inspections.repository.InspectionRepository;
 import com.smartdroneinspection.inspections.repository.ReinspectionDefectVerificationRepository;
+import com.smartdroneinspection.shared.DemoClock;
 import com.smartdroneinspection.shared.auth.Roles;
 import com.smartdroneinspection.shared.exception.BusinessException;
 import com.smartdroneinspection.users.UserAccess;
@@ -268,7 +269,7 @@ public class ReinspectionVerificationService {
   public void requireNoExpiredResolutions(UUID reinspectionId) {
     long expired =
         verifications.findByReinspectionIdOrderByCreatedAtAsc(reinspectionId).stream()
-            .filter(item -> item.isResolutionExpired(java.time.Instant.now()))
+            .filter(item -> item.isResolutionExpired(DemoClock.now()))
             .count();
     if (expired > 0) {
       throw new BusinessException(

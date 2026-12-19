@@ -1,6 +1,7 @@
 package com.smartdroneinspection.contracts.domain;
 
 import com.smartdroneinspection.contracts.domain.ServiceRequestOccurrence.OccurrencePayoutStatus;
+import com.smartdroneinspection.shared.DemoClock;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -70,10 +71,10 @@ public class InspectorPayout {
   private Long payoutOrderCode;
 
   @Column(name = "created_at", nullable = false, updatable = false)
-  private Instant createdAt = Instant.now();
+  private Instant createdAt = DemoClock.now();
 
   @Column(name = "updated_at", nullable = false)
-  private Instant updatedAt = Instant.now();
+  private Instant updatedAt = DemoClock.now();
 
   @Version
   @Column(name = "row_version", nullable = false)
@@ -87,13 +88,13 @@ public class InspectorPayout {
 
   void assignInspector(UUID inspectorId) {
     this.inspectorId = inspectorId;
-    updatedAt = Instant.now();
+    updatedAt = DemoClock.now();
   }
 
   void markEligible() {
     if (payoutStatus == OccurrencePayoutStatus.PENDING) {
       payoutStatus = OccurrencePayoutStatus.ELIGIBLE;
-      updatedAt = Instant.now();
+      updatedAt = DemoClock.now();
     }
   }
 
@@ -103,7 +104,7 @@ public class InspectorPayout {
     if (payoutStatus == OccurrencePayoutStatus.PENDING) {
       payoutStatus = OccurrencePayoutStatus.ELIGIBLE;
     }
-    updatedAt = Instant.now();
+    updatedAt = DemoClock.now();
   }
 
   void holdForRefund() {
@@ -114,7 +115,7 @@ public class InspectorPayout {
     if (payoutStatus == OccurrencePayoutStatus.ELIGIBLE) {
       payoutStatus = OccurrencePayoutStatus.PENDING;
     }
-    updatedAt = Instant.now();
+    updatedAt = DemoClock.now();
   }
 
   void recordAdvance(
@@ -142,7 +143,7 @@ public class InspectorPayout {
     advanceReference = reference.trim();
     advanceReason = reason.trim();
     advanceRecordedByUserId = managerId;
-    advanceRecordedAt = Instant.now();
+    advanceRecordedAt = DemoClock.now();
     recordPayout(advanceReference, managerId, available);
   }
 
@@ -184,7 +185,7 @@ public class InspectorPayout {
     finalPayoutAmount = originalNetAmount;
     payoutReference = reference.trim();
     payoutRecordedByUserId = managerId;
-    payoutRecordedAt = Instant.now();
+    payoutRecordedAt = DemoClock.now();
     updatedAt = payoutRecordedAt;
   }
 
@@ -193,7 +194,7 @@ public class InspectorPayout {
       throw new IllegalArgumentException("Payout order code must be positive");
     }
     this.payoutOrderCode = orderCode;
-    updatedAt = Instant.now();
+    updatedAt = DemoClock.now();
   }
 
   void confirmSepayWebhookPayout(
@@ -212,7 +213,7 @@ public class InspectorPayout {
     finalPayoutAmount = originalNetAmount;
     payoutReference = reference.trim();
     payoutRecordedByUserId = attributedManagerId;
-    payoutRecordedAt = Instant.now();
+    payoutRecordedAt = DemoClock.now();
     updatedAt = payoutRecordedAt;
   }
 

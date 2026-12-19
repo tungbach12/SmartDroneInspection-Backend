@@ -12,6 +12,7 @@ import com.smartdroneinspection.contracts.domain.ServiceRequestOccurrence;
 import com.smartdroneinspection.contracts.events.PaymentOverdueEvent;
 import com.smartdroneinspection.contracts.repository.ServiceRequestOccurrenceRepository;
 import com.smartdroneinspection.contracts.repository.ServiceRequestRepository;
+import com.smartdroneinspection.shared.DemoClockUpdatedEvent;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -69,6 +70,35 @@ class PaymentDueExpiryServiceTest {
 
     assertThat(service.runOnce(now)).isEqualTo(new PaymentDueExpiryService.Summary(0, 0));
     verify(events, never()).publishEvent(any());
+  }
+
+  @Test
+  void demoClockUpdateImmediatelyEmitsOverdueNotificationWhenEnabled() {
+    ServiceRequestOccurrenceRepository occurrences = mock(ServiceRequestOccurrenceRepository.class);
+    ServiceRequestRepository requests = mock(ServiceRequestRepository.class);
+    ApplicationEventPublisher events = mock(ApplicationEventPublisher.class);
+    UUID ownerId = UUID.randomUUID();
+    UUID requestId = UUID.randomUUID();
+    ServiceRequestOccurrence occurrence = occurrence(requestId);
+    Instant shiftedNow = occurrence.getPaymentDueAt().plus(Duration.ofDays(2));
+    ServiceRequest request = mock(ServiceRequest.class);
+    when(occurrences.findOverduePayments(shiftedNow)).thenReturn(List.of(occurrence));
+    when(requests.findById(requestId)).thenReturn(Optional.of(request));
+    when(request.getOwnerCustomerId()).thenReturn(ownerId);
+
+    PaymentDueExpiryService service =
+        new PaymentDueExpiryService(
+            occurrences, requests, new PaymentDueProperties(Duration.ofDays(7), true), events);
+    service.onDemoClockUpdated(new DemoClockUpdatedEvent(shiftedNow));
+
+    assertThat(occurrence.getPaymentOverdueNotifiedAt()).isEqualTo(shiftedNow);
+    verify(events).publishEvent(any(PaymentOverdueEvent.class));
+
+    PaymentDueExpiryService disabled =
+        new PaymentDueExpiryService(
+            occurrences, requests, new PaymentDueProperties(Duration.ofDays(7), false), events);
+    disabled.onDemoClockUpdated(new DemoClockUpdatedEvent(shiftedNow));
+    verify(occurrences).findOverduePayments(shiftedNow);
   }
 
   private static ServiceRequestOccurrence occurrence(UUID requestId) {

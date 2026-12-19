@@ -21,6 +21,7 @@ import com.smartdroneinspection.inspections.repository.InspectionRepository;
 import com.smartdroneinspection.inspections.repository.InspectorRatingRepository;
 import com.smartdroneinspection.inspections.repository.InspectorReliabilityEventRepository;
 import com.smartdroneinspection.inspections.repository.RatingCriterionConfigRepository;
+import com.smartdroneinspection.shared.DemoClock;
 import com.smartdroneinspection.shared.auth.Roles;
 import com.smartdroneinspection.shared.exception.BusinessException;
 import com.smartdroneinspection.users.UserAccess;
@@ -61,7 +62,7 @@ public class InspectionRatingService {
       AssetRepository assets,
       UserAccess userAccess,
       ApplicationEventPublisher eventPublisher) {
-    this(ratings, inspections, assets, userAccess, eventPublisher, Clock.systemUTC(), null, null);
+    this(ratings, inspections, assets, userAccess, eventPublisher, null, null, null);
   }
 
   public InspectionRatingService(
@@ -89,7 +90,7 @@ public class InspectionRatingService {
         assets,
         userAccess,
         eventPublisher,
-        Clock.systemUTC(),
+        null,
         criteriaConfigs,
         reliabilityEvents);
   }
@@ -108,9 +109,13 @@ public class InspectionRatingService {
     this.assets = assets;
     this.userAccess = userAccess;
     this.eventPublisher = eventPublisher;
-    this.clock = clock != null ? clock : Clock.systemUTC();
+    this.clock = clock;
     this.criteriaConfigs = criteriaConfigs;
     this.reliabilityEvents = reliabilityEvents;
+  }
+
+  private Instant now() {
+    return clock != null ? Instant.now(clock) : DemoClock.now();
   }
 
   @Transactional
@@ -137,7 +142,7 @@ public class InspectionRatingService {
           "This inspection has no assigned inspector to rate.");
     }
 
-    Instant now = Instant.now(clock);
+    Instant now = now();
     InspectorRating existing =
         ratings.findByInspectionIdAndRaterRole(inspectionId, raterRole).orElse(null);
     List<String> expectedKeys =
@@ -230,7 +235,7 @@ public class InspectionRatingService {
     List<InspectorRating> content = page.getContent();
     Map<UUID, UserAccess.ActiveUser> usersCache = new HashMap<>();
     Map<UUID, AssetMeta> assetMetas = resolveAssetMeta(content);
-    Instant now = Instant.now(clock);
+    Instant now = now();
     List<InspectorRatingResponse> items =
         content.stream()
             .map(
@@ -262,7 +267,7 @@ public class InspectionRatingService {
 
   private InspectionRatingBundleResponse buildInspectionBundle(
       UserAccess.ActiveUser actor, Inspection inspection) {
-    Instant now = Instant.now(clock);
+    Instant now = now();
     UUID inspectorId = inspection.getInspectorId();
     Map<UUID, UserAccess.ActiveUser> usersCache = new HashMap<>();
     UserAccess.ActiveUser inspectorUser =

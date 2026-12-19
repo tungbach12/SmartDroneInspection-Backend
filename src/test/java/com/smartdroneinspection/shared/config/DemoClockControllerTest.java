@@ -2,8 +2,12 @@ package com.smartdroneinspection.shared.config;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 
 import com.smartdroneinspection.shared.DemoClock;
+import com.smartdroneinspection.shared.DemoClockUpdatedEvent;
 import com.smartdroneinspection.shared.config.DemoClockController.UpdateGlobalDemoClockRequest;
 import com.smartdroneinspection.shared.exception.BusinessException;
 import java.time.Duration;
@@ -11,6 +15,7 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 
 class DemoClockControllerTest {
@@ -92,5 +97,17 @@ class DemoClockControllerTest {
         .isInstanceOf(BusinessException.class)
         .satisfies(
             ex -> assertThat(((BusinessException) ex).code()).isEqualTo("DEMO_CLOCK_DISABLED"));
+  }
+
+  @Test
+  void publishesDemoClockUpdatedEventOnUpdateAndReset() {
+    ApplicationEventPublisher events = mock(ApplicationEventPublisher.class);
+    DemoClockController controller = new DemoClockController(true, events);
+    Instant target = Instant.now().plus(10, ChronoUnit.DAYS);
+
+    controller.updateGlobal(null, new UpdateGlobalDemoClockRequest(null, target));
+    controller.resetGlobal(null);
+
+    verify(events, org.mockito.Mockito.times(2)).publishEvent(any(DemoClockUpdatedEvent.class));
   }
 }

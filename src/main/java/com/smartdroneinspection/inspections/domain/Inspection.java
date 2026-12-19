@@ -3,6 +3,7 @@ package com.smartdroneinspection.inspections.domain;
 import com.smartdroneinspection.inspections.domain.enums.AssignmentStatus;
 import com.smartdroneinspection.inspections.domain.enums.FlightPermitVerificationStatus;
 import com.smartdroneinspection.inspections.domain.enums.InspectionStatus;
+import com.smartdroneinspection.shared.DemoClock;
 import jakarta.persistence.CascadeType;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -150,7 +151,7 @@ public class Inspection {
     this.plannedStartAt = plannedStartAt;
     this.plannedEndAt = plannedEndAt;
     this.status = InspectionStatus.SCHEDULED;
-    this.createdAt = Instant.now();
+    this.createdAt = DemoClock.now();
     this.updatedAt = createdAt;
   }
 
@@ -233,7 +234,7 @@ public class Inspection {
       throw new IllegalArgumentException(
           "Flight permit max altitude must be between 1 and 2000 meters");
     }
-    Instant effectiveUploadedAt = uploadedAt != null ? uploadedAt : Instant.now();
+    Instant effectiveUploadedAt = uploadedAt != null ? uploadedAt : DemoClock.now();
     if (this.flightPermit == null) {
       this.flightPermit = new InspectionFlightPermit(this);
     }
@@ -267,14 +268,14 @@ public class Inspection {
     if (status != InspectionStatus.FIELD_COMPLETED) {
       throw new IllegalStateException("Findings can only be confirmed after field completion");
     }
-    findingsConfirmedAt = Instant.now();
+    findingsConfirmedAt = DemoClock.now();
     updatedAt = findingsConfirmedAt;
   }
 
   /** A pre-submission edit invalidates the reviewed set and returns the inspection to Findings. */
   public void reopenFindings() {
     findingsConfirmedAt = null;
-    updatedAt = Instant.now();
+    updatedAt = DemoClock.now();
   }
 
   public Instant getFindingsConfirmedAt() {
@@ -301,7 +302,7 @@ public class Inspection {
               + status);
     }
     status = InspectionStatus.UNDER_REVIEW;
-    updatedAt = Instant.now();
+    updatedAt = DemoClock.now();
   }
 
   /** Report returned by reviewer to author for revisions. */
@@ -310,7 +311,7 @@ public class Inspection {
       throw new IllegalStateException("Only an inspection under review can be returned to draft");
     }
     status = InspectionStatus.FIELD_COMPLETED;
-    updatedAt = Instant.now();
+    updatedAt = DemoClock.now();
   }
 
   /** MF3-11 publication. Concludes the inspection into COMPLETED state. */
@@ -323,7 +324,7 @@ public class Inspection {
               + status);
     }
     status = InspectionStatus.COMPLETED;
-    updatedAt = Instant.now();
+    updatedAt = DemoClock.now();
   }
 
   /** Concludes the inspection. */
@@ -335,7 +336,7 @@ public class Inspection {
           "Only an under review or field completed inspection can be completed");
     }
     status = InspectionStatus.COMPLETED;
-    updatedAt = Instant.now();
+    updatedAt = DemoClock.now();
   }
 
   private void requireStatus(InspectionStatus expected) {
@@ -355,7 +356,7 @@ public class Inspection {
   /** Phase 1 bridge: records the owning customer user alongside the legacy organization. */
   public void markCustomerOwned(UUID ownerCustomerId) {
     this.ownerCustomerId = ownerCustomerId;
-    this.updatedAt = Instant.now();
+    this.updatedAt = DemoClock.now();
   }
 
   public com.smartdroneinspection.inspections.domain.enums.InspectionType getInspectionType() {
@@ -544,7 +545,7 @@ public class Inspection {
   }
 
   public void markPendingAcceptance() {
-    Instant now = Instant.now();
+    Instant now = DemoClock.now();
     this.assignmentStatus = AssignmentStatus.PENDING_ACCEPTANCE;
     this.assignmentAcceptedAt = null;
     this.assignmentRequestedAt = now;
@@ -566,7 +567,7 @@ public class Inspection {
     if (this.assignmentStatus == AssignmentStatus.ACCEPTED && this.assignmentAcceptedAt != null) {
       return;
     }
-    Instant now = Instant.now();
+    Instant now = DemoClock.now();
     this.assignmentStatus = AssignmentStatus.ACCEPTED;
     this.assignmentAcceptedAt = now;
     this.updatedAt = now;
@@ -586,19 +587,19 @@ public class Inspection {
     this.assignmentStatus = AssignmentStatus.DECLINED;
     this.assignmentAcceptedAt = null;
     this.declineReason = reason.trim();
-    this.declinedAt = Instant.now();
+    this.declinedAt = DemoClock.now();
     this.declinedByInspectorId = Objects.requireNonNull(inspectorId, "Inspector ID is required");
     this.updatedAt = this.declinedAt;
   }
 
   public void markOverdueNotified(Instant at) {
     this.overdueNotifiedAt = Objects.requireNonNull(at, "Timestamp is required");
-    this.updatedAt = Instant.now();
+    this.updatedAt = DemoClock.now();
   }
 
   public void incrementClarificationCount() {
     this.clarificationCount += 1;
-    this.updatedAt = Instant.now();
+    this.updatedAt = DemoClock.now();
   }
 
   public void reassign(UUID newInspectorId, UUID newDroneId) {
@@ -615,7 +616,7 @@ public class Inspection {
     if ((!sameInspector || droneChanged) && isFlightPermitApproved()) {
       requireFlightPermitReupload();
     }
-    Instant now = Instant.now();
+    Instant now = DemoClock.now();
     if (!preserveAccepted) {
       this.assignmentStatus = AssignmentStatus.PENDING_ACCEPTANCE;
       this.assignmentAcceptedAt = null;
@@ -684,12 +685,12 @@ public class Inspection {
     if (this.assignmentStatus == AssignmentStatus.DECLINED) {
       this.assignmentStatus = AssignmentStatus.PENDING_ACCEPTANCE;
       this.assignmentAcceptedAt = null;
-      this.assignmentRequestedAt = Instant.now();
+      this.assignmentRequestedAt = DemoClock.now();
       this.declineReason = null;
       this.declinedAt = null;
       this.declinedByInspectorId = null;
     }
-    this.updatedAt = Instant.now();
+    this.updatedAt = DemoClock.now();
   }
 
   private void requireFlightPermitReupload() {
@@ -745,7 +746,7 @@ public class Inspection {
       throw new IllegalStateException("The inspection is already " + nextStatus);
     }
     this.status = nextStatus;
-    this.updatedAt = Instant.now();
+    this.updatedAt = DemoClock.now();
   }
 
   public List<String> getInspectionItems() {
@@ -766,7 +767,7 @@ public class Inspection {
       }
       this.inspectionItems = new ArrayList<>(cleaned);
     }
-    this.updatedAt = Instant.now();
+    this.updatedAt = DemoClock.now();
   }
 
   public static List<String> resolveInspectionItems(
