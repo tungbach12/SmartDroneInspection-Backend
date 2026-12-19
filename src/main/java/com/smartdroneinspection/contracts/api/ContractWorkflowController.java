@@ -5,6 +5,7 @@ import com.smartdroneinspection.contracts.api.dto.request.AssignOccurrenceReques
 import com.smartdroneinspection.contracts.api.dto.request.AssignServiceRequestManagerRequest;
 import com.smartdroneinspection.contracts.api.dto.request.CancelOccurrenceRefundRequest;
 import com.smartdroneinspection.contracts.api.dto.request.CancelServiceRequestRequest;
+import com.smartdroneinspection.contracts.api.dto.request.CollectionPlanRequest;
 import com.smartdroneinspection.contracts.api.dto.request.CompleteOccurrenceRefundRequest;
 import com.smartdroneinspection.contracts.api.dto.request.ConfirmOccurrencePaymentRequest;
 import com.smartdroneinspection.contracts.api.dto.request.CreateServiceRequest;
@@ -16,6 +17,7 @@ import com.smartdroneinspection.contracts.api.dto.request.RecordInspectorPayoutA
 import com.smartdroneinspection.contracts.api.dto.request.RecordInspectorReceivableRecoveryRequest;
 import com.smartdroneinspection.contracts.api.dto.request.RecordOccurrencePayoutRequest;
 import com.smartdroneinspection.contracts.api.dto.request.UpdateServiceRequestInspectionItemsRequest;
+import com.smartdroneinspection.contracts.api.dto.response.CollectionResponse;
 import com.smartdroneinspection.contracts.api.dto.response.ContractDepositPolicyResponse;
 import com.smartdroneinspection.contracts.api.dto.response.FinanceHistoryPageResponse;
 import com.smartdroneinspection.contracts.api.dto.response.ManagerFinanceHistoryResponse;
@@ -576,6 +578,23 @@ public class ContractWorkflowController {
   public ApiResponse<OccurrenceFinanceResponse> managerFinanceHistoryDetail(
       @AuthenticationPrincipal Jwt jwt, @PathVariable UUID occurrenceId) {
     return ApiResponse.success(workflow.managerFinanceHistoryDetail(actorId(jwt), occurrenceId));
+  }
+
+  @GetMapping("/{requestId}/occurrences/{occurrenceId}/collection")
+  public ApiResponse<CollectionResponse> collection(
+      @AuthenticationPrincipal Jwt jwt,
+      @PathVariable UUID requestId,
+      @PathVariable UUID occurrenceId) {
+    return ApiResponse.success(workflow.collection(actorId(jwt), requestId, occurrenceId, null));
+  }
+
+  @PostMapping("/{requestId}/occurrences/{occurrenceId}/collection")
+  public ApiResponse<CollectionResponse> recordCollectionPlan(
+      @AuthenticationPrincipal Jwt jwt,
+      @PathVariable UUID requestId,
+      @PathVariable UUID occurrenceId,
+      @Valid @RequestBody CollectionPlanRequest input) {
+    return ApiResponse.success(workflow.collection(actorId(jwt), requestId, occurrenceId, input));
   }
 
   @GetMapping("/{requestId}/occurrences/{occurrenceId}/finance")

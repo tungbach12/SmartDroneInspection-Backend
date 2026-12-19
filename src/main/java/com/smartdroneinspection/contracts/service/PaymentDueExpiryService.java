@@ -1,13 +1,19 @@
 package com.smartdroneinspection.contracts.service;
 
-import com.smartdroneinspection.contracts.domain.ServiceRequest;
 import com.smartdroneinspection.contracts.domain.ServiceRequestOccurrence;
+import com.smartdroneinspection.contracts.domain.ServiceRequestOccurrence.OccurrencePayoutStatus;
+import com.smartdroneinspection.contracts.domain.ServiceRequestOccurrence.OccurrenceStatus;
 import com.smartdroneinspection.contracts.events.PaymentOverdueEvent;
+import com.smartdroneinspection.contracts.events.PaymentOverdueEvent.AdvanceStatus;
 import com.smartdroneinspection.contracts.repository.ServiceRequestOccurrenceRepository;
 import com.smartdroneinspection.contracts.repository.ServiceRequestRepository;
 import com.smartdroneinspection.shared.DemoClock;
 import com.smartdroneinspection.shared.DemoClockUpdatedEvent;
+import com.smartdroneinspection.users.UserAccess;
 import java.time.Instant;
+import java.time.LocalTime;
+import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.UUID;
 import org.slf4j.Logger;
@@ -17,110 +23,127 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.event.EventListener;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
-/**
- * Detects occurrences whose customer payment deadline has passed and raises overdue reminders.
- *
- * <p>Per the business decision for this release, an overdue occurrence is warned to the customer
- * and platform managers but is never automatically revoked or blocked: payment terms are
- * contractual, so the platform only nudges rather than gating access. Each occurrence is notified
- * once per overdue window; the notification listener records deduplicated in-app notifications and
- * the {@code payment_overdue_notified_at} stamp prevents a second reminder on the next daily run.
- */
 @Service
 @EnableConfigurationProperties(PaymentDueProperties.class)
 public class PaymentDueExpiryService {
-
   private static final Logger log = LoggerFactory.getLogger(PaymentDueExpiryService.class);
-
+  static final ZoneId VN = ZoneId.of("Asia/Ho_Chi_Minh");
+  private static final List<Integer> DAYS = List.of(1, 3, 7, 15, 30);
   private final ServiceRequestOccurrenceRepository occurrences;
   private final ServiceRequestRepository requests;
   private final PaymentDueProperties properties;
-  private final ApplicationEventPublisher eventPublisher;
+  private final ApplicationEventPublisher events;
+  private final TransactionTemplate transactions;
+  private final UserAccess users;
 
   public PaymentDueExpiryService(
       ServiceRequestOccurrenceRepository occurrences,
       ServiceRequestRepository requests,
       PaymentDueProperties properties,
-      ApplicationEventPublisher eventPublisher) {
+      ApplicationEventPublisher events,
+      TransactionTemplate transactions,
+      UserAccess users) {
     this.occurrences = occurrences;
     this.requests = requests;
     this.properties = properties;
-    this.eventPublisher = eventPublisher;
+    this.events = events;
+    this.transactions = transactions;
+    this.users = users;
   }
 
-  /** Outcome of one scan, exposed for logging and assertions in tests. */
   public record Summary(int overdueNotified, int skipped) {}
 
   @Scheduled(cron = "${app.payment-due.expiry-cron:0 15 8 * * *}", zone = "Asia/Ho_Chi_Minh")
-  @Transactional
   public void scanOverduePayments() {
-    if (!properties.enabled()) {
-      log.debug("Payment overdue scan is disabled; skipping");
-      return;
-    }
-    Summary summary = runOnce(DemoClock.now());
-    if (summary.overdueNotified() > 0) {
-      log.info(
-          "Payment overdue scan finished: overdueNotified={}, skipped={}",
-          summary.overdueNotified(),
-          summary.skipped());
-    }
+    runOnce(DemoClock.now());
   }
 
   @EventListener
-  @Transactional
   public void onDemoClockUpdated(DemoClockUpdatedEvent event) {
-    if (!properties.enabled() || event == null || event.effectiveNow() == null) {
-      return;
-    }
-    Summary summary = runOnce(event.effectiveNow());
-    if (summary.overdueNotified() > 0) {
-      log.info(
-          "Payment overdue scan triggered by DemoClock update: overdueNotified={}, skipped={}",
-          summary.overdueNotified(),
-          summary.skipped());
-    }
+    runOnce(event.effectiveNow());
   }
 
-  /**
-   * Marks every overdue occurrence as notified and emits an event so the notifications module can
-   * record the reminder. Returns the number of occurrences newly flagged.
-   */
-  @Transactional
   public Summary runOnce(Instant now) {
-    List<ServiceRequestOccurrence> overdue = occurrences.findOverduePayments(now);
-    int notified = 0;
-    int skipped = 0;
-    for (ServiceRequestOccurrence occurrence : overdue) {
-      var balance = occurrence.getRemainingBalanceDue();
-      if (!occurrence.needsOverdueNotification(now)
-          || occurrence.getStatus() == ServiceRequestOccurrence.OccurrenceStatus.CANCELLED
-          || balance == null
-          || balance.signum() <= 0) {
-        skipped++;
-        continue;
+    if (!properties.enabled()
+        || now == null
+        || now.atZone(VN).toLocalTime().isBefore(LocalTime.of(8, 15))) return new Summary(0, 0);
+    var today = now.atZone(VN).toLocalDate();
+    int notified = 0, skipped = 0;
+    for (int days : DAYS) {
+      var due = today.minusDays(days);
+      for (UUID id :
+          occurrences.findPaymentReminderIds(
+              due.atStartOfDay(VN).toInstant(), due.plusDays(1).atStartOfDay(VN).toInstant())) {
+        try {
+          if (Boolean.TRUE.equals(transactions.execute(tx -> dispatch(id, now, days)))) notified++;
+          else skipped++;
+        } catch (RuntimeException ex) {
+          skipped++;
+          log.error("Overdue notification failed for occurrence {}", id, ex);
+        }
       }
-      UUID ownerCustomerId =
-          occurrence.getRequestId() != null
-              ? requests
-                  .findById(occurrence.getRequestId())
-                  .map(ServiceRequest::getOwnerCustomerId)
-                  .orElse(null)
-              : null;
-      occurrence.markOverdueNotified(now);
-      occurrences.saveAndFlush(occurrence);
-      eventPublisher.publishEvent(
-          new PaymentOverdueEvent(
-              occurrence.getId(),
-              occurrence.getRequestId(),
-              occurrence.getInspectionId(),
-              ownerCustomerId,
-              occurrence.getPaymentDueAt(),
-              now));
-      notified++;
     }
     return new Summary(notified, skipped);
+  }
+
+  static boolean hasOverdueBalance(ServiceRequestOccurrence o, Instant now) {
+    return o.getStatus() != OccurrenceStatus.CANCELLED
+        && o.getPaymentDueAt() != null
+        && o.isPaymentOverdue(now)
+        && o.getRemainingBalanceDue() != null
+        && o.getRemainingBalanceDue().signum() > 0;
+  }
+
+  static int daysOverdue(ServiceRequestOccurrence o, Instant now) {
+    if (!hasOverdueBalance(o, now)) return 0;
+    return (int)
+        ChronoUnit.DAYS.between(
+            o.getPaymentDueAt().atZone(VN).toLocalDate(), now.atZone(VN).toLocalDate());
+  }
+
+  static AdvanceStatus advanceStatus(ServiceRequestOccurrence o, Instant now, UserAccess users) {
+    if (o.getPayoutStatus() == null
+        || o.getPayoutStatus() == OccurrencePayoutStatus.PAID
+        || o.getInspectorId() == null
+        || o.getInspectorPayoutTransferDue() == null
+        || o.getInspectorPayoutTransferDue().signum() <= 0) return AdvanceStatus.NONE;
+    if (o.isPayoutHeldForRefund()) return AdvanceStatus.HELD;
+    if (!o.isOverduePayoutAdvanceEligible(now)
+        || (o.getCurrency() != null && !"VND".equalsIgnoreCase(o.getCurrency())))
+      return AdvanceStatus.CONFLICT;
+    if (users
+        .findInspectorPayoutBankDetails(o.getInspectorId())
+        .filter(UserAccess.PayoutBankDetails::isComplete)
+        .isEmpty()) return AdvanceStatus.MISSING_BANK;
+    return o.getPayoutOrderCode() != null ? AdvanceStatus.PENDING : AdvanceStatus.READY;
+  }
+
+  private boolean dispatch(UUID id, Instant now, int days) {
+    var o = occurrences.findWithLockById(id).orElse(null);
+    if (o == null || daysOverdue(o, now) != days) return false;
+    var last = o.getPaymentOverdueNotifiedAt();
+    if (last != null && last.atZone(VN).toLocalDate().equals(now.atZone(VN).toLocalDate()))
+      return false;
+    var request = requests.findById(o.getRequestId()).orElseThrow();
+    var status = advanceStatus(o, now, users);
+    events.publishEvent(
+        new PaymentOverdueEvent(
+            id,
+            o.getRequestId(),
+            o.getOccurrenceIndex(),
+            o.getInspectionId(),
+            request.getOwnerCustomerId(),
+            request.getAssignedManagerId(),
+            o.getPaymentDueAt(),
+            o.getRemainingBalanceDue(),
+            days,
+            o.getInspectorId(),
+            status,
+            status == AdvanceStatus.PENDING ? o.getPayoutOrderCode() : null,
+            o.getInspectorPayoutTransferDue()));
+    o.markOverdueNotified(now);
+    return true;
   }
 }

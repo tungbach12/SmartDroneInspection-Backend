@@ -1,16 +1,29 @@
 package com.smartdroneinspection.contracts.events;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.UUID;
 
-/**
- * Emitted when a customer's accepted report has passed its payment deadline without the occurrence
- * being paid. Consumed by the notifications module to warn the customer and platform managers.
- */
 public record PaymentOverdueEvent(
     UUID occurrenceId,
     UUID requestId,
+    int occurrenceIndex,
     UUID inspectionId,
     UUID ownerCustomerId,
+    UUID managerId,
     Instant paymentDueAt,
-    Instant detectedAt) {}
+    BigDecimal balance,
+    int days,
+    UUID inspectorId,
+    AdvanceStatus advanceStatus,
+    Long orderCode,
+    BigDecimal advanceDue) {
+  public enum AdvanceStatus {
+    NONE,
+    HELD,
+    MISSING_BANK,
+    CONFLICT,
+    PENDING,
+    READY
+  }
+}

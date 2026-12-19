@@ -191,6 +191,177 @@ class PaymentDueAndDocumentApiIntegrationTest {
   }
 
   @Test
+  void concurrentScansAndAdvanceConfirmationKeepDebtSeparate() throws Exception {
+    configureFinance();
+    UUID requestId = createRequestWithAcceptedRevisedQuote(11_000_000);
+    UUID id = occurrences.findByRequestIdOrderByOccurrenceIndexAsc(requestId).getFirst().getId();
+    assignAndSeedPublishedReport(requestId, id);
+    acceptReport(requestId, id);
+    var zone = java.time.ZoneId.of("Asia/Ho_Chi_Minh");
+    var due = java.time.LocalDate.now(zone).minusDays(8);
+    jdbcTemplate.update(
+        "update service_payments set payment_due_at=? where occurrence_id=?",
+        java.sql.Timestamp.from(due.atTime(23, 59).atZone(zone).toInstant()),
+        id);
+    var at = due.plusDays(1).atTime(8, 15).atZone(zone).toInstant();
+    try (var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+      var one = pool.submit(() -> paymentDueExpiryService.runOnce(at));
+      var two = pool.submit(() -> paymentDueExpiryService.runOnce(at));
+      assertThat(one.get().overdueNotified() + two.get().overdueNotified()).isEqualTo(1);
+    }
+    var base = "/api/v1/contracts/requests/" + requestId + "/occurrences/" + id;
+    var plan =
+        objectMapper.writeValueAsString(
+            Map.of(
+                "plan",
+                "Check receipt",
+                "owner",
+                "Mai",
+                "nextReview",
+                java.time.LocalDate.now(zone).plusDays(2).toString()));
+    mockMvc
+        .perform(
+            post(base + "/collection")
+                .with(principal(managerUserId, "MANAGER"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(plan))
+        .andExpect(status().isConflict());
+    mockMvc
+        .perform(
+            post(base + "/collection")
+                .with(principal(adminUserId, "ADMIN"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(plan))
+        .andExpect(status().isForbidden());
+    var qr =
+        mockMvc
+            .perform(
+                post(base + "/sepay/create-payout-link").with(principal(managerUserId, "MANAGER")))
+            .andExpect(status().isOk())
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+    long code = objectMapper.readTree(qr).at("/data/orderCode").longValue();
+    mockMvc
+        .perform(get(base + "/collection").with(principal(managerUserId, "MANAGER")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.advanceStatus").value("PENDING"))
+        .andExpect(jsonPath("$.data.orderCode").value("SDIPAY" + code));
+    paymentDueExpiryService.runOnce(at.plus(Duration.ofDays(2)));
+    var payload =
+        Map.of(
+            "id",
+            811707,
+            "accountNumber",
+            "07723264801",
+            "transferType",
+            "out",
+            "transferAmount",
+            9350000,
+            "content",
+            "SDIPAY" + code,
+            "referenceCode",
+            "MF4-ADVANCE-811707");
+    mockMvc
+        .perform(
+            post("/api/v1/webhooks/sepay")
+                .header("Authorization", "Apikey test-sepay-api-key")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(payload)))
+        .andExpect(status().isOk());
+    paymentDueExpiryService.runOnce(at.plus(Duration.ofDays(6)));
+    mockMvc
+        .perform(get(base + "/collection").with(principal(managerUserId, "MANAGER")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.advanceStatus").value("NONE"));
+    var alerts =
+        jdbcTemplate.queryForList(
+            "select body from notifications where event_type='INSPECTOR_ADVANCE_REMINDER' and recipient_user_id=?",
+            String.class,
+            managerUserId);
+    assertThat(alerts).hasSize(2).anyMatch(body -> body.contains("SDIPAY" + code));
+    assertThat(
+            jdbcTemplate.queryForObject(
+                "select count(*) from notifications where event_type='PAYMENT_OVERDUE' and recipient_user_id=?",
+                Integer.class,
+                managerUserId))
+        .isEqualTo(3);
+  }
+
+  @Test
+  void milestonesAreScopedAndPlanSurvivesPayment() throws Exception {
+    configureFinance();
+    UUID requestId = createRequestWithAcceptedRevisedQuote(11_000_000);
+    UUID id = occurrences.findByRequestIdOrderByOccurrenceIndexAsc(requestId).getFirst().getId();
+    assignAndSeedPublishedReport(requestId, id);
+    acceptReport(requestId, id);
+    var zone = java.time.ZoneId.of("Asia/Ho_Chi_Minh");
+    var due = java.time.LocalDate.now(zone).minusDays(31).atTime(23, 59).atZone(zone);
+    jdbcTemplate.update(
+        "update service_payments set payment_due_at=? where occurrence_id=?",
+        java.sql.Timestamp.from(due.toInstant()),
+        id);
+    for (int day : new int[] {1, 2, 3, 7, 15, 30, 31}) {
+      var at = due.plusDays(day).toLocalDate().atTime(8, 15).atZone(zone).toInstant();
+      assertThat(paymentDueExpiryService.runOnce(at.minusSeconds(1)).overdueNotified()).isZero();
+      assertThat(paymentDueExpiryService.runOnce(at).overdueNotified())
+          .isEqualTo(day == 2 || day == 31 ? 0 : 1);
+      assertThat(paymentDueExpiryService.runOnce(at).overdueNotified()).isZero();
+    }
+    String count = "select count(*) from notifications where event_type=? and recipient_user_id=?";
+    assertThat(jdbcTemplate.queryForObject(count, Integer.class, "PAYMENT_OVERDUE", customerUserId))
+        .isEqualTo(2);
+    assertThat(jdbcTemplate.queryForObject(count, Integer.class, "PAYMENT_OVERDUE", managerUserId))
+        .isEqualTo(5);
+    assertThat(jdbcTemplate.queryForObject(count, Integer.class, "PAYMENT_OVERDUE", adminUserId))
+        .isEqualTo(2);
+    assertThat(
+            jdbcTemplate.queryForObject(
+                count, Integer.class, "INSPECTOR_ADVANCE_REMINDER", managerUserId))
+        .isEqualTo(5);
+    assertThat(
+            jdbcTemplate.queryForObject(
+                count, Integer.class, "INSPECTOR_ADVANCE_REMINDER", customerUserId))
+        .isZero();
+    var base = "/api/v1/contracts/requests/" + requestId + "/occurrences/" + id;
+    mockMvc
+        .perform(get(base + "/collection").with(principal(customerUserId, "CUSTOMER")))
+        .andExpect(status().isForbidden());
+    mockMvc
+        .perform(
+            post(base + "/collection")
+                .with(principal(managerUserId, "MANAGER"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        Map.of(
+                            "plan",
+                            "Check receipt",
+                            "owner",
+                            "Mai",
+                            "nextReview",
+                            java.time.LocalDate.now(zone).plusDays(2).toString()))))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.manualReconciliation").value(true))
+        .andExpect(jsonPath("$.data.history[0].plan").value("Check receipt"))
+        .andExpect(jsonPath("$.data.history[1].manual").value(true));
+    mockMvc
+        .perform(
+            post(base + "/confirm-payment")
+                .with(principal(managerUserId, "MANAGER"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        Map.of("paymentReference", "TXN-MILESTONE", "amount", 7700000))))
+        .andExpect(status().isOk());
+    mockMvc
+        .perform(get(base + "/collection").with(principal(adminUserId, "ADMIN")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.daysOverdue").value(0))
+        .andExpect(jsonPath("$.data.history[0].plan").value("Check receipt"));
+  }
+
+  @Test
   void repeatedScansCreateOneCustomerNotificationPerMilestone() throws Exception {
     configureFinance();
     UUID requestId = createRequestWithAcceptedRevisedQuote(11_000_000);
@@ -300,12 +471,18 @@ class PaymentDueAndDocumentApiIntegrationTest {
 
     // Past the deadline the scan raises exactly one event and stamps the occurrence.
     PaymentDueExpiryService.Summary lateScan =
-        paymentDueExpiryService.runOnce(accepted.getPaymentDueAt().plus(Duration.ofHours(1)));
+        paymentDueExpiryService.runOnce(
+            accepted
+                .getPaymentDueAt()
+                .atZone(java.time.ZoneId.of("Asia/Ho_Chi_Minh"))
+                .plusDays(1)
+                .withHour(9)
+                .toInstant());
     assertThat(lateScan.overdueNotified()).isEqualTo(1);
     assertThat(occurrences.findById(occurrenceId).orElseThrow().getPaymentOverdueNotifiedAt())
         .isNotNull();
 
-    // A second scan is a no-op: the occurrence is no longer returned by the overdue query.
+    // No reminder is scheduled on the second overdue day.
     PaymentDueExpiryService.Summary repeatScan =
         paymentDueExpiryService.runOnce(accepted.getPaymentDueAt().plus(Duration.ofDays(2)));
     assertThat(repeatScan.overdueNotified()).isZero();
