@@ -626,9 +626,9 @@ public class InspectionNotificationService {
       log.warn("Skipping report submitted notification: required identifiers missing");
       return;
     }
-    long epoch =
-        submittedAt != null ? submittedAt.getEpochSecond() : Instant.now().getEpochSecond();
-    String deduplicationPrefix = "REPORT_SUBMITTED:" + reportVersionId + ":" + epoch;
+    // Keep sub-second precision for a genuine return and resubmission of the same version.
+    String submission = submittedAt == null ? "unknown" : submittedAt.toString();
+    String deduplicationPrefix = "REPORT_SUBMITTED:" + reportVersionId + ":" + submission;
     String submitterName =
         submittedByUserId != null
             ? userAccess
@@ -671,8 +671,20 @@ public class InspectionNotificationService {
           reviewer.hasRole("ADMIN")
               ? "/admin/inspections/" + inspectionId + "/review"
               : "/manager/inspections/" + inspectionId + "/review";
+      // Older deliveries used whole seconds. A pending event replayed after upgrade
+      // must also respect a notification the reviewer has already received.
+      if (submittedAt != null
+          && notificationRepository.existsByDeduplicationKey(
+              "REPORT_SUBMITTED:"
+                  + reportVersionId
+                  + ":"
+                  + submittedAt.getEpochSecond()
+                  + ":"
+                  + reviewer.id())) {
+        continue;
+      }
       String key = deduplicationPrefix + ":" + reviewer.id();
-      saveWithDeduplication(
+      notificationRepository.insertIfAbsent(
           new Notification(
               reviewer.id(),
               "REPORT_SUBMITTED",
@@ -680,8 +692,7 @@ public class InspectionNotificationService {
               title,
               body,
               targetPath,
-              key),
-          key);
+              key));
     }
   }
 

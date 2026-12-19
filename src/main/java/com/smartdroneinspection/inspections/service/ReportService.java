@@ -478,6 +478,11 @@ public class ReportService {
     requireFreshEvidenceSnapshot(inspectionId, version);
     requireFreshFindingsSnapshot(inspectionId, version);
     requireCurrentFindingsConfirmation(inspection);
+    // A freshly generated report is already submitted and has notified its reviewers.
+    if (version.getStatus() == ReportStatus.SUBMITTED
+        && inspection.getStatus() == InspectionStatus.UNDER_REVIEW) {
+      return toResponse(version, inspection.getInspectorId());
+    }
     try {
       if (version.getStatus() == ReportStatus.RETURNED) {
         version.verifyAsAuthor(actorId, inspection.getInspectorId());

@@ -29,6 +29,23 @@ public interface NotificationRepository
 
   boolean existsByDeduplicationKey(String deduplicationKey);
 
+  // A redelivery must not abort the transaction for the remaining reviewers.
+  @Modifying
+  @Query(
+      value =
+          """
+      INSERT INTO notifications
+        (recipient_user_id, event_type, channel, title, body, target_path, status,
+         sent_at, created_at, deduplication_key)
+      VALUES (:#{#notice.recipientUserId}, :#{#notice.eventType}, :#{#notice.channel.name()},
+              :#{#notice.title}, :#{#notice.body}, :#{#notice.targetPath},
+              :#{#notice.status.name()}, :#{#notice.sentAt}, :#{#notice.createdAt},
+              :#{#notice.deduplicationKey})
+      ON CONFLICT (deduplication_key) DO NOTHING
+      """,
+      nativeQuery = true)
+  int insertIfAbsent(@Param("notice") Notification notice);
+
   @Modifying(clearAutomatically = true, flushAutomatically = true)
   @Query(
       """

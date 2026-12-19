@@ -346,7 +346,7 @@ class InspectionNotificationServiceTest {
     service.recordReportSubmitted(inspectionId, reportVersionId, 2, inspectorId, submittedAt);
 
     ArgumentCaptor<Notification> captor = ArgumentCaptor.forClass(Notification.class);
-    verify(notificationRepository, org.mockito.Mockito.times(2)).saveAndFlush(captor.capture());
+    verify(notificationRepository, org.mockito.Mockito.times(2)).insertIfAbsent(captor.capture());
     assertThat(captor.getAllValues())
         .extracting(Notification::getRecipientUserId)
         .containsExactlyInAnyOrder(managerId, adminId);
@@ -732,7 +732,8 @@ class InspectionNotificationServiceTest {
         inspectionId, reportVersionId, 1, inspectorId, Instant.now());
 
     ArgumentCaptor<Notification> captor = ArgumentCaptor.forClass(Notification.class);
-    verify(notificationRepository, org.mockito.Mockito.times(3)).saveAndFlush(captor.capture());
+    verify(notificationRepository, org.mockito.Mockito.times(2)).saveAndFlush(captor.capture());
+    verify(notificationRepository).insertIfAbsent(captor.capture());
 
     String shortCode =
         "#" + inspectionId.toString().substring(0, 8).toUpperCase(java.util.Locale.ROOT);
