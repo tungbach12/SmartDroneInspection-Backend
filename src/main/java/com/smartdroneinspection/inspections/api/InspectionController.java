@@ -60,12 +60,14 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import java.io.InputStream;
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.core.io.InputStreamResource;
 import org.springframework.format.annotation.DateTimeFormat;
+import org.springframework.http.CacheControl;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
@@ -360,10 +362,12 @@ public class InspectionController {
   public ResponseEntity<byte[]> assetPhotoContent(
       @AuthenticationPrincipal Jwt jwt,
       @PathVariable UUID inspectionId,
-      @PathVariable UUID documentId) {
+      @PathVariable UUID documentId,
+      @RequestParam(name = "variant", defaultValue = "primary") String variant) {
     InspectionCreationService.FlightPermitContent content =
-        creationService.openAssetPhoto(actorId(jwt), inspectionId, documentId);
+        creationService.openAssetPhoto(actorId(jwt), inspectionId, documentId, variant);
     return ResponseEntity.ok()
+        .cacheControl(CacheControl.maxAge(Duration.ofMinutes(15)).cachePrivate())
         .contentType(MediaType.parseMediaType(content.contentType()))
         .contentLength(content.bytes().length)
         .header(

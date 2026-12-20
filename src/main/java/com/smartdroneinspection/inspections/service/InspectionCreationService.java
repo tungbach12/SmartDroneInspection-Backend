@@ -43,6 +43,7 @@ import com.smartdroneinspection.shared.api.InspectionReassignCandidatePort;
 import com.smartdroneinspection.shared.auth.Roles;
 import com.smartdroneinspection.shared.exception.BusinessException;
 import com.smartdroneinspection.shared.storage.EvidenceObjectStore;
+import com.smartdroneinspection.shared.storage.ImageCompressionSupport;
 import com.smartdroneinspection.users.UserAccess;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -617,8 +618,18 @@ public class InspectionCreationService {
     return assets.findDetailedById(assetId).or(() -> assets.findById(assetId)).orElse(null);
   }
 
+  private static final int ASSET_PHOTO_THUMB_LONG_EDGE = 240;
+  private static final int ASSET_PHOTO_THUMB_JPEG_QUALITY = 75;
+
   @Transactional(readOnly = true)
   public FlightPermitContent openAssetPhoto(UUID actorId, UUID inspectionId, UUID documentId) {
+    return openAssetPhoto(actorId, inspectionId, documentId, "primary");
+  }
+
+  @Transactional(readOnly = true)
+  public FlightPermitContent openAssetPhoto(
+      UUID actorId, UUID inspectionId, UUID documentId, String rawVariant) {
+    String variant = MediaTicketService.normalizeVariant(rawVariant);
     Inspection inspection = findAuthorizedInspection(actorId, inspectionId);
     Asset asset =
         assets
@@ -643,8 +654,20 @@ public class InspectionCreationService {
           HttpStatus.BAD_GATEWAY, "STORAGE_UNAVAILABLE", "Object storage is not configured");
     }
     try (java.io.InputStream input = objectStore.get().open(photo.getObjectKey())) {
-      return new FlightPermitContent(
-          photo.getFileName(), photo.getContentType(), input.readAllBytes());
+      byte[] bytes = input.readAllBytes();
+      if ("thumb".equals(variant)) {
+        ImageCompressionSupport.PdfImageResult thumb =
+            ImageCompressionSupport.normalizeForPdf(
+                bytes,
+                photo.getContentType(),
+                ASSET_PHOTO_THUMB_LONG_EDGE,
+                ASSET_PHOTO_THUMB_JPEG_QUALITY);
+        String thumbFileName =
+            ImageCompressionSupport.normalizeFileNameExtension(
+                photo.getFileName(), thumb.contentType());
+        return new FlightPermitContent(thumbFileName, thumb.contentType(), thumb.bytes());
+      }
+      return new FlightPermitContent(photo.getFileName(), photo.getContentType(), bytes);
     } catch (IOException ex) {
       throw new BusinessException(
           HttpStatus.NOT_FOUND, "ASSET_PHOTO_NOT_FOUND", "Asset photo file could not be loaded.");

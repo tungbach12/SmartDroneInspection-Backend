@@ -109,6 +109,101 @@ class InspectionListItemResponseTest {
             "/api/media/inspector-avatar.png");
     assertThat(withAvatars.ownerCustomerAvatarUrl()).isEqualTo("/api/media/customer-avatar.png");
     assertThat(withAvatars.inspectorAvatarUrl()).isEqualTo("/api/media/inspector-avatar.png");
+    assertThat(withAvatars.assetPhotoDocumentId()).isNull();
+
+    UUID photoId = UUID.randomUUID();
+    var withSessionAndPhoto =
+        new InspectionListItemResponse(
+            ID,
+            CUSTOMER_ID,
+            ASSET_ID,
+            INSPECTOR_ID,
+            "SCHEDULED",
+            NOW,
+            NOW,
+            NOW,
+            NOW,
+            REPORT_ID,
+            "DRAFT",
+            1,
+            "REVIEW",
+            "INITIAL",
+            "Objective",
+            "Bridge",
+            "BR-1",
+            "Hanoi",
+            true,
+            "PAID",
+            1000L,
+            BigDecimal.TEN,
+            BigDecimal.ONE,
+            BigDecimal.ONE,
+            "PAID",
+            "PAYOS",
+            false,
+            NOW,
+            "ACCEPTED",
+            NOW,
+            "APPROVED",
+            null,
+            "Customer",
+            "Inspector",
+            "Manager",
+            "M350",
+            "SN-1",
+            "/api/media/customer-avatar.png",
+            "/api/media/inspector-avatar.png",
+            true,
+            "ACTIVE",
+            photoId);
+    assertThat(withSessionAndPhoto.overdue()).isTrue();
+    assertThat(withSessionAndPhoto.latestSessionStatus()).isEqualTo("ACTIVE");
+    assertThat(withSessionAndPhoto.assetPhotoDocumentId()).isEqualTo(photoId);
+
+    var withoutPhoto =
+        new InspectionListItemResponse(
+            ID,
+            CUSTOMER_ID,
+            ASSET_ID,
+            INSPECTOR_ID,
+            "SCHEDULED",
+            NOW,
+            NOW,
+            NOW,
+            NOW,
+            REPORT_ID,
+            "DRAFT",
+            1,
+            "REVIEW",
+            "INITIAL",
+            "Objective",
+            "Bridge",
+            "BR-1",
+            "Hanoi",
+            true,
+            "PAID",
+            1000L,
+            BigDecimal.TEN,
+            BigDecimal.ONE,
+            BigDecimal.ONE,
+            "PAID",
+            "PAYOS",
+            false,
+            NOW,
+            "ACCEPTED",
+            NOW,
+            "APPROVED",
+            null,
+            "Customer",
+            "Inspector",
+            "Manager",
+            "M350",
+            "SN-1",
+            "/api/media/customer-avatar.png",
+            "/api/media/inspector-avatar.png",
+            true,
+            "ACTIVE");
+    assertThat(withoutPhoto.assetPhotoDocumentId()).isNull();
 
     var withoutSource =
         new InspectionListItemResponse(
