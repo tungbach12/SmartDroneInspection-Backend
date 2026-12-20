@@ -104,7 +104,10 @@ public interface InspectionReportAcceptancePort {
       BigDecimal depositAmount,
       BigDecimal balanceAmount,
       String depositStatus,
-      java.time.Instant depositPaidAt) {
+      java.time.Instant depositPaidAt,
+      Long depositOrderCode,
+      String depositPaymentMethod,
+      String depositPaymentReference) {
 
     public PaymentStatusDetails(
         boolean reportAccepted,
@@ -134,6 +137,9 @@ public interface InspectionReportAcceptancePort {
           null,
           null,
           false,
+          null,
+          null,
+          null,
           null,
           null,
           null,

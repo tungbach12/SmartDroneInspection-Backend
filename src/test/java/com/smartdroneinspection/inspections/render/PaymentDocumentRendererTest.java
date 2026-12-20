@@ -38,16 +38,48 @@ class PaymentDocumentRendererTest {
   }
 
   @Test
-  void receiptPrintsTheVerifiedTransactionReference() {
+  void receiptPrintsBothDepositAndFinalPaymentTransactions() {
     PaymentDocumentRenderer renderer = new PaymentDocumentRenderer();
 
     String html =
         renderer.toHtml(
             details(PaymentDocumentRenderer.Kind.RECEIPT, "PAID", "SEPAY #998877", DUE, false));
 
-    assertThat(html).contains("Payment receipt");
-    assertThat(html).contains("SEPAY #998877", "990.000 VND");
+    assertThat(html).contains("Payment receipt", "Total paid (2 payments)", "Payment transactions");
+    assertThat(html)
+        .contains("SEPAY #112233", "297.000 VND", "10/11/2026 09:00")
+        .contains("SEPAY #998877", "693.000 VND", "12/11/2026 09:00")
+        .contains("990.000 VND");
     assertThat(html).doesNotContain("VAT rate", "VAT amount", "Payment due by");
+  }
+
+  @Test
+  void singlePaymentReceiptOmitsDepositRow() {
+    PaymentDocumentRenderer renderer = new PaymentDocumentRenderer();
+
+    String html =
+        renderer.toHtml(
+            new PaymentDocumentRenderer.Details(
+                PaymentDocumentRenderer.Kind.RECEIPT,
+                "SDI-PAY-ABCD1234",
+                "SDI-RPT-EFGH5678-V1",
+                "AST-001 · Tower",
+                "Acme Inspection Client",
+                new BigDecimal("990000"),
+                null,
+                null,
+                "PAID",
+                "VNPAY",
+                "VNPAY #998877",
+                Instant.parse("2026-11-12T02:00:00Z"),
+                DUE,
+                false,
+                null,
+                null,
+                null));
+
+    assertThat(html).contains("Settlement details", "VNPAY #998877", "990.000 VND");
+    assertThat(html).doesNotContain("Total paid (2 payments)", "Payment transactions");
   }
 
   @Test
@@ -94,7 +126,10 @@ class PaymentDocumentRendererTest {
                 null,
                 null,
                 DUE,
-                false));
+                false,
+                null,
+                null,
+                null));
 
     assertThat(html).contains("Asset &lt;script&gt;");
     assertThat(html).contains("Org &amp; Co");
@@ -121,6 +156,9 @@ class PaymentDocumentRendererTest {
         reference,
         kind == PaymentDocumentRenderer.Kind.RECEIPT ? Instant.parse("2026-11-12T02:00:00Z") : null,
         dueAt,
-        overdue);
+        overdue,
+        kind == PaymentDocumentRenderer.Kind.RECEIPT ? Instant.parse("2026-11-10T02:00:00Z") : null,
+        kind == PaymentDocumentRenderer.Kind.RECEIPT ? "SEPAY" : null,
+        kind == PaymentDocumentRenderer.Kind.RECEIPT ? "SEPAY #112233" : null);
   }
 }
