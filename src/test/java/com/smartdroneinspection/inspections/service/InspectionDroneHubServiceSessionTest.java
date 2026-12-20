@@ -365,6 +365,45 @@ class InspectionDroneHubServiceSessionTest {
     verifyNoInteractions(hub);
   }
 
+  @Test
+  void completeFlightIgnoresSkewedDemoClockEndedAtAndUsesTelemetryTraceBounds() {
+    Instant traceStart = Instant.parse("2026-12-20T07:32:59Z");
+    Instant traceEnd = Instant.parse("2026-12-20T07:38:33Z"); // 334s
+    Instant skewedEndedAt = Instant.parse("2027-01-15T02:48:04Z"); // +25.8 days
+    var trace =
+        List.of(
+            new SmartDroneHubPort.FlightTracePoint(
+                10.7869, 106.7965, 10.0, 2.0, 90.0, 92, "AUTO", 1, traceStart),
+            new SmartDroneHubPort.FlightTracePoint(
+                10.7870, 106.7968, 12.0, 0.1, 180.0, 88, "AUTO", 4, traceEnd));
+    SmartDroneHubPort.FlightReport skewedReport =
+        new SmartDroneHubPort.FlightReport(
+            inspectionId,
+            sessionId,
+            "MISSION_PLANNER_MAVLINK",
+            traceStart,
+            skewedEndedAt,
+            2_229_305,
+            261.2,
+            12.0,
+            92,
+            88,
+            "LANDED",
+            "Live MAVLink",
+            trace,
+            null);
+    when(hub.flightReport(eq(inspectionId), eq(sessionId), any())).thenReturn(skewedReport);
+
+    var persisted = service.completeFlight(actorId, inspectionId, sessionId);
+
+    assertThat(persisted.durationSeconds()).isEqualTo(334);
+    assertThat(session.getFlightDurationSeconds()).isEqualTo(334);
+    var endedCaptor = org.mockito.ArgumentCaptor.forClass(Instant.class);
+    verify(hub).flightReport(eq(inspectionId), eq(sessionId), endedCaptor.capture());
+    assertThat(java.time.Duration.between(Instant.now(), endedCaptor.getValue()).abs().getSeconds())
+        .isLessThan(10);
+  }
+
   private static void assertBusinessCode(
       org.assertj.core.api.ThrowableAssert.ThrowingCallable callable, String code) {
     assertThatThrownBy(callable)
