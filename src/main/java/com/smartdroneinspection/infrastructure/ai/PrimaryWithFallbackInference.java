@@ -7,13 +7,7 @@ import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-/**
- * Advisory detection with an optional second detector behind it.
- *
- * <p>MF3-05 keeps the self-hosted YOLO detector as the default and uses the compatible vision
- * endpoint when it is configured and YOLO either cannot process an image or returns no detections.
- * A human still reviews all results before they become findings.
- */
+/** A successful primary response is final, including an empty list of detections. */
 class PrimaryWithFallbackInference implements AiInferencePort {
 
   private static final Logger log = LoggerFactory.getLogger(PrimaryWithFallbackInference.class);
@@ -44,9 +38,8 @@ class PrimaryWithFallbackInference implements AiInferencePort {
   @Override
   public List<Detection> analyze(byte[] image, String contentType, boolean fallbackEnabled)
       throws IOException {
-    List<Detection> detections;
     try {
-      detections = primary.analyze(image, contentType);
+      return primary.analyze(image, contentType);
     } catch (IOException failure) {
       if (!fallbackEnabled || fallback.isEmpty()) {
         throw failure;
@@ -56,12 +49,5 @@ class PrimaryWithFallbackInference implements AiInferencePort {
           failure.getMessage());
       return fallback.get().analyze(image, contentType);
     }
-
-    if (detections.isEmpty() && fallbackEnabled && fallback.isPresent()) {
-      log.info(
-          "Primary detector returned no detections; checking with the configured vision fallback");
-      return fallback.get().analyze(image, contentType);
-    }
-    return detections;
   }
 }

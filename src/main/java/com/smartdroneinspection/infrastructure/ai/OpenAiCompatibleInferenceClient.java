@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.math.BigDecimal;
 import java.util.Base64;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -20,13 +21,18 @@ import tools.jackson.databind.ObjectMapper;
 public class OpenAiCompatibleInferenceClient implements AiInferencePort {
 
   private static final String CHAT_COMPLETIONS_PATH = "/v1/chat/completions";
+  private static final List<String> DEFECT_LABELS =
+      List.of("crack", "leakage", "abscission", "corrosion", "bulge");
   private static final String DETECTION_INSTRUCTIONS =
       """
       You inspect infrastructure inspection photographs for visible defects.
+      Use only these exact predictedLabel values: %s.
+      Use abscission for visible spalling or surface detachment. Omit defects outside these classes.
       Reply with one JSON object and nothing else:
-      {"detections":[{"predictedLabel":"short defect name","confidence":0.0,"boundingBox":{"xMin":0.0,"yMin":0.0,"xMax":1.0,"yMax":1.0}}]}
+      {"detections":[{"predictedLabel":"crack","confidence":0.0,"boundingBox":{"xMin":0.0,"yMin":0.0,"xMax":1.0,"yMax":1.0}}]}
       Box values are normalized 0 to 1. Use an empty detections array when no defect is visible or
-      the image is too small or unclear to judge. Never infer hidden or structural conditions.""";
+      the image is too small or unclear to judge. Never infer hidden or structural conditions."""
+          .formatted(String.join(", ", DEFECT_LABELS));
 
   private final RestClient client;
   private final String apiKey;
@@ -107,9 +113,16 @@ public class OpenAiCompatibleInferenceClient implements AiInferencePort {
     List<Detection> results = new java.util.ArrayList<>();
     for (JsonNode node : detections) {
       String label = text(node, "predictedLabel");
+      if (label == null || label.isBlank()) {
+        throw new IOException("Inference service returned a detection without a label");
+      }
+      label = label.strip().toLowerCase(Locale.ROOT);
+      if (!DEFECT_LABELS.contains(label)) {
+        continue;
+      }
       JsonNode box = node.get("boundingBox");
-      if (label == null || label.isBlank() || box == null || !box.isObject()) {
-        throw new IOException("Inference service returned a detection without a label and box");
+      if (box == null || !box.isObject()) {
+        throw new IOException("Inference service returned a detection without a bounding box");
       }
       BigDecimal confidence = confidence(node.get("confidence"));
       validateBoundingBox(box);
@@ -118,7 +131,7 @@ public class OpenAiCompatibleInferenceClient implements AiInferencePort {
               "compatible-vision",
               model,
               responseModel == null || responseModel.isBlank() ? model : responseModel,
-              label.trim(),
+              label,
               confidence,
               box.toString()));
     }
