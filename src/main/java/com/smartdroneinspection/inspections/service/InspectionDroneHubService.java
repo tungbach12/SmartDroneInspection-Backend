@@ -640,8 +640,10 @@ public class InspectionDroneHubService {
     }
     UUID hubSlotId = flightId != null ? flightId : sessionId;
     activeHubStreams.remove(hubSlotId);
+    // Live MAVLink telemetry frames are timestamped in real UTC, so never pass a shifted DemoClock
+    // instant as endedAt or the computed flight duration jumps by the demo offset.
     return fetchAndPersistHubFlightReport(
-        inspectionId, sessionId, flightId, session, DemoClock.now());
+        inspectionId, sessionId, flightId, session, Instant.now());
   }
 
   /** Aborts one active flight sortie while keeping its parent field session open. */
@@ -667,7 +669,7 @@ public class InspectionDroneHubService {
           "Enter a reason before aborting this flight.");
     }
     UUID hubSlotId = flightId != null ? flightId : sessionId;
-    Instant endedAt = DemoClock.now();
+    Instant endedAt = Instant.now();
     activeHubStreams.remove(hubSlotId);
 
     SmartDroneHubPort.FlightReport hubReport = null;
@@ -822,9 +824,55 @@ public class InspectionDroneHubService {
         report.flightTrace() != null ? report.flightTrace() : java.util.List.of();
     String serializedTrace = serializeTrace(trace);
     String serializedDebugLog = serializeDebugLog(report.debugLog());
+    Instant traceStart = null;
+    Instant traceEnd = null;
+    int timestampedPoints = 0;
+    for (SmartDroneHubPort.FlightTracePoint point : trace) {
+      if (point != null && point.recordedAt() != null) {
+        timestampedPoints++;
+        if (traceStart == null || point.recordedAt().isBefore(traceStart)) {
+          traceStart = point.recordedAt();
+        }
+        if (traceEnd == null || point.recordedAt().isAfter(traceEnd)) {
+          traceEnd = point.recordedAt();
+        }
+      }
+    }
+    Instant resolvedStartedAt =
+        report.startedAt() != null
+            ? report.startedAt()
+            : traceStart != null
+                ? traceStart
+                : "MANUAL_DECLARATION".equals(report.telemetrySource())
+                    ? null
+                    : session.getStartedAt();
+    boolean endedAtDriftedFromTrace =
+        timestampedPoints >= 2
+            && traceEnd != null
+            && (report.endedAt() == null
+                || Math.abs(Duration.between(traceEnd, report.endedAt()).getSeconds()) > 3600);
+    Instant resolvedEndedAt =
+        endedAtDriftedFromTrace
+            ? traceEnd
+            : report.endedAt() != null ? report.endedAt() : fallbackEndedAt;
+    Integer resolvedDurationSeconds = report.durationSeconds();
+    if (timestampedPoints >= 2
+        && traceStart != null
+        && traceEnd != null
+        && !traceEnd.isBefore(traceStart)
+        && (endedAtDriftedFromTrace
+            || resolvedDurationSeconds == null
+            || resolvedDurationSeconds < 0)) {
+      Instant durationStart =
+          resolvedStartedAt != null && !resolvedStartedAt.isAfter(traceEnd)
+              ? resolvedStartedAt
+              : traceStart;
+      resolvedDurationSeconds =
+          (int) Math.max(0L, Duration.between(durationStart, traceEnd).getSeconds());
+    }
     session.recordFlightReport(
         report.telemetrySource(),
-        report.durationSeconds(),
+        resolvedDurationSeconds,
         report.distanceFlownMeters(),
         report.maxAltitudeMeters(),
         report.startBatteryPercent(),
@@ -836,18 +884,11 @@ public class InspectionDroneHubService {
     sessions.saveAndFlush(session);
     if (flights != null) {
       FieldSessionFlight target = resolveOrCreateFlight(session, flightId, null, null);
-      Instant startedAt =
-          report.startedAt() != null
-              ? report.startedAt()
-              : "MANUAL_DECLARATION".equals(report.telemetrySource())
-                  ? null
-                  : session.getStartedAt();
-      Instant endedAt = report.endedAt() != null ? report.endedAt() : fallbackEndedAt;
       target.recordReport(
           report.telemetrySource(),
-          startedAt,
-          endedAt,
-          report.durationSeconds(),
+          resolvedStartedAt,
+          resolvedEndedAt,
+          resolvedDurationSeconds,
           report.distanceFlownMeters(),
           report.maxAltitudeMeters(),
           report.startBatteryPercent(),
