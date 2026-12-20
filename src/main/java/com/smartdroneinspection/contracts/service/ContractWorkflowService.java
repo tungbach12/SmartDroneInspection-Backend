@@ -7,6 +7,7 @@ import com.smartdroneinspection.assets.repository.AssetRepository;
 import com.smartdroneinspection.contracts.api.dto.request.AcceptServiceQuoteRequest;
 import com.smartdroneinspection.contracts.api.dto.request.AssignOccurrenceRequest;
 import com.smartdroneinspection.contracts.api.dto.request.CancelOccurrenceRefundRequest;
+import com.smartdroneinspection.contracts.api.dto.request.CollectionPlanRequest;
 import com.smartdroneinspection.contracts.api.dto.request.CompleteOccurrenceRefundRequest;
 import com.smartdroneinspection.contracts.api.dto.request.ConfirmOccurrencePaymentRequest;
 import com.smartdroneinspection.contracts.api.dto.request.CreateServiceRequest;
@@ -17,6 +18,7 @@ import com.smartdroneinspection.contracts.api.dto.request.ReconcileRefundAllocat
 import com.smartdroneinspection.contracts.api.dto.request.RecordInspectorPayoutAdvanceRequest;
 import com.smartdroneinspection.contracts.api.dto.request.RecordInspectorReceivableRecoveryRequest;
 import com.smartdroneinspection.contracts.api.dto.request.RecordOccurrencePayoutRequest;
+import com.smartdroneinspection.contracts.api.dto.response.CollectionResponse;
 import com.smartdroneinspection.contracts.api.dto.response.ContractDepositHistoryItemResponse;
 import com.smartdroneinspection.contracts.api.dto.response.ContractDepositPolicyResponse;
 import com.smartdroneinspection.contracts.api.dto.response.FinanceHistoryItemResponse;
@@ -49,6 +51,7 @@ import com.smartdroneinspection.contracts.events.CustomerReportAcceptedEvent;
 import com.smartdroneinspection.contracts.events.InspectorPayoutSettledEvent;
 import com.smartdroneinspection.contracts.events.InspectorReceivableRecoveryEvent;
 import com.smartdroneinspection.contracts.events.OccurrenceRefundEvent;
+import com.smartdroneinspection.contracts.events.PaymentOverdueEvent.AdvanceStatus;
 import com.smartdroneinspection.contracts.events.PaymentSettledEvent;
 import com.smartdroneinspection.contracts.events.ServiceQuoteAcceptedEvent;
 import com.smartdroneinspection.contracts.events.ServiceQuoteSavedEvent;
@@ -2426,6 +2429,57 @@ public class ContractWorkflowService
   }
 
   /** Retrieves role-scoped financial details for an occurrence. */
+  @Transactional
+  public CollectionResponse collection(
+      UUID actorId, UUID requestId, UUID occurrenceId, CollectionPlanRequest input) {
+    var actor = requireActor(actorId, null);
+    if (input != null || !actor.hasRole(Roles.ADMIN)) {
+      if (!actor.hasRole(Roles.MANAGER)) throw forbidden();
+      requireAssignedManager(requireRequestForActor(actor, requestId), actor);
+    }
+    var o =
+        (input == null
+                ? occurrences.findById(occurrenceId)
+                : occurrences.findWithLockById(occurrenceId))
+            .filter(row -> requestId.equals(row.getRequestId()))
+            .orElseThrow(
+                () ->
+                    failure(HttpStatus.NOT_FOUND, "OCCURRENCE_NOT_FOUND", "Occurrence not found"));
+    var now = DemoClock.now();
+    int days = PaymentDueExpiryService.daysOverdue(o, now);
+    if (input != null) {
+      if (days < 15)
+        throw failure(
+            HttpStatus.CONFLICT,
+            "COLLECTION_NOT_DUE",
+            "An outstanding balance overdue by at least 15 days is required");
+      if (!input.nextReview().isAfter(now.atZone(PaymentDueExpiryService.VN).toLocalDate()))
+        throw failure(
+            HttpStatus.BAD_REQUEST, "INVALID_NEXT_REVIEW", "Next review must be after today");
+      jdbcTemplate.update(
+          """
+        INSERT INTO audit_events(actor_user_id,action,aggregate_type,aggregate_id,after_status,safe_metadata,created_at)
+        VALUES (?,'MF4_COLLECTION_PLAN','SERVICE_OCCURRENCE',?,'FOLLOW_UP',
+          jsonb_build_object('plan',?::text,'owner',?::text,'nextReview',?::text),CURRENT_TIMESTAMP)
+        """,
+          actorId,
+          occurrenceId,
+          input.plan().strip(),
+          input.owner().strip(),
+          input.nextReview().toString());
+    }
+    var status =
+        PaymentDueExpiryService.hasOverdueBalance(o, now)
+            ? PaymentDueExpiryService.advanceStatus(o, now, users)
+            : AdvanceStatus.NONE;
+    return new CollectionResponse(
+        days,
+        days >= 30,
+        status,
+        status == AdvanceStatus.PENDING ? "SDIPAY" + o.getPayoutOrderCode() : null,
+        PaymentCollectionHistory.load(jdbcTemplate, occurrenceId));
+  }
+
   @Transactional(readOnly = true)
   public OccurrenceFinanceResponse getOccurrenceFinance(
       UUID actorId, UUID requestId, UUID occurrenceId) {

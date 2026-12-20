@@ -648,7 +648,9 @@ public class ServiceRequestOccurrence {
     return payment.needsOverdueNotification(now);
   }
 
-  /** Marks the overdue reminder as sent so the job does not notify the same occurrence twice. */
+  /**
+   * Tracks the latest processed overdue milestone. Per-recipient keys also protect repeat scans.
+   */
   public void markOverdueNotified(Instant notifiedAt) {
     payment.markOverdueNotified(notifiedAt);
     updatedAt = DemoClock.now();

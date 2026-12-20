@@ -1,39 +1,26 @@
 package com.smartdroneinspection.notifications.service;
 
 import com.smartdroneinspection.contracts.events.PaymentOverdueEvent;
+import com.smartdroneinspection.contracts.events.PaymentReminderEvent;
 import com.smartdroneinspection.notifications.domain.Notification;
 import com.smartdroneinspection.notifications.domain.enums.NotificationChannel;
 import com.smartdroneinspection.notifications.repository.NotificationRepository;
 import com.smartdroneinspection.shared.api.InspectionContractSyncPort;
 import com.smartdroneinspection.shared.api.InspectionLabelLookup;
 import com.smartdroneinspection.users.UserAccess;
-import com.smartdroneinspection.users.UserAccess.ActiveUser;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
-import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.modulith.events.ApplicationModuleListener;
+import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
-/**
- * Records in-app reminders when a customer's report payment becomes overdue.
- *
- * <p>The occurrence domain already stamps {@code payment_overdue_notified_at} before this listener
- * runs, so the daily scan fires at most once per overdue window. The listener records a
- * deduplicated in-app notification for both the customer and the platform managers.
- */
 @Service
 public class PaymentOverdueNotificationListener {
 
-  private static final Logger log =
-      LoggerFactory.getLogger(PaymentOverdueNotificationListener.class);
   private static final ZoneId VN_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
   private static final DateTimeFormatter VN_DATE_FORMAT = DateTimeFormatter.ofPattern("dd/MM/yyyy");
 
@@ -60,100 +47,218 @@ public class PaymentOverdueNotificationListener {
     this.contractSyncPort = contractSyncPort != null ? contractSyncPort : Optional.empty();
   }
 
-  @ApplicationModuleListener
-  @Transactional(propagation = Propagation.REQUIRES_NEW)
-  public void onPaymentOverdue(PaymentOverdueEvent event) {
-    if (event == null || event.occurrenceId() == null) {
-      return;
-    }
-    String dueLabel =
-        event.paymentDueAt() != null
-            ? VN_DATE_FORMAT.format(event.paymentDueAt().atZone(VN_ZONE))
-            : null;
-    String assetName =
+  // Persist in the same transaction as the locked payment check, before the lock is released.
+  @EventListener
+  @Transactional(propagation = Propagation.MANDATORY)
+  public void onPaymentReminder(PaymentReminderEvent event) {
+    String key =
+        "PAYMENT_REMINDER:"
+            + event.occurrenceId()
+            + ":"
+            + event.daysLeft()
+            + ":"
+            + event.customerId();
+    if (notificationRepository.existsByDeduplicationKey(key)) return;
+    String asset =
         NotificationText.resolveInspectionAssetName(
             event.inspectionId(), inspectionLabelLookup, contractSyncPort);
-    String title = NotificationText.bilingual("Thanh toán quá hạn", "Payment overdue");
-    String viSubject =
-        assetName != null ? "báo cáo kiểm định cho " + assetName : "báo cáo kiểm định";
-    String enSubject =
-        assetName != null ? "the inspection report for " + assetName : "the inspection report";
+    String reference = asset != null ? asset : "#" + event.requestId().toString().substring(0, 8);
+    String amount = NotificationText.formatAmount(event.balance(), "VND");
+    String due =
+        DateTimeFormatter.ofPattern("HH:mm dd/MM/yyyy").withZone(VN_ZONE).format(event.dueAt());
+    int days = event.daysLeft();
+    String title =
+        days == 0
+            ? NotificationText.bilingual("Hôm nay là hạn thanh toán", "Payment due today")
+            : NotificationText.bilingual(
+                "Còn " + days + " ngày đến hạn thanh toán",
+                "Payment due in " + days + (days == 1 ? " day" : " days"));
     String body =
         NotificationText.bilingual(
-            "Khoản phí cho "
-                + viSubject
-                + " vẫn chưa được thanh toán"
-                + (dueLabel != null ? " (hạn thanh toán " + dueLabel + ")" : "")
-                + ". Vui lòng hoàn tất hóa đơn quá hạn hoặc liên hệ Quản lý dịch vụ.",
-            enSubject
-                + " has not been paid"
-                + (dueLabel != null ? " (payment was due " + dueLabel + ")" : "")
-                + ". Please settle the outstanding invoice or contact your service manager.");
-
-    if (event.ownerCustomerId() != null) {
-      save(
-          event.ownerCustomerId(),
-          title,
-          body,
-          inspectionRoute("/client/inspections", event.inspectionId(), "settlement"),
-          "PAYMENT_OVERDUE:" + event.occurrenceId() + ":" + event.ownerCustomerId());
-    }
-
-    List<ActiveUser> managers = userAccess.listActiveManagers();
-    for (ActiveUser manager : managers) {
-      if (manager.id() == null) {
-        continue;
-      }
-      save(
-          manager.id(),
-          title,
-          body,
-          inspectionRoute("/manager/inspections", event.inspectionId(), "settlement"),
-          "PAYMENT_OVERDUE:" + event.occurrenceId() + ":" + manager.id());
-    }
-
-    List<ActiveUser> admins = userAccess.listActiveAdmins();
-    for (ActiveUser admin : admins) {
-      if (admin.id() == null) {
-        continue;
-      }
-      save(
-          admin.id(),
-          title,
-          body,
-          "/admin/finance-history",
-          "PAYMENT_OVERDUE:" + event.occurrenceId() + ":" + admin.id());
-    }
+            reference
+                + " · Kỳ "
+                + event.occurrenceIndex()
+                + " · Còn phải trả "
+                + amount
+                + ". Hạn thanh toán "
+                + due
+                + " (giờ Việt Nam).",
+            reference
+                + " · Occurrence "
+                + event.occurrenceIndex()
+                + " · Balance "
+                + amount
+                + " due by "
+                + due
+                + " (Vietnam time).");
+    notificationRepository.saveAndFlush(
+        new Notification(
+            event.customerId(),
+            "PAYMENT_REMINDER",
+            NotificationChannel.IN_APP,
+            title,
+            body,
+            settlementRoute("/client/inspections", event.inspectionId()),
+            key));
   }
 
-  /**
-   * Builds an inspection route the frontend navigation guard accepts.
-   *
-   * <p>The guard only resolves `/inspections/:id[/subroute]` for a known inspection id, so a
-   * missing id falls back to the list page rather than producing a link that silently does nothing.
-   */
-  private static String inspectionRoute(String base, UUID inspectionId, String subroute) {
-    if (inspectionId == null) {
-      return base;
+  @EventListener
+  @Transactional(propagation = Propagation.MANDATORY)
+  public void onPaymentOverdue(PaymentOverdueEvent e) {
+    int days = e.days();
+    String title =
+        NotificationText.bilingual(
+            "Quá hạn thanh toán " + days + " ngày",
+            "Payment overdue by " + days + (days == 1 ? " day" : " days"));
+    String asset =
+        NotificationText.resolveInspectionAssetName(
+            e.inspectionId(), inspectionLabelLookup, contractSyncPort);
+    String ref = (asset == null ? "#" + e.requestId().toString().substring(0, 8) : asset) + " · ";
+    String due =
+        DateTimeFormatter.ofPattern("HH:mm dd/MM/yyyy").withZone(VN_ZONE).format(e.paymentDueAt());
+    String amount = NotificationText.formatAmount(e.balance(), "VND");
+    String vi =
+        ref
+            + "Kỳ "
+            + e.occurrenceIndex()
+            + " · Còn nợ "
+            + amount
+            + ". Hạn "
+            + due
+            + " (giờ Việt Nam). ";
+    String en =
+        ref
+            + "Occurrence "
+            + e.occurrenceIndex()
+            + " · Outstanding "
+            + amount
+            + ". Due "
+            + due
+            + " (Vietnam time). ";
+    if (days == 1 || days == 3) {
+      save(
+          e,
+          e.ownerCustomerId(),
+          "PAYMENT_OVERDUE",
+          title,
+          NotificationText.bilingual(
+              vi + "Vui lòng thanh toán số tiền còn nợ.",
+              en + "Please pay the outstanding balance."),
+          settlementRoute("/client/inspections", e.inspectionId()));
     }
-    return subroute == null
-        ? base + "/" + inspectionId
-        : base + "/" + inspectionId + "/" + subroute;
+    String body =
+        NotificationText.bilingual(
+            vi
+                + switch (days) {
+                  case 1 -> "Kiểm tra công nợ.";
+                  case 3 -> "Liên hệ khách hàng.";
+                  case 7 -> "Kiểm tra nguyên nhân chưa thu được tiền và tình trạng liên hệ khách.";
+                  case 15 ->
+                      "Quản lý phụ trách cần ghi phương án xử lý, người theo dõi và ngày kiểm tra tiếp theo.";
+                  default -> "Công nợ kéo dài. Chuyển sang đối soát thủ công.";
+                },
+            en
+                + switch (days) {
+                  case 1 -> "Review the outstanding balance.";
+                  case 3 -> "Contact the customer.";
+                  case 7 -> "Check why payment is outstanding and review customer contact.";
+                  case 15 -> "The assigned manager must record a plan, owner and next review date.";
+                  default -> "Long outstanding debt. Reconcile manually.";
+                });
+    String path =
+        e.inspectionId() == null
+            ? "/manager/inspections"
+            : "/manager/inspections/" + e.inspectionId() + "/payout";
+    if (e.managerId() != null
+        && userAccess
+            .findActiveUser(e.managerId())
+            .filter(UserAccess.ActiveUser::isServiceManager)
+            .isPresent()) {
+      save(e, e.managerId(), "PAYMENT_OVERDUE", title, body, path);
+      if (e.advanceStatus() != PaymentOverdueEvent.AdvanceStatus.NONE) {
+        String label =
+            switch (e.advanceStatus()) {
+              case READY ->
+                  NotificationText.bilingual(
+                      "Chưa ứng tiền cho Inspector · Quá hạn " + days + " ngày",
+                      "Inspector advance outstanding · " + days + "d overdue");
+              case PENDING ->
+                  NotificationText.bilingual(
+                      "Chưa xác nhận giao dịch ứng · Quá hạn " + days + " ngày",
+                      "Advance transfer unconfirmed · " + days + "d overdue");
+              default ->
+                  NotificationText.bilingual(
+                      "Đang chặn ứng tiền cho Inspector · Quá hạn " + days + " ngày",
+                      "Inspector advance blocked · " + days + "d overdue");
+            };
+        String code = "SDIPAY" + e.orderCode();
+        String inspector =
+            userAccess
+                .findActiveUser(e.inspectorId())
+                .map(UserAccess.ActiveUser::fullName)
+                .filter(name -> !name.isBlank())
+                .orElse("#" + e.inspectorId().toString().substring(0, 8));
+        String payoutRef = "[" + e.occurrenceId() + "] Inspector " + inspector + ": ";
+        String net = NotificationText.formatAmount(e.advanceDue(), "VND");
+        String hint =
+            NotificationText.bilingual(
+                vi
+                    + payoutRef
+                    + net
+                    + ". "
+                    + switch (e.advanceStatus()) {
+                      case HELD -> "Khoản chi đang bị giữ để xử lý hoàn tiền.";
+                      case MISSING_BANK -> "Kiểm tra thông tin ngân hàng còn thiếu của Inspector.";
+                      case CONFLICT -> "Kiểm tra xung đột lệnh hoặc điều kiện chi.";
+                      case PENDING ->
+                          code
+                              + ". Kiểm tra sao kê, SePay và mã giao dịch trước khi thao tác tiếp.";
+                      default -> "Mở ứng trước qua SePay (VietQR).";
+                    },
+                en
+                    + payoutRef
+                    + net
+                    + ". "
+                    + switch (e.advanceStatus()) {
+                      case HELD -> "Payout held for a refund.";
+                      case MISSING_BANK -> "Check missing Inspector bank details.";
+                      case CONFLICT -> "Check conflicting orders or payout eligibility.";
+                      case PENDING ->
+                          code
+                              + ". Check the bank statement, SePay and transfer reference before proceeding.";
+                      default -> "Open the SePay advance (VietQR).";
+                    });
+        save(e, e.managerId(), "INSPECTOR_ADVANCE_REMINDER", label, hint, path);
+      }
+    }
+    if (days == 15 || days == 30)
+      for (var admin : userAccess.listActiveAdmins()) {
+        save(
+            e,
+            admin.id(),
+            "PAYMENT_OVERDUE",
+            title,
+            body,
+            "/admin/finance-history?occurrence=" + e.occurrenceId());
+      }
   }
 
-  private void save(UUID recipientId, String title, String body, String targetPath, String key) {
-    try {
+  private static String settlementRoute(String base, UUID inspectionId) {
+    return inspectionId == null ? base : base + "/" + inspectionId + "/settlement";
+  }
+
+  private void save(
+      PaymentOverdueEvent event,
+      UUID recipient,
+      String type,
+      String title,
+      String body,
+      String path) {
+    if (recipient == null) return;
+    String key = type + ":" + event.occurrenceId() + ":" + event.days() + ":" + recipient;
+    if (!notificationRepository.existsByDeduplicationKey(key)) {
       notificationRepository.saveAndFlush(
-          new Notification(
-              recipientId,
-              "PAYMENT_OVERDUE",
-              NotificationChannel.IN_APP,
-              title,
-              body,
-              targetPath,
-              key));
-    } catch (DataIntegrityViolationException ex) {
-      log.info("Duplicate payment overdue notification ignored by constraint on key {}", key);
+          new Notification(recipient, type, NotificationChannel.IN_APP, title, body, path, key));
     }
   }
 }

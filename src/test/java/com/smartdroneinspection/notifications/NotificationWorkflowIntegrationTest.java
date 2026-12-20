@@ -17,8 +17,10 @@ import com.smartdroneinspection.contracts.events.ServiceRequestManagerChangedEve
 import com.smartdroneinspection.inspections.events.InspectionAcceptedEvent;
 import com.smartdroneinspection.inspections.events.VideoProcessingFinishedEvent;
 import com.smartdroneinspection.notifications.domain.Notification;
+import com.smartdroneinspection.notifications.domain.enums.NotificationChannel;
 import com.smartdroneinspection.notifications.repository.NotificationRepository;
 import com.smartdroneinspection.notifications.service.DroneRegistrationExpiryCheckService;
+import com.smartdroneinspection.notifications.service.InspectionNotificationService;
 import com.smartdroneinspection.users.domain.User;
 import com.smartdroneinspection.users.domain.enums.UserRole;
 import com.smartdroneinspection.users.domain.enums.UserStatus;
@@ -53,6 +55,7 @@ class NotificationWorkflowIntegrationTest {
   @Autowired UserRepository users;
   @Autowired DroneRepository drones;
   @Autowired NotificationRepository notifications;
+  @Autowired InspectionNotificationService inspectionNotifications;
   @Autowired DroneRegistrationExpiryCheckService droneRegistrationExpiryCheckService;
   @Autowired ApplicationEventPublisher eventPublisher;
   @Autowired TransactionTemplate transactionTemplate;
@@ -79,6 +82,62 @@ class NotificationWorkflowIntegrationTest {
         createUser(UserRole.CUSTOMER, "notif-customer-" + UUID.randomUUID() + "@test.local");
     inspectorId =
         createUser(UserRole.INSPECTOR, "notif-inspector-" + UUID.randomUUID() + "@test.local");
+  }
+
+  @Test
+  void replayRespectsLegacyKeysAndStillNotifiesMissingReviewers() {
+    UUID inspection = UUID.randomUUID(), version = UUID.randomUUID();
+    Instant at = Instant.parse("2026-12-19T12:00:00.123Z");
+    String prefix = "REPORT_SUBMITTED:" + version + ":";
+    String oldKey = prefix + at.getEpochSecond() + ":" + managerId;
+    var original =
+        new Notification(
+            managerId,
+            "REPORT_SUBMITTED",
+            NotificationChannel.IN_APP,
+            "Review report",
+            "Report submitted",
+            "/manager/inspections/" + inspection + "/review",
+            oldKey);
+    original.markRead();
+    notifications.saveAndFlush(original);
+    inspectionNotifications.recordReportSubmitted(inspection, version, 1, inspectorId, at);
+    assertThat(notifications.findByDeduplicationKey(oldKey)).get().matches(Notification::isRead);
+    assertThat(notifications.existsByDeduplicationKey(prefix + at + ":" + managerId)).isFalse();
+    assertThat(notifications.existsByDeduplicationKey(prefix + at + ":" + adminId)).isTrue();
+  }
+
+  @Test
+  void concurrentReportDeliveryDoesNotAbortOtherRecipientsOrRepeatOnReplay() throws Exception {
+    var inspection = UUID.randomUUID();
+    var version = UUID.randomUUID();
+    var at = Instant.parse("2026-12-19T12:00:00.123Z");
+    Runnable deliver =
+        () ->
+            inspectionNotifications.recordReportSubmitted(inspection, version, 1, inspectorId, at);
+    try (var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+      var first = pool.submit(deliver);
+      var second = pool.submit(deliver);
+      first.get();
+      second.get();
+    }
+    deliver.run();
+    String count =
+        "select count(*) from notifications where event_type='REPORT_SUBMITTED' and recipient_user_id=? and deduplication_key like ?";
+    for (var recipient : java.util.List.of(managerId, adminId)) {
+      assertThat(
+              jdbcTemplate.queryForObject(
+                  count, Integer.class, recipient, "REPORT_SUBMITTED:" + version + ":%"))
+          .isEqualTo(1);
+    }
+    inspectionNotifications.recordReportSubmitted(
+        inspection, version, 1, inspectorId, at.plusMillis(500));
+    for (var recipient : java.util.List.of(managerId, adminId)) {
+      assertThat(
+              jdbcTemplate.queryForObject(
+                  count, Integer.class, recipient, "REPORT_SUBMITTED:" + version + ":%"))
+          .isEqualTo(2);
+    }
   }
 
   @Test

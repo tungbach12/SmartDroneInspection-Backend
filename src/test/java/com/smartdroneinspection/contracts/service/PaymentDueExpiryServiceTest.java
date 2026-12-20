@@ -1,116 +1,68 @@
 package com.smartdroneinspection.contracts.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import com.smartdroneinspection.contracts.domain.ServiceRequest;
 import com.smartdroneinspection.contracts.domain.ServiceRequestOccurrence;
-import com.smartdroneinspection.contracts.events.PaymentOverdueEvent;
-import com.smartdroneinspection.contracts.repository.ServiceRequestOccurrenceRepository;
-import com.smartdroneinspection.contracts.repository.ServiceRequestRepository;
-import com.smartdroneinspection.shared.DemoClockUpdatedEvent;
-import java.time.Duration;
 import java.time.Instant;
-import java.util.List;
-import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
-import org.springframework.context.ApplicationEventPublisher;
 
 class PaymentDueExpiryServiceTest {
-
   @Test
-  void overduePaymentEmitsOneEventAndStampsOccurrence() {
-    ServiceRequestOccurrenceRepository occurrences = mock(ServiceRequestOccurrenceRepository.class);
-    ServiceRequestRepository requests = mock(ServiceRequestRepository.class);
-    ApplicationEventPublisher events = mock(ApplicationEventPublisher.class);
-    UUID ownerId = UUID.randomUUID();
-    UUID requestId = UUID.randomUUID();
-    ServiceRequestOccurrence occurrence = occurrence(requestId);
-    Instant now = occurrence.getPaymentDueAt().plus(Duration.ofDays(1));
-    ServiceRequest request = mock(ServiceRequest.class);
-    when(occurrences.findOverduePayments(now)).thenReturn(List.of(occurrence));
-    when(requests.findById(requestId)).thenReturn(Optional.of(request));
-    when(request.getOwnerCustomerId()).thenReturn(ownerId);
-
-    PaymentDueExpiryService service =
+  void disabledScanSkipsScheduledAndDemoClockRuns() {
+    var repo =
+        mock(
+            com.smartdroneinspection.contracts.repository.ServiceRequestOccurrenceRepository.class);
+    var job =
         new PaymentDueExpiryService(
-            occurrences, requests, new PaymentDueProperties(Duration.ofDays(15), true), events);
-    PaymentDueExpiryService.Summary summary = service.runOnce(now);
-
-    assertThat(summary).isEqualTo(new PaymentDueExpiryService.Summary(1, 0));
-    assertThat(occurrence.getPaymentOverdueNotifiedAt()).isEqualTo(now);
-    verify(occurrences).saveAndFlush(occurrence);
-    verify(events)
-        .publishEvent(
-            new PaymentOverdueEvent(
-                occurrence.getId(),
-                requestId,
-                occurrence.getInspectionId(),
-                ownerId,
-                occurrence.getPaymentDueAt(),
-                now));
+            repo,
+            null,
+            new PaymentDueProperties(java.time.Duration.ofDays(7), false),
+            null,
+            null,
+            null);
+    job.scanOverduePayments();
+    assertThat(job.runOnce(Instant.parse("2026-12-09T01:15:00Z")).overdueNotified()).isZero();
+    org.mockito.Mockito.verifyNoInteractions(repo);
   }
 
   @Test
-  void onTimePaymentDoesNotEmitEvent() {
-    ServiceRequestOccurrenceRepository occurrences = mock(ServiceRequestOccurrenceRepository.class);
-    ServiceRequestRepository requests = mock(ServiceRequestRepository.class);
-    ApplicationEventPublisher events = mock(ApplicationEventPublisher.class);
-    Instant now = Instant.parse("2026-11-16T12:00:00Z");
-    when(occurrences.findOverduePayments(now)).thenReturn(List.of());
-
-    PaymentDueExpiryService service =
-        new PaymentDueExpiryService(
-            occurrences, requests, new PaymentDueProperties(Duration.ofDays(15), true), events);
-
-    assertThat(service.runOnce(now)).isEqualTo(new PaymentDueExpiryService.Summary(0, 0));
-    verify(events, never()).publishEvent(any());
+  void usesVietnamCalendarAndStopsForClosedBalances() {
+    var o = mock(ServiceRequestOccurrence.class);
+    var now = Instant.parse("2027-01-07T01:15:00Z");
+    when(o.getPaymentDueAt()).thenReturn(Instant.parse("2026-12-08T16:59:00Z"));
+    when(o.isPaymentOverdue(now)).thenReturn(true);
+    when(o.getRemainingBalanceDue()).thenReturn(java.math.BigDecimal.TEN);
+    assertThat(PaymentDueExpiryService.daysOverdue(o, now)).isEqualTo(30);
+    when(o.getRemainingBalanceDue()).thenReturn(java.math.BigDecimal.ZERO);
+    assertThat(PaymentDueExpiryService.daysOverdue(o, now)).isZero();
+    when(o.getRemainingBalanceDue()).thenReturn(java.math.BigDecimal.TEN);
+    when(o.getStatus()).thenReturn(ServiceRequestOccurrence.OccurrenceStatus.CANCELLED);
+    assertThat(PaymentDueExpiryService.daysOverdue(o, now)).isZero();
   }
 
   @Test
-  void demoClockUpdateImmediatelyEmitsOverdueNotificationWhenEnabled() {
-    ServiceRequestOccurrenceRepository occurrences = mock(ServiceRequestOccurrenceRepository.class);
-    ServiceRequestRepository requests = mock(ServiceRequestRepository.class);
-    ApplicationEventPublisher events = mock(ApplicationEventPublisher.class);
-    UUID ownerId = UUID.randomUUID();
-    UUID requestId = UUID.randomUUID();
-    ServiceRequestOccurrence occurrence = occurrence(requestId);
-    Instant shiftedNow = occurrence.getPaymentDueAt().plus(Duration.ofDays(2));
-    ServiceRequest request = mock(ServiceRequest.class);
-    when(occurrences.findOverduePayments(shiftedNow)).thenReturn(List.of(occurrence));
-    when(requests.findById(requestId)).thenReturn(Optional.of(request));
-    when(request.getOwnerCustomerId()).thenReturn(ownerId);
-
-    PaymentDueExpiryService service =
-        new PaymentDueExpiryService(
-            occurrences, requests, new PaymentDueProperties(Duration.ofDays(7), true), events);
-    service.onDemoClockUpdated(new DemoClockUpdatedEvent(shiftedNow));
-
-    assertThat(occurrence.getPaymentOverdueNotifiedAt()).isEqualTo(shiftedNow);
-    verify(events).publishEvent(any(PaymentOverdueEvent.class));
-
-    PaymentDueExpiryService disabled =
-        new PaymentDueExpiryService(
-            occurrences, requests, new PaymentDueProperties(Duration.ofDays(7), false), events);
-    disabled.onDemoClockUpdated(new DemoClockUpdatedEvent(shiftedNow));
-    verify(occurrences).findOverduePayments(shiftedNow);
-  }
-
-  private static ServiceRequestOccurrence occurrence(UUID requestId) {
-    ServiceRequestOccurrence occurrence =
-        new ServiceRequestOccurrence(
-            requestId,
-            1,
-            Instant.parse("2027-01-01T08:00:00Z"),
-            Instant.parse("2027-01-01T10:00:00Z"));
-    occurrence.snapshotFinance(new java.math.BigDecimal("100.00"), java.math.BigDecimal.ZERO);
-    occurrence.acceptReport(UUID.randomUUID(), UUID.randomUUID());
-    occurrence.startPaymentDueWindow(Duration.ofDays(15));
-    return occurrence;
+  void warnsOnlyForOutstandingInspectorAmount() {
+    var o = mock(ServiceRequestOccurrence.class);
+    var users = mock(com.smartdroneinspection.users.UserAccess.class);
+    var now = Instant.now();
+    var inspector = UUID.randomUUID();
+    when(o.getInspectorId()).thenReturn(inspector);
+    when(o.getPayoutStatus()).thenReturn(ServiceRequestOccurrence.OccurrencePayoutStatus.PENDING);
+    when(o.getInspectorPayoutTransferDue()).thenReturn(java.math.BigDecimal.TEN);
+    when(o.isPayoutHeldForRefund()).thenReturn(true);
+    assertThat(PaymentDueExpiryService.advanceStatus(o, now, users).name()).isEqualTo("HELD");
+    when(o.isPayoutHeldForRefund()).thenReturn(false);
+    assertThat(PaymentDueExpiryService.advanceStatus(o, now, users).name()).isEqualTo("CONFLICT");
+    when(o.isOverduePayoutAdvanceEligible(now)).thenReturn(true);
+    assertThat(PaymentDueExpiryService.advanceStatus(o, now, users).name())
+        .isEqualTo("MISSING_BANK");
+    when(o.getInspectorPayoutTransferDue()).thenReturn(java.math.BigDecimal.ZERO);
+    assertThat(PaymentDueExpiryService.advanceStatus(o, now, users).name()).isEqualTo("NONE");
+    when(o.getInspectorPayoutTransferDue()).thenReturn(java.math.BigDecimal.TEN);
+    when(o.getPayoutStatus()).thenReturn(ServiceRequestOccurrence.OccurrencePayoutStatus.PAID);
+    assertThat(PaymentDueExpiryService.advanceStatus(o, now, users).name()).isEqualTo("NONE");
   }
 }
