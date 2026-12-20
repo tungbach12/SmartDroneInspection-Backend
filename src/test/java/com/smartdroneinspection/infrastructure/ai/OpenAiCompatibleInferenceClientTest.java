@@ -44,7 +44,7 @@ class OpenAiCompatibleInferenceClientTest {
                   {
                     "message": {
                       "role": "assistant",
-                      "content": "{\\"detections\\":[{\\"predictedLabel\\":\\"coating blistering\\",\\"confidence\\":0.82,\\"boundingBox\\":{\\"xMin\\":0.12,\\"yMin\\":0.34,\\"xMax\\":0.41,\\"yMax\\":0.58}}]}"
+                      "content": "{\\"detections\\":[{\\"predictedLabel\\":\\"bulge\\",\\"confidence\\":0.82,\\"boundingBox\\":{\\"xMin\\":0.12,\\"yMin\\":0.34,\\"xMax\\":0.41,\\"yMax\\":0.58}}]}"
                     }
                   }
                 ]
@@ -59,6 +59,7 @@ class OpenAiCompatibleInferenceClientTest {
     // Streaming stays off because compatible endpoints answer with SSE frames otherwise.
     assertThat(requestBody.get()).contains("\"stream\":false").contains("\"model\":\"capstone\"");
     assertThat(requestBody.get())
+        .contains("crack, leakage, abscission, corrosion, bulge")
         .contains(
             "data:image/png;base64,"
                 + java.util.Base64.getEncoder().encodeToString(new byte[] {1, 2, 3}));
@@ -68,10 +69,54 @@ class OpenAiCompatibleInferenceClientTest {
             detection -> {
               assertThat(detection.modelName()).isEqualTo("capstone");
               assertThat(detection.modelVersion()).isEqualTo("gemini-3.8-flash-n");
-              assertThat(detection.predictedLabel()).isEqualTo("coating blistering");
+              assertThat(detection.predictedLabel()).isEqualTo("bulge");
               assertThat(detection.confidence()).isEqualByComparingTo("0.82");
               assertThat(detection.boundingBox()).contains("xMin").contains("yMax");
             });
+  }
+
+  @Test
+  void keepsOnlyCanonicalLabelsFromMixedVisionResults() throws Exception {
+    respondWithLabels(
+        " Crack ",
+        "poor brick masonry workmanship",
+        "leakage",
+        "abscission",
+        "corrosion",
+        "bulge",
+        "spalled concrete at beam end");
+
+    assertThat(client("capstone", "key").analyze(new byte[] {1}, "image/png"))
+        .extracting(detection -> detection.predictedLabel())
+        .containsExactly("crack", "leakage", "abscission", "corrosion", "bulge");
+  }
+
+  @Test
+  void returnsNoCandidatesWhenVisionOnlySuggestsUnsupportedLabels() throws Exception {
+    respondWithLabels("crack in concrete beam", "missing and damaged bricks");
+
+    assertThat(client("capstone", "key").analyze(new byte[] {1}, "image/png")).isEmpty();
+  }
+
+  private void respondWithLabels(String... labels) throws IOException {
+    String detections =
+        java.util.Arrays.stream(labels)
+            .map(
+                label ->
+                    """
+            {"predictedLabel":"%s","confidence":0.99,"boundingBox":{"xMin":0.1,"yMin":0.1,"xMax":0.8,"yMax":0.8}}
+            """
+                        .formatted(label))
+            .collect(java.util.stream.Collectors.joining(","));
+    String content =
+        new tools.jackson.databind.ObjectMapper()
+            .writeValueAsString("{\"detections\":[" + detections + "]}");
+    String response =
+        """
+        {"choices":[{"message":{"content":%s}}]}
+        """
+            .formatted(content);
+    startServer(exchange -> respond(exchange, 200, response));
   }
 
   @Test

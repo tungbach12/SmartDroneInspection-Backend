@@ -30,7 +30,7 @@ class PrimaryWithFallbackInferenceTest {
   }
 
   @Test
-  void fallsBackToVisionWhenThePrimaryDetectorReturnsNoDetections() throws IOException {
+  void keepsZeroDetectionsEvenWhenVisionFallbackIsEnabled() throws IOException {
     RecordingPort primary = new RecordingPort(List.of(), null);
     RecordingPort fallback = new RecordingPort(List.of(DETECTION), null);
 
@@ -38,9 +38,9 @@ class PrimaryWithFallbackInferenceTest {
         new PrimaryWithFallbackInference(primary, Optional.of(fallback))
             .analyze(new byte[] {1}, "image/jpeg");
 
-    assertThat(detections).containsExactly(DETECTION);
+    assertThat(detections).isEmpty();
     assertThat(primary.calls).isEqualTo(1);
-    assertThat(fallback.calls).isEqualTo(1);
+    assertThat(fallback.calls).isZero();
   }
 
   @Test

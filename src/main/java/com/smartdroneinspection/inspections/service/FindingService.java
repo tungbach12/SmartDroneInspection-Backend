@@ -1032,7 +1032,7 @@ public class FindingService {
     Inspection inspection = evidenceService.requireAssignedInspection(actorId, inspectionId);
     rejectLockedFindingEdits(inspectionId);
 
-    Evidence record = requireEvidence(inspectionId, request.evidenceId());
+    Evidence record = requireFindingTarget(inspectionId, request.evidenceId());
     String boundingBox = normalizeOptionalBoundingBox(request.boundingBox());
 
     Finding finding =
@@ -1058,7 +1058,7 @@ public class FindingService {
     Inspection inspection = evidenceService.requireAssignedInspection(actorId, inspectionId);
     rejectLockedFindingEdits(inspectionId);
     Finding finding = requireFinding(inspectionId, findingId);
-    Evidence record = requireEvidence(inspectionId, request.evidenceId());
+    Evidence record = requireFindingTarget(inspectionId, request.evidenceId());
     finding.revise(
         record.getId(), request.defectLabel(), request.severity(), request.technicalNotes());
     if (request.boundingBox() != null) {
@@ -1293,6 +1293,17 @@ public class FindingService {
             () ->
                 new BusinessException(
                     HttpStatus.NOT_FOUND, "FINDING_NOT_FOUND", "Finding not found"));
+  }
+
+  private Evidence requireFindingTarget(UUID inspectionId, UUID evidenceId) {
+    Evidence record = requireEvidence(inspectionId, evidenceId);
+    if (record.isVideo()) {
+      throw new BusinessException(
+          HttpStatus.UNSUPPORTED_MEDIA_TYPE,
+          "FINDING_VIDEO_NOT_SUPPORTED",
+          "Capture a frame during evidence upload and attach the finding to that image.");
+    }
+    return record;
   }
 
   private Evidence requireEvidence(UUID inspectionId, UUID evidenceId) {
