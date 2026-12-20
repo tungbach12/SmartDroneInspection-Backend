@@ -19,6 +19,8 @@ import tools.jackson.databind.ObjectMapper;
  */
 public class FfmpegVideoTranscoder implements VideoTranscodePort {
 
+  private static final long COPY_MAX_VIDEO_BITS_PER_SECOND = 4_000_000L;
+
   private final MediaProcessingProperties properties;
   private final ObjectMapper objectMapper;
 
@@ -45,7 +47,15 @@ public class FfmpegVideoTranscoder implements VideoTranscodePort {
     Path processedFile = workDirectory.resolve("processed.mp4");
     Path posterFile = workDirectory.resolve("poster.jpg");
 
-    if (effective.compressionEnabled()) {
+    boolean encode = effective.compressionEnabled();
+    boolean compatible = false;
+    if (encode) {
+      VideoProbe source = probeVideo(rawVideoFile);
+      compatible = source.canRemux(effective);
+      encode = !compatible || !source.lowBitrate();
+    }
+
+    if (encode) {
       String scaleFilter =
           "scale='min("
               + effective.maxWidth()
@@ -83,7 +93,11 @@ public class FfmpegVideoTranscoder implements VideoTranscodePort {
               "0:a?",
               processedFile.toAbsolutePath().toString()),
           properties.commandTimeout());
-    } else {
+    }
+
+    // CRF targets quality, so an already efficient input can grow after encoding.
+    if (!encode || (compatible && Files.size(processedFile) > Files.size(rawVideoFile))) {
+      Path remuxed = encode ? workDirectory.resolve("remuxed.mp4") : processedFile;
       runCommand(
           List.of(
               properties.ffmpegBinary(),
@@ -101,8 +115,11 @@ public class FfmpegVideoTranscoder implements VideoTranscodePort {
               "0:v:0",
               "-map",
               "0:a?",
-              processedFile.toAbsolutePath().toString()),
+              remuxed.toAbsolutePath().toString()),
           properties.commandTimeout());
+      if (encode && Files.size(remuxed) > 0 && Files.size(remuxed) < Files.size(processedFile)) {
+        processedFile = remuxed;
+      }
     }
 
     if (!Files.isRegularFile(processedFile) || Files.size(processedFile) <= 0) {
@@ -281,27 +298,47 @@ public class FfmpegVideoTranscoder implements VideoTranscodePort {
                 properties.ffprobeBinary(),
                 "-v",
                 "error",
-                "-select_streams",
-                "v:0",
                 "-show_entries",
-                "stream=width,height:format=duration",
+                "stream=codec_type,codec_name,width,height,pix_fmt,bit_rate"
+                    + ":stream_disposition=attached_pic:stream_side_data=rotation:format=duration",
                 "-of",
                 "json",
                 videoFile.toAbsolutePath().toString()),
             Duration.ofMinutes(1));
     try {
       JsonNode root = objectMapper.readTree(json);
-      JsonNode streams = root.path("streams");
-      if (!streams.isArray() || streams.isEmpty()) {
-        throw new IOException("Processed video contains no video stream");
+      JsonNode video = null;
+      boolean aacOnly = true;
+      for (JsonNode stream : root.path("streams")) {
+        String type = stream.path("codec_type").asString("");
+        if ("video".equals(type) && video == null) {
+          video = stream;
+        } else if ("audio".equals(type)) {
+          aacOnly &= "aac".equals(stream.path("codec_name").asString(""));
+        }
       }
-      int width = streams.get(0).path("width").asInt(0);
-      int height = streams.get(0).path("height").asInt(0);
-      double duration = root.path("format").path("duration").asDouble(0.0);
+      if (video == null) {
+        throw new IOException("File contains no video stream");
+      }
+      int width = video.path("width").asInt(0);
+      int height = video.path("height").asInt(0);
       if (width <= 0 || height <= 0) {
-        throw new IOException("Processed video has invalid dimensions");
+        throw new IOException("Video has invalid dimensions");
       }
-      return new VideoProbe(width, height, Math.max(0.0, duration));
+      boolean copyable =
+          aacOnly
+              && "h264".equals(video.path("codec_name").asString(""))
+              && "yuv420p".equals(video.path("pix_fmt").asString(""))
+              && video.path("disposition").path("attached_pic").asInt(0) == 0;
+      for (JsonNode sideData : video.path("side_data_list")) {
+        // Let FFmpeg apply display rotation before checking the output dimensions.
+        if (sideData.path("rotation").asInt(0) != 0) {
+          copyable = false;
+        }
+      }
+      double duration = root.path("format").path("duration").asDouble(0.0);
+      return new VideoProbe(
+          width, height, Math.max(0.0, duration), copyable, video.path("bit_rate").asLong(0));
     } catch (IOException ex) {
       throw ex;
     } catch (Exception ex) {
@@ -343,5 +380,18 @@ public class FfmpegVideoTranscoder implements VideoTranscodePort {
     return stdout;
   }
 
-  private record VideoProbe(int width, int height, double durationSeconds) {}
+  private record VideoProbe(
+      int width, int height, double durationSeconds, boolean copyable, long videoBitrate) {
+    boolean canRemux(VideoTranscodeOptions options) {
+      return copyable
+          && width % 2 == 0
+          && height % 2 == 0
+          && width <= options.maxWidth()
+          && height <= options.maxHeight();
+    }
+
+    boolean lowBitrate() {
+      return videoBitrate > 0 && videoBitrate <= COPY_MAX_VIDEO_BITS_PER_SECOND;
+    }
+  }
 }

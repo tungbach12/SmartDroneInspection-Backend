@@ -19,6 +19,166 @@ class FfmpegVideoTranscoderTest {
 
   @TempDir Path tempDir;
 
+  private final FfmpegVideoTranscoder adapter =
+      new FfmpegVideoTranscoder(
+          new MediaProcessingProperties("ffmpeg", "ffprobe", Duration.ofMinutes(2), 1, true),
+          new ObjectMapper());
+
+  @Test
+  void remuxesLowBitrateH264AndAacWithFaststartAndCreatesPoster() throws Exception {
+    Path input = tempDir.resolve("demo.mp4");
+    run(
+        "ffmpeg",
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc2=size=640x360:duration=1:rate=15",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=duration=1",
+        "-c:v",
+        "libx264",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "aac",
+        input.toString());
+    var result = adapter.transcodeTo1080pFaststart(input, tempDir.resolve("demo"));
+    Path output = result.processedVideoFile();
+    assertThat(streamHash(output)).isEqualTo(streamHash(input));
+    assertThat(result.posterSizeBytes()).isPositive();
+    assertThat(result.processedSizeBytes()).isEqualTo(Files.size(output));
+    String mp4 = Files.readString(output, java.nio.charset.StandardCharsets.ISO_8859_1);
+    assertThat(mp4.indexOf("moov")).isNotNegative().isLessThan(mp4.indexOf("mdat"));
+  }
+
+  @Test
+  void encodesIncompatibleLowBitrateVideoEvenIfItGrows() throws Exception {
+    Path input = tempDir.resolve("legacy.mp4");
+    run(
+        "ffmpeg",
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "color=size=320x180:duration=1",
+        "-c:v",
+        "mpeg4",
+        input.toString());
+    var result = adapter.transcodeTo1080pFaststart(input, tempDir.resolve("converted"));
+    assertThat(
+            run(
+                "ffprobe",
+                "-v",
+                "error",
+                "-show_entries",
+                "stream=codec_name",
+                "-of",
+                "csv=p=0",
+                result.processedVideoFile().toString()))
+        .isEqualTo("h264");
+  }
+
+  @Test
+  void convertsNonAacAudioEvenWhenVideoIsCompatible() throws Exception {
+    Path input = tempDir.resolve("alac-audio.mp4");
+    run(
+        "ffmpeg",
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "color=size=320x180:duration=1",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=duration=1",
+        "-c:v",
+        "libx264",
+        "-c:a",
+        "alac",
+        input.toString());
+    var result = adapter.transcodeTo1080pFaststart(input, tempDir.resolve("aac"));
+    assertThat(
+            run(
+                "ffprobe",
+                "-v",
+                "error",
+                "-select_streams",
+                "a:0",
+                "-show_entries",
+                "stream=codec_name",
+                "-of",
+                "csv=p=0",
+                result.processedVideoFile().toString()))
+        .isEqualTo("aac");
+  }
+
+  @Test
+  void encodesHighBitrateVideoButKeepsCompatibleStreamsWhenEncodingWouldIncreaseSize()
+      throws Exception {
+    Path input = tempDir.resolve("high.mp4");
+    run(
+        "ffmpeg",
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc2=size=1280x720:duration=1:rate=30",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "veryfast",
+        "-crf",
+        "16",
+        input.toString());
+    assertThat(Files.size(input)).isGreaterThan(510000);
+    var smaller = adapter.transcodeTo1080pFaststart(input, tempDir.resolve("smaller"));
+    assertThat(smaller.processedSizeBytes()).isLessThan(Files.size(input));
+    assertThat(streamHash(smaller.processedVideoFile())).isNotEqualTo(streamHash(input));
+
+    var fallback =
+        adapter.transcode(
+            input,
+            tempDir.resolve("fallback"),
+            new VideoTranscodePort.VideoTranscodeOptions(
+                true, 1920, 1080, 12, "ultrafast", 128, 480, 80));
+    assertThat(streamHash(fallback.processedVideoFile())).isEqualTo(streamHash(input));
+    assertThat(fallback.processedSizeBytes()).isLessThanOrEqualTo(Files.size(input));
+    assertThat(fallback.posterSizeBytes()).isPositive();
+  }
+
+  private String streamHash(Path file) throws Exception {
+    return run(
+        "ffmpeg",
+        "-v",
+        "error",
+        "-i",
+        file.toString(),
+        "-map",
+        "0",
+        "-c",
+        "copy",
+        "-f",
+        "streamhash",
+        "-");
+  }
+
+  private String run(String... command) throws Exception {
+    Process process = new ProcessBuilder(command).redirectErrorStream(true).start();
+    String output =
+        new String(
+            process.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+    assertThat(process.waitFor()).as(output).isZero();
+    return output.trim();
+  }
+
   @Test
   void transcodesOversizedSyntheticVideoTo1080pFaststartAndPoster() throws Exception {
     Path rawVideo = tempDir.resolve("input-4k-ish.mp4");
