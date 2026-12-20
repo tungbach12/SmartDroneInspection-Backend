@@ -107,7 +107,16 @@ public class PaymentDocumentService {
             kind == PaymentDocumentRenderer.Kind.RECEIPT ? paymentReference(status) : null,
             kind == PaymentDocumentRenderer.Kind.RECEIPT ? status.paymentConfirmedAt() : null,
             status.paymentDueAt(),
-            status.paymentDueAt() != null && DemoClock.now().isAfter(status.paymentDueAt()));
+            status.paymentDueAt() != null && DemoClock.now().isAfter(status.paymentDueAt()),
+            kind == PaymentDocumentRenderer.Kind.RECEIPT && paidDeposit != null
+                ? status.depositPaidAt()
+                : null,
+            kind == PaymentDocumentRenderer.Kind.RECEIPT && paidDeposit != null
+                ? status.depositPaymentMethod()
+                : null,
+            kind == PaymentDocumentRenderer.Kind.RECEIPT && paidDeposit != null
+                ? depositReference(status)
+                : null);
 
     try {
       byte[] content = renderer.render(details);
@@ -188,5 +197,22 @@ public class PaymentDocumentService {
     return status.paymentMethod() == null
         ? status.orderCode().toString()
         : status.paymentMethod() + " #" + status.orderCode();
+  }
+
+  private static String depositReference(
+      InspectionReportAcceptancePort.PaymentStatusDetails status) {
+    Long orderCode = status.depositOrderCode();
+    String method = status.depositPaymentMethod();
+    String ref = status.depositPaymentReference();
+    String orderPart = null;
+    if (orderCode != null && orderCode > 0) {
+      orderPart =
+          (method == null || method.isBlank()) ? "#" + orderCode : method.trim() + " #" + orderCode;
+    }
+    String refPart = (ref != null && !ref.isBlank()) ? ref.trim() : null;
+    if (orderPart != null && refPart != null && !refPart.equals(orderCode.toString())) {
+      return orderPart + " / " + refPart;
+    }
+    return orderPart != null ? orderPart : refPart;
   }
 }

@@ -38,7 +38,10 @@ public class PaymentDocumentRenderer {
       String paymentReference,
       Instant paidAt,
       Instant dueAt,
-      boolean overdue) {}
+      boolean overdue,
+      Instant depositPaidAt,
+      String depositPaymentMethod,
+      String depositPaymentReference) {}
 
   public byte[] render(Details details) throws IOException {
     try (ByteArrayOutputStream out = new ByteArrayOutputStream()) {
@@ -66,8 +69,10 @@ public class PaymentDocumentRenderer {
 
   String toHtml(Details details) {
     boolean receipt = details.kind() == Kind.RECEIPT;
+    boolean hasTwoPayments = receipt && details.paidDeposit() != null;
     String title = receipt ? "Payment receipt" : "Payment notice";
-    String amountLabel = receipt ? "Total paid" : "Amount due";
+    String amountLabel =
+        hasTwoPayments ? "Total paid (2 payments)" : receipt ? "Total paid" : "Amount due";
     BigDecimal amount =
         receipt || details.paidDeposit() == null ? details.totalAmount() : details.balanceAmount();
     StringBuilder body = new StringBuilder();
@@ -84,6 +89,9 @@ public class PaymentDocumentRenderer {
     row(body, "Report reference", details.reportReference());
     row(body, "Asset", details.assetLabel());
     row(body, "Billed to", details.organizationLabel());
+    if (hasTwoPayments) {
+      row(body, "Payment status", details.paymentStatus());
+    }
     body.append("</table>");
 
     body.append("<h2>Payment breakdown</h2><table class=\"meta\">");
@@ -94,25 +102,51 @@ public class PaymentDocumentRenderer {
     }
     body.append("</table>");
 
-    body.append("<h2>Settlement details</h2><table class=\"meta\">");
-    row(body, "Payment status", details.paymentStatus());
-    if (receipt) {
-      row(body, "Paid at (ICT)", format(details.paidAt()));
-      row(body, "Method", details.paymentMethod());
-      row(body, "Transaction reference", details.paymentReference());
+    if (hasTwoPayments) {
+      body.append("<h2>Payment transactions</h2><table class=\"tx\">")
+          .append(
+              "<thead><tr><th class=\"tx-stage\">Payment</th><th class=\"tx-date\">Paid at"
+                  + " (ICT)</th><th class=\"tx-method\">Method</th><th class=\"tx-ref\">Order /"
+                  + " Ref</th><th class=\"tx-amt\">Amount</th></tr></thead><tbody>");
+      txRow(
+          body,
+          "Deposit",
+          format(details.depositPaidAt()),
+          methodLabel(details.depositPaymentMethod()),
+          details.depositPaymentReference(),
+          money(details.paidDeposit()));
+      txRow(
+          body,
+          "Final balance",
+          format(details.paidAt()),
+          methodLabel(details.paymentMethod()),
+          details.paymentReference(),
+          money(details.balanceAmount()));
+      body.append("<tr class=\"tx-total\"><td colspan=\"4\">Total paid</td><td class=\"tx-amt\">")
+          .append(escape(money(details.totalAmount())))
+          .append("</td></tr></tbody></table>");
     } else {
-      if (details.dueAt() != null) {
-        row(body, "Payment due by (ICT)", format(details.dueAt()));
+      body.append("<h2>Settlement details</h2><table class=\"meta\">");
+      row(body, "Payment status", details.paymentStatus());
+      if (receipt) {
+        row(body, "Paid at (ICT)", format(details.paidAt()));
+        row(body, "Method", methodLabel(details.paymentMethod()));
+        row(body, "Transaction reference", details.paymentReference());
+      } else {
+        if (details.dueAt() != null) {
+          row(body, "Payment due by (ICT)", format(details.dueAt()));
+        }
+        if (details.overdue()) {
+          row(
+              body,
+              "Notice",
+              "The payment deadline has passed. Please settle the outstanding amount or contact"
+                  + " your service manager.");
+        }
       }
-      if (details.overdue()) {
-        row(
-            body,
-            "Notice",
-            "The payment deadline has passed. Please settle the outstanding amount or contact your"
-                + " service manager.");
-      }
+      body.append("</table>");
     }
-    body.append("</table><p class=\"note\">This document is not a tax invoice.</p>");
+    body.append("<p class=\"note\">This document is not a tax invoice.</p>");
 
     return """
         <!DOCTYPE html>
@@ -131,10 +165,58 @@ public class PaymentDocumentRenderer {
           .meta tr { page-break-inside: avoid; }
           td.label { width: 36%%; color: #465769; }
           td.value { font-weight: bold; word-wrap: break-word; }
+          .tx { font-size: 9pt; }
+          .tx th { text-align: left; color: #465769; border-bottom: 1pt solid #9db2c3; padding: 2mm 1mm; }
+          .tx td { border-bottom: 0.5pt solid #d5dfe7; padding: 2mm 1mm; vertical-align: top; word-wrap: break-word; }
+          .tx tr { page-break-inside: avoid; }
+          .tx-stage { width: 18%%; }
+          .tx-date { width: 20%%; }
+          .tx-method { width: 18%%; }
+          .tx-ref { width: 25%%; }
+          .tx-amt { width: 19%%; text-align: right; font-weight: bold; white-space: nowrap; }
+          .tx th.tx-amt { text-align: right; }
+          .tx-total td { font-weight: bold; background: #f4f7fa; border-top: 1pt solid #9db2c3; }
           .note { color: #465769; font-size: 9pt; margin: 6mm 0 0; }
         </style></head><body>%s</body></html>
         """
         .formatted(title, body);
+  }
+
+  private static void txRow(
+      StringBuilder body,
+      String payment,
+      String paidAt,
+      String method,
+      String reference,
+      String amount) {
+    body.append("<tr><td>")
+        .append(escape(payment))
+        .append("</td><td>")
+        .append(escape(paidAt))
+        .append("</td><td>")
+        .append(escape(method == null || method.isBlank() ? "Not recorded" : method))
+        .append("</td><td>")
+        .append(escape(reference == null || reference.isBlank() ? "Not recorded" : reference))
+        .append("</td><td class=\"tx-amt\">")
+        .append(escape(amount))
+        .append("</td></tr>");
+  }
+
+  private static String methodLabel(String method) {
+    if (method == null || method.isBlank()) {
+      return null;
+    }
+    String normalized = method.trim().toUpperCase(Locale.ROOT);
+    if ("SEPAY".equals(normalized)) {
+      return "Sepay (VietQR)";
+    }
+    if ("VNPAY".equals(normalized)) {
+      return "VNPay";
+    }
+    if ("MANUAL_WIRE".equals(normalized)) {
+      return "Bank transfer";
+    }
+    return method.trim();
   }
 
   private static void row(StringBuilder body, String label, String value) {

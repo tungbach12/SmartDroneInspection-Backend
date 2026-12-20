@@ -267,6 +267,9 @@ class PaymentDocumentServiceTest {
                 null,
                 null,
                 null,
+                null,
+                null,
+                null,
                 null));
 
     service.render(OWNER_CUSTOMER_ID, INSPECTION_ID);
@@ -293,6 +296,53 @@ class PaymentDocumentServiceTest {
     assertThat(details.paidAt()).isNull();
     assertThat(details.paidDeposit()).isNull();
     assertThat(details.balanceAmount()).isNull();
+  }
+
+  @Test
+  void paidReceiptIncludesDepositTransactionMetadata() throws Exception {
+    stubRenderedPdf();
+    stubOwningCustomer();
+    Instant depositPaidAt = Instant.parse("2026-11-08T03:00:00Z");
+    Instant finalPaidAt = Instant.parse("2026-11-12T08:15:30Z");
+    when(acceptancePort.getPaymentStatus(OWNER_CUSTOMER_ID, INSPECTION_ID))
+        .thenReturn(
+            new InspectionReportAcceptancePort.PaymentStatusDetails(
+                true,
+                true,
+                "PAID",
+                9902L,
+                14_000_000L,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                "SEPAY",
+                DUE_AT,
+                finalPaidAt,
+                null,
+                null,
+                null,
+                null,
+                false,
+                new BigDecimal("30.00"),
+                new BigDecimal("4200000"),
+                new BigDecimal("9800000"),
+                "PAID",
+                depositPaidAt,
+                9901L,
+                "SEPAY",
+                "FT260001"));
+
+    service.render(OWNER_CUSTOMER_ID, INSPECTION_ID);
+
+    PaymentDocumentRenderer.Details details = captureDetails();
+    assertThat(details.depositPaidAt()).isEqualTo(depositPaidAt);
+    assertThat(details.depositPaymentMethod()).isEqualTo("SEPAY");
+    assertThat(details.depositPaymentReference()).isEqualTo("SEPAY #9901 / FT260001");
+    assertThat(details.paymentReference()).isEqualTo("SEPAY #9902");
   }
 
   @Test
@@ -439,6 +489,9 @@ class PaymentDocumentServiceTest {
         null,
         null,
         false,
+        null,
+        null,
+        null,
         null,
         null,
         null,

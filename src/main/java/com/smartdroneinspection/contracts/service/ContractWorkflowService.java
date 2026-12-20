@@ -4566,8 +4566,12 @@ public class ContractWorkflowService
             users.findInspectorPayoutBankDetails(occurrence.getInspectorId()).orElse(null);
       }
     }
+    ServiceRequest req =
+        occurrence.getRequestId() != null
+            ? requests.findById(occurrence.getRequestId()).orElse(null)
+            : null;
     return toPaymentStatusDetails(
-        occurrence, checkoutUrl, null, bankDetails, includeInternalFinance);
+        occurrence, checkoutUrl, req, bankDetails, includeInternalFinance);
   }
 
   @Override
@@ -4595,37 +4599,32 @@ public class ContractWorkflowService
         continue;
       }
       ServiceRequest req = requestMap.get(occurrence.getRequestId());
-      String desc = req != null ? req.getDescription() : null;
-      byInspection.put(
-          occurrence.getInspectionId(), toPaymentStatusDetails(occurrence, null, desc));
+      byInspection.put(occurrence.getInspectionId(), toPaymentStatusDetails(occurrence, null, req));
     }
     return byInspection;
   }
 
   private InspectionReportAcceptancePort.PaymentStatusDetails toPaymentStatusDetails(
       ServiceRequestOccurrence occurrence, String checkoutUrl) {
-    String desc = null;
-    if (occurrence.getRequestId() != null) {
-      desc =
-          requests
-              .findById(occurrence.getRequestId())
-              .map(ServiceRequest::getDescription)
-              .orElse(null);
-    }
-    return toPaymentStatusDetails(occurrence, checkoutUrl, desc);
+    ServiceRequest req =
+        occurrence.getRequestId() != null
+            ? requests.findById(occurrence.getRequestId()).orElse(null)
+            : null;
+    return toPaymentStatusDetails(occurrence, checkoutUrl, req);
   }
 
   private InspectionReportAcceptancePort.PaymentStatusDetails toPaymentStatusDetails(
-      ServiceRequestOccurrence occurrence, String checkoutUrl, String requestDescription) {
-    return toPaymentStatusDetails(occurrence, checkoutUrl, requestDescription, null, true);
+      ServiceRequestOccurrence occurrence, String checkoutUrl, ServiceRequest request) {
+    return toPaymentStatusDetails(occurrence, checkoutUrl, request, null, true);
   }
 
   private InspectionReportAcceptancePort.PaymentStatusDetails toPaymentStatusDetails(
       ServiceRequestOccurrence occurrence,
       String checkoutUrl,
-      String requestDescription,
+      ServiceRequest request,
       UserAccess.PayoutBankDetails bankDetails,
       boolean includeInternalFinance) {
+    String requestDescription = request != null ? request.getDescription() : null;
     boolean accepted = occurrence.getReportAcceptedAt() != null;
     boolean isPaid = occurrence.getPaymentStatus() == OccurrencePaymentStatus.PAID;
     String status = occurrence.getPaymentStatus().name();
@@ -4680,7 +4679,12 @@ public class ContractWorkflowService
         occurrence.getDepositAmount(),
         occurrence.getBalanceAmount(),
         occurrence.getDepositStatus(),
-        occurrence.getDepositPaidAt());
+        request != null && request.getDepositConfirmedAt() != null
+            ? request.getDepositConfirmedAt()
+            : occurrence.getDepositPaidAt(),
+        request != null ? request.getDepositOrderCode() : occurrence.getDepositOrderCode(),
+        request != null ? request.getDepositMethod() : null,
+        request != null ? request.getDepositReference() : null);
   }
 
   private void materializeOccurrences(ServiceRequest request, ServiceRequestQuote quote) {
