@@ -373,4 +373,81 @@ class InspectionCreationServiceTest {
                 org.assertj.core.api.Assertions.assertThat(((BusinessException) ex).code())
                     .isEqualTo("DRONE_REGISTRATION_EXPIRED"));
   }
+
+  @Test
+  void openAssetPhotoServesDownscaledThumbnailVariantAndPreservesPrimary() throws Exception {
+    com.smartdroneinspection.shared.storage.EvidenceObjectStore store =
+        mock(com.smartdroneinspection.shared.storage.EvidenceObjectStore.class);
+    InspectionCreationService serviceWithStore =
+        new InspectionCreationService(
+            inspections,
+            assets,
+            drones,
+            userAccess,
+            Optional.of(store),
+            mock(ApplicationEventPublisher.class));
+
+    Instant start = Instant.now().plus(1, ChronoUnit.DAYS);
+    Inspection inspection =
+        new Inspection(
+            ownerCustomerId, assetId, inspectorId, droneId, start, start.plus(2, ChronoUnit.HOURS));
+    ReflectionTestUtils.setField(inspection, "id", inspectionId);
+    when(inspections.findById(inspectionId)).thenReturn(Optional.of(inspection));
+
+    Asset asset =
+        new Asset(
+            ownerCustomerId,
+            UUID.randomUUID(),
+            "AST-THUMB",
+            "House",
+            null,
+            "HCMC",
+            null,
+            null,
+            null,
+            ownerCustomerId);
+    ReflectionTestUtils.setField(asset, "id", assetId);
+    UUID photoDocId = UUID.randomUUID();
+    var doc =
+        asset.addDocument(
+            ownerCustomerId,
+            "ASSET_PHOTO",
+            "facade.png",
+            "image/png",
+            4096,
+            "a".repeat(64),
+            "assets/facade.png",
+            java.time.LocalDate.now());
+    ReflectionTestUtils.setField(doc, "id", photoDocId);
+    when(assets.findDetailedById(assetId)).thenReturn(Optional.of(asset));
+
+    java.awt.image.BufferedImage source =
+        new java.awt.image.BufferedImage(800, 600, java.awt.image.BufferedImage.TYPE_INT_RGB);
+    java.io.ByteArrayOutputStream encoded = new java.io.ByteArrayOutputStream();
+    javax.imageio.ImageIO.write(source, "png", encoded);
+    byte[] sourceBytes = encoded.toByteArray();
+
+    when(store.open("assets/facade.png"))
+        .thenAnswer(inv -> new java.io.ByteArrayInputStream(sourceBytes));
+
+    var primary = serviceWithStore.openAssetPhoto(managerId, inspectionId, photoDocId, "primary");
+    org.assertj.core.api.Assertions.assertThat(primary.bytes()).isEqualTo(sourceBytes);
+    org.assertj.core.api.Assertions.assertThat(primary.contentType()).isEqualTo("image/png");
+
+    var thumb = serviceWithStore.openAssetPhoto(managerId, inspectionId, photoDocId, "thumb");
+    java.awt.image.BufferedImage thumbImg =
+        javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(thumb.bytes()));
+    org.assertj.core.api.Assertions.assertThat(thumbImg).isNotNull();
+    org.assertj.core.api.Assertions.assertThat(Math.max(thumbImg.getWidth(), thumbImg.getHeight()))
+        .isLessThanOrEqualTo(240);
+    org.assertj.core.api.Assertions.assertThat(thumb.contentType()).isEqualTo("image/jpeg");
+
+    assertThatThrownBy(
+            () -> serviceWithStore.openAssetPhoto(managerId, inspectionId, photoDocId, "bogus"))
+        .isInstanceOf(BusinessException.class)
+        .satisfies(
+            ex ->
+                org.assertj.core.api.Assertions.assertThat(((BusinessException) ex).status())
+                    .isEqualTo(org.springframework.http.HttpStatus.BAD_REQUEST));
+  }
 }

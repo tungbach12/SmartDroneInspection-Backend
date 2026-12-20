@@ -1,6 +1,7 @@
 package com.smartdroneinspection.inspections.service;
 
 import com.smartdroneinspection.assets.domain.Asset;
+import com.smartdroneinspection.assets.domain.AssetDocument;
 import com.smartdroneinspection.assets.domain.Drone;
 import com.smartdroneinspection.assets.repository.AssetRepository;
 import com.smartdroneinspection.assets.repository.DroneRepository;
@@ -245,10 +246,31 @@ public class InspectionListService {
       return Map.of();
     }
     Map<UUID, Asset> byId = new HashMap<>();
-    for (Asset asset : assets.findAllById(assetIds)) {
+    List<Asset> detailed = assets.findDetailedByIdIn(assetIds);
+    Iterable<Asset> loaded =
+        detailed != null && !detailed.isEmpty() ? detailed : assets.findAllById(assetIds);
+    for (Asset asset : loaded) {
       byId.put(asset.getId(), asset);
     }
     return byId;
+  }
+
+  private static UUID firstAssetPhotoId(Asset asset) {
+    if (asset == null || asset.getDocuments() == null) {
+      return null;
+    }
+    return asset.getDocuments().stream()
+        .filter(
+            doc ->
+                doc.getId() != null
+                    && doc.getContentType() != null
+                    && doc.getContentType().startsWith("image/"))
+        .sorted(
+            java.util.Comparator.comparing(
+                doc -> !"ASSET_PHOTO".equalsIgnoreCase(doc.getDocumentType())))
+        .map(AssetDocument::getId)
+        .findFirst()
+        .orElse(null);
   }
 
   private Map<UUID, InspectionReportAcceptancePort.PaymentStatusDetails> paymentsFor(
@@ -367,7 +389,8 @@ public class InspectionListService {
         ownerCustomerAvatarUrl,
         inspectorAvatarUrl,
         overdue,
-        latestSessionStatus);
+        latestSessionStatus,
+        firstAssetPhotoId(asset));
   }
 
   private Scope requireScope(UUID actorId) {
