@@ -224,6 +224,36 @@ class FindingServiceReviewTest {
   }
 
   @Test
+  void rejectsManualCreationAndReassignmentToVideo() {
+    createEditableInspection();
+    UUID videoId = UUID.randomUUID();
+    Evidence video = mock(Evidence.class);
+    when(video.isVideo()).thenReturn(true);
+    when(evidence.findByIdAndInspectionId(videoId, INSPECTION_ID)).thenReturn(Optional.of(video));
+    Finding original = manualFinding("Crack");
+    when(findings.findByIdAndInspectionId(FINDING_ID, INSPECTION_ID))
+        .thenReturn(Optional.of(original));
+
+    assertBusinessCode(
+        () ->
+            service.createManualFinding(
+                ACTOR_ID,
+                INSPECTION_ID,
+                new ManualFindingRequest(videoId, "Crack", FindingSeverity.HIGH, "Notes")),
+        "FINDING_VIDEO_NOT_SUPPORTED");
+    assertBusinessCode(
+        () ->
+            service.updateFinding(
+                ACTOR_ID,
+                INSPECTION_ID,
+                FINDING_ID,
+                new UpdateFindingRequest(videoId, "Crack", FindingSeverity.HIGH, "Notes")),
+        "FINDING_VIDEO_NOT_SUPPORTED");
+    assertThat(original.getEvidenceId()).isEqualTo(EVIDENCE_ID);
+    verify(findings, never()).saveAndFlush(any(Finding.class));
+  }
+
+  @Test
   void createsManualFindingWithNextCode() {
     createEditableInspection();
     Evidence record = evidenceRecord();
