@@ -7,6 +7,7 @@ import static com.smartdroneinspection.users.api.AuthHttpSupport.userAgent;
 import com.smartdroneinspection.shared.api.ApiResponse;
 import com.smartdroneinspection.shared.config.AuthProperties;
 import com.smartdroneinspection.users.api.dto.request.GoogleLoginRequest;
+import com.smartdroneinspection.users.api.dto.request.GoogleRegistrationRequest;
 import com.smartdroneinspection.users.api.dto.request.InitialPasswordChangeRequest;
 import com.smartdroneinspection.users.api.dto.request.InspectorApplicationSubmissionRequest;
 import com.smartdroneinspection.users.api.dto.request.LoginRequest;
@@ -190,6 +191,14 @@ public class BrowserAuthController {
         auth.loginWithGoogle(
             body.idToken(), clientIp(request), userAgent(request), correlationId(request));
     return webResponse(result);
+  }
+
+  @PostMapping("/google/register")
+  public ResponseEntity<ApiResponse<AuthFlowResponse>> registerWithGoogle(
+      @Valid @RequestBody GoogleRegistrationRequest body, HttpServletRequest request) {
+    return webResponse(
+        auth.registerWithGoogle(
+            body.idToken(), clientIp(request), userAgent(request), correlationId(request)));
   }
 
   @PostMapping("/otp/send")

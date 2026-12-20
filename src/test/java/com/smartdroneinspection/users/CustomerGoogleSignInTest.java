@@ -21,9 +21,11 @@ import com.smartdroneinspection.users.security.AccessTokenService;
 import com.smartdroneinspection.users.security.AccessTokenService.IssuedAccessToken;
 import com.smartdroneinspection.users.security.AuthSecurityBeans.AuthSecrets;
 import com.smartdroneinspection.users.security.GoogleTokenVerifier;
+import com.smartdroneinspection.users.security.GoogleTokenVerifier.VerifiedGmail;
 import com.smartdroneinspection.users.service.AuthService;
 import com.smartdroneinspection.users.service.LoginFailureService;
 import com.smartdroneinspection.users.service.LoginOtpService;
+import com.smartdroneinspection.users.service.OrganizationRegistrationService;
 import com.smartdroneinspection.users.service.PasswordPolicy;
 import com.smartdroneinspection.users.service.PilotLicenseClassService;
 import com.smartdroneinspection.users.service.SecurityAuditService;
@@ -49,7 +51,7 @@ class CustomerGoogleSignInTest {
 
   @BeforeEach
   void setUp() {
-    when(verifier.verifyGmail("credential")).thenReturn(EMAIL);
+    when(verifier.verifyGmail("credential")).thenReturn(new VerifiedGmail(EMAIL, "Customer"));
     auth =
         new AuthService(
             users,
@@ -64,7 +66,8 @@ class CustomerGoogleSignInTest {
             mock(LoginOtpService.class),
             mock(InspectorProfileRepository.class),
             mock(PilotLicenseClassService.class),
-            verifier);
+            verifier,
+            mock(OrganizationRegistrationService.class));
   }
 
   @Test

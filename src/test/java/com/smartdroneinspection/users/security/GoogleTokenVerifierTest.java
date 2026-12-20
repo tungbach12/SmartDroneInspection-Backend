@@ -7,6 +7,7 @@ import static org.mockito.Mockito.when;
 
 import com.smartdroneinspection.shared.config.AuthProperties;
 import com.smartdroneinspection.shared.exception.AuthException;
+import com.smartdroneinspection.users.security.GoogleTokenVerifier.VerifiedGmail;
 import java.time.Instant;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
@@ -32,7 +33,8 @@ class GoogleTokenVerifierTest {
   @Test
   void acceptsVerifiedGmailForConfiguredClient() {
     stubClaims(CLIENT_ID, "https://accounts.google.com", "Customer@gmail.com", true);
-    assertThat(verifier.verifyGmail("credential")).isEqualTo("customer@gmail.com");
+    assertThat(verifier.verifyGmail("credential"))
+        .isEqualTo(new VerifiedGmail("customer@gmail.com", "Customer Name"));
   }
 
   @ParameterizedTest
@@ -80,6 +82,7 @@ class GoogleTokenVerifierTest {
             .subject("google-subject")
             .expiresAt(Instant.now().plusSeconds(60))
             .claim("email", email)
+            .claim("name", " Customer Name ")
             .claim("email_verified", verified)
             .build();
     when(decoder.decode("credential")).thenReturn(jwt);

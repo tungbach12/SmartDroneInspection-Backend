@@ -14,6 +14,7 @@ import com.smartdroneinspection.users.domain.enums.UserRole;
 import com.smartdroneinspection.users.domain.enums.UserStatus;
 import com.smartdroneinspection.users.repository.InspectorProfileRepository;
 import com.smartdroneinspection.users.repository.UserRepository;
+import com.smartdroneinspection.users.security.GoogleTokenVerifier.VerifiedGmail;
 import java.util.Locale;
 import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -136,24 +137,7 @@ public class OrganizationRegistrationService {
 
     String normalizedPhone = request.phoneNumber() != null ? request.phoneNumber().trim() : null;
     User customer =
-        new User(
-            email,
-            fullName,
-            normalizedPhone,
-            null,
-            passwords.encode(request.password()),
-            UserStatus.ACTIVE);
-    customer.setOtpVerified(true);
-    customer.addRole(UserRole.CUSTOMER);
-    try {
-      customer = users.saveAndFlush(customer);
-    } catch (DataIntegrityViolationException failure) {
-      if (failure.getCause() instanceof ConstraintViolationException violation
-          && UNIQUE_EMAIL_CONSTRAINT.equals(violation.getConstraintName())) {
-        throw duplicateEmail();
-      }
-      throw failure;
-    }
+        createCustomer(email, fullName, normalizedPhone, passwords.encode(request.password()));
 
     if (firstAsset != null) {
       events.publishEvent(
@@ -192,6 +176,28 @@ public class OrganizationRegistrationService {
         null,
         airspaceClassification,
         airspaceMessage);
+  }
+
+  User registerVerifiedCustomer(VerifiedGmail account) {
+    if (users.findByNormalizedEmail(account.email()).isPresent()) {
+      throw duplicateEmail();
+    }
+    return createCustomer(account.email(), account.fullName(), null, null);
+  }
+
+  private User createCustomer(String email, String fullName, String phone, String passwordHash) {
+    User customer = new User(email, fullName, phone, null, passwordHash, UserStatus.ACTIVE);
+    customer.setOtpVerified(true);
+    customer.addRole(UserRole.CUSTOMER);
+    try {
+      return users.saveAndFlush(customer);
+    } catch (DataIntegrityViolationException failure) {
+      if (failure.getCause() instanceof ConstraintViolationException violation
+          && UNIQUE_EMAIL_CONSTRAINT.equals(violation.getConstraintName())) {
+        throw duplicateEmail();
+      }
+      throw failure;
+    }
   }
 
   private static AuthException duplicateEmail() {

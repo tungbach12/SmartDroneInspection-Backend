@@ -60,6 +60,7 @@ public class AuthRateLimitFilter extends OncePerRequestFilter {
         || path.endsWith("/auth/otp/send")
         || path.endsWith("/auth/otp/verify")
         || path.endsWith("/auth/google")
+        || path.endsWith("/auth/google/register")
         || path.endsWith("/auth/register")
         || path.endsWith("/airspace/evaluate"));
   }

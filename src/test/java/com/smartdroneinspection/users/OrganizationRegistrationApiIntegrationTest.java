@@ -1,9 +1,13 @@
 package com.smartdroneinspection.users;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.CoreMatchers.containsString;
 import static org.hamcrest.CoreMatchers.hasItem;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -13,6 +17,8 @@ import com.smartdroneinspection.assets.repository.AssetCategoryRepository;
 import com.smartdroneinspection.assets.repository.AssetRepository;
 import com.smartdroneinspection.users.domain.User;
 import com.smartdroneinspection.users.repository.UserRepository;
+import com.smartdroneinspection.users.security.GoogleTokenVerifier;
+import com.smartdroneinspection.users.security.GoogleTokenVerifier.VerifiedGmail;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -21,6 +27,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
@@ -38,6 +45,7 @@ class OrganizationRegistrationApiIntegrationTest {
   @Autowired AssetCategoryRepository categories;
   @Autowired AssetRepository assets;
   @Autowired JdbcTemplate jdbcTemplate;
+  @MockitoBean GoogleTokenVerifier googleVerifier;
 
   private MockMvc mockMvc;
 
@@ -49,6 +57,69 @@ class OrganizationRegistrationApiIntegrationTest {
                 org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers
                     .springSecurity())
             .build();
+  }
+
+  @Test
+  void googleRegistrationCreatesAnActiveCustomerSessionAndRejectsDuplicateEmail() throws Exception {
+    String email = UUID.randomUUID().toString().replace("-", "") + "@gmail.com";
+    when(googleVerifier.verifyGmail("google-credential"))
+        .thenReturn(new VerifiedGmail(email, "Google Customer"));
+    String body =
+        """
+        {"idToken":"google-credential","termsAccepted":true}
+        """;
+
+    mockMvc
+        .perform(
+            post("/api/v1/auth/google/register")
+                .with(csrf())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body))
+        .andExpect(status().isOk())
+        .andExpect(header().string("Set-Cookie", containsString("HttpOnly")))
+        .andExpect(jsonPath("$.data.user.email").value(email))
+        .andExpect(jsonPath("$.data.user.roles", hasItem("CUSTOMER")));
+
+    User customer = users.findByNormalizedEmail(email).orElseThrow();
+    assertThat(customer.active()).isTrue();
+    assertThat(customer.getPasswordHash()).isNull();
+
+    mockMvc
+        .perform(
+            post("/api/v1/auth/google/register")
+                .with(csrf())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body))
+        .andExpect(status().isConflict())
+        .andExpect(header().doesNotExist("Set-Cookie"))
+        .andExpect(jsonPath("$.code").value("EMAIL_ALREADY_EXISTS"));
+    assertThat(users.findByNormalizedEmail(email).orElseThrow().getId())
+        .isEqualTo(customer.getId());
+  }
+
+  @Test
+  void googleRegistrationRequiresTermsAcceptanceAndCsrf() throws Exception {
+    mockMvc
+        .perform(
+            post("/api/v1/auth/google/register")
+                .with(csrf())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    """
+                    {"idToken":"google-credential","termsAccepted":false}
+                    """))
+        .andExpect(status().isBadRequest());
+
+    mockMvc
+        .perform(
+            post("/api/v1/auth/google/register")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    """
+                    {"idToken":"google-credential","termsAccepted":true}
+                    """))
+        .andExpect(status().isForbidden());
+    verifyNoInteractions(googleVerifier);
   }
 
   @Test
