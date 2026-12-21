@@ -646,6 +646,60 @@ public class InspectionDroneHubService {
         inspectionId, sessionId, flightId, session, Instant.now());
   }
 
+  void capturePendingLiveTelemetry(FieldSession session) {
+    if (session == null || session.getId() == null) {
+      return;
+    }
+    UUID inspectionId = session.getInspectionId();
+    UUID sessionId = session.getId();
+    Instant endedAt = Instant.now();
+    boolean capturedAny = false;
+    if (flights != null) {
+      java.util.List<FieldSessionFlight> sessionFlights =
+          flights.findByFieldSessionIdOrderByFlightNumberAsc(sessionId);
+      if (!sessionFlights.isEmpty()) {
+        for (FieldSessionFlight flight : sessionFlights) {
+          if (flight.hasPersistedReport()) {
+            continue;
+          }
+          UUID flightId = flight.getId();
+          activeHubStreams.remove(flightId);
+          if (tryPersistLiveHubReport(session, inspectionId, flightId, flightId, endedAt)) {
+            capturedAny = true;
+          }
+        }
+        if (capturedAny) {
+          return;
+        }
+      }
+    }
+    boolean sessionHasReport =
+        session.getTelemetrySource() != null && !"NONE".equals(session.getTelemetrySource());
+    if (!sessionHasReport) {
+      activeHubStreams.remove(sessionId);
+      tryPersistLiveHubReport(session, inspectionId, null, sessionId, endedAt);
+    }
+  }
+
+  private boolean tryPersistLiveHubReport(
+      FieldSession session, UUID inspectionId, UUID flightId, UUID hubSlotId, Instant endedAt) {
+    try {
+      SmartDroneHubPort.FlightReport report = hub.flightReport(inspectionId, hubSlotId, endedAt);
+      if (report == null
+          || report.telemetrySource() == null
+          || "NONE".equalsIgnoreCase(report.telemetrySource())) {
+        return false;
+      }
+      String sanitizedFinalState = sanitizeFinalState(session, report.finalState());
+      persistHubFlightReport(
+          session, flightId, report, sanitizedFinalState, report.note(), endedAt);
+      clearHubSlotQuietly(inspectionId, hubSlotId);
+      return true;
+    } catch (RuntimeException ignored) {
+      return false;
+    }
+  }
+
   /** Aborts one active flight sortie while keeping its parent field session open. */
   @Transactional
   public SmartDroneHubPort.FlightReport abortFlight(
