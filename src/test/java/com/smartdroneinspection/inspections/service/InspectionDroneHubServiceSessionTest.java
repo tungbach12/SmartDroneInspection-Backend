@@ -404,6 +404,74 @@ class InspectionDroneHubServiceSessionTest {
         .isLessThan(10);
   }
 
+  @Test
+  void capturePendingLiveTelemetryPersistsUnrecordedFlightBeforeSessionClose() {
+    org.springframework.test.util.ReflectionTestUtils.setField(session, "id", sessionId);
+    UUID flightId = UUID.randomUUID();
+    FieldSessionFlightRepository flightRepo = mock(FieldSessionFlightRepository.class);
+    FieldSessionFlight openFlight =
+        new FieldSessionFlight(
+            sessionId, inspectionId, 1, java.time.LocalDate.of(2027, 1, 11), "Flight #1");
+    org.springframework.test.util.ReflectionTestUtils.setField(openFlight, "id", flightId);
+    when(flightRepo.findByFieldSessionIdOrderByFlightNumberAsc(sessionId))
+        .thenReturn(List.of(openFlight));
+    when(flightRepo.findByIdAndFieldSessionIdAndInspectionId(flightId, sessionId, inspectionId))
+        .thenReturn(Optional.of(openFlight));
+    SmartDroneHubPort.FlightReport liveReport =
+        new SmartDroneHubPort.FlightReport(
+            inspectionId,
+            flightId,
+            "SMARTDRONEHUB_SIMULATION",
+            Instant.parse("2027-01-11T06:52:10Z"),
+            Instant.parse("2027-01-11T06:56:00Z"),
+            230,
+            184.5,
+            24.0,
+            98,
+            79,
+            "LANDED",
+            "Simulated telemetry",
+            List.of(),
+            null);
+    when(hub.flightReport(eq(inspectionId), eq(flightId), any())).thenReturn(liveReport);
+
+    InspectionDroneHubService withFlightRepo =
+        new InspectionDroneHubService(
+            inspections,
+            sessions,
+            assets,
+            userAccess,
+            hub,
+            evidenceService,
+            new FlightLogParser(),
+            flightRepo,
+            null);
+
+    session.complete("Post-flight verified");
+    withFlightRepo.capturePendingLiveTelemetry(session);
+
+    assertThat(session.getTelemetrySource()).isEqualTo("SMARTDRONEHUB_SIMULATION");
+    assertThat(session.getFlightDurationSeconds()).isEqualTo(230);
+    assertThat(openFlight.hasPersistedReport()).isTrue();
+    assertThat(openFlight.getTelemetrySource()).isEqualTo("SMARTDRONEHUB_SIMULATION");
+    assertThat(openFlight.getDistanceFlownMeters()).isEqualByComparingTo("184.5");
+    verify(flightRepo).saveAndFlush(openFlight);
+    verify(hub).clearMission(inspectionId, flightId);
+  }
+
+  @Test
+  void capturePendingLiveTelemetryIgnoresMissingOrEmptyHubTelemetry() {
+    org.springframework.test.util.ReflectionTestUtils.setField(session, "id", sessionId);
+    when(hub.flightReport(eq(inspectionId), eq(sessionId), any()))
+        .thenThrow(new IllegalStateException("No active mission"));
+
+    session.complete("Post-flight verified");
+    service.capturePendingLiveTelemetry(session);
+
+    assertThat(session.getTelemetrySource()).isNull();
+    assertThat(session.getFlightDurationSeconds()).isNull();
+  }
+
   private static void assertBusinessCode(
       org.assertj.core.api.ThrowableAssert.ThrowingCallable callable, String code) {
     assertThatThrownBy(callable)

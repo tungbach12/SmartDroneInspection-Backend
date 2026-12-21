@@ -58,10 +58,17 @@ public class InspectionFieldSessionService {
   private final ObjectProvider<FieldSessionFlightRepository> flightsProvider;
   private final ObjectProvider<InspectionReportRepository> reportsProvider;
   private Optional<PlatformAuditPort> auditPort = Optional.empty();
+  private ObjectProvider<InspectionDroneHubService> droneHubServiceProvider;
 
   @Autowired
   void setAuditPort(Optional<PlatformAuditPort> auditPort) {
     this.auditPort = auditPort != null ? auditPort : Optional.empty();
+  }
+
+  @Autowired
+  void setDroneHubServiceProvider(
+      ObjectProvider<InspectionDroneHubService> droneHubServiceProvider) {
+    this.droneHubServiceProvider = droneHubServiceProvider;
   }
 
   private static final String SESSION_SCOPE_DENIED = "SESSION_SCOPE_DENIED";
@@ -642,6 +649,12 @@ public class InspectionFieldSessionService {
       session.complete(outcomeNotes, DemoClock.now());
       if (postFlightChecklistSnapshot != null && !postFlightChecklistSnapshot.isEmpty()) {
         session.recordPostFlightSnapshot(postFlightChecklistSnapshot);
+      }
+      if (droneHubServiceProvider != null) {
+        InspectionDroneHubService droneHubService = droneHubServiceProvider.getIfAvailable();
+        if (droneHubService != null) {
+          droneHubService.capturePendingLiveTelemetry(session);
+        }
       }
       inspection.completeFieldSession();
     } catch (IllegalArgumentException exception) {
