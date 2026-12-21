@@ -95,6 +95,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -971,7 +972,7 @@ public class ContractWorkflowService
     requireAssignedManager(request, manager);
     requireQuoteFirstOccurrenceWindow(request, input.plannedStartAt(), input.plannedEndAt());
     if (request.getRequestType() == RequestType.RECURRING) {
-      validateRecurringQuoteSchedule(request, input.plannedStartAt());
+      validateRecurringQuoteSchedule(request, input.plannedStartAt(), input.plannedEndAt());
     }
     Asset asset =
         assets
@@ -1125,7 +1126,8 @@ public class ContractWorkflowService
     requireQuoteFirstOccurrenceWindow(
         request, input.firstOccurrenceStartAt(), input.firstOccurrenceEndAt());
     if (request.getRequestType() == RequestType.RECURRING) {
-      validateRecurringQuoteSchedule(request, input.firstOccurrenceStartAt());
+      validateRecurringQuoteSchedule(
+          request, input.firstOccurrenceStartAt(), input.firstOccurrenceEndAt());
     }
     partners.validateRequiredDroneFeatureCodes(input.requiredDroneFeatureCodes());
 
@@ -1522,6 +1524,7 @@ public class ContractWorkflowService
     requireQuotedOccurrenceWindow(
         request,
         acceptedQuote.getFirstOccurrenceStartAt(),
+        acceptedQuote.getFirstOccurrenceEndAt(),
         input.plannedStartAt(),
         input.plannedEndAt());
     List<String> acceptedFeatures = stringList(acceptedSnapshot.get("requiredDroneFeatureCodes"));
@@ -4699,7 +4702,8 @@ public class ContractWorkflowService
     }
 
     if (request.getRequestType() == RequestType.RECURRING) {
-      validateRecurringQuoteSchedule(request, quote.getFirstOccurrenceStartAt());
+      validateRecurringQuoteSchedule(
+          request, quote.getFirstOccurrenceStartAt(), quote.getFirstOccurrenceEndAt());
     }
     validatePartnerEligibilityForQuote(request, quote);
 
@@ -4753,9 +4757,23 @@ public class ContractWorkflowService
               ? quote.getFirstOccurrenceStartAt()
               : date.atTime(firstTime).atZone(zone).toInstant();
       Instant end = start.plus(duration);
+      LocalDate endDate = end.minusNanos(1).atZone(zone).toLocalDate();
+      if (boundedByCustomerEndDate
+          && (endDate.isAfter(request.getRequestedUntil())
+              || (request.getRecurrenceEndDate() != null
+                  && endDate.isAfter(request.getRecurrenceEndDate())))) {
+        throw failure(
+            HttpStatus.BAD_REQUEST,
+            "RECURRENCE_INVALID",
+            "Occurrence falls outside the requested recurrence range");
+      }
+      LocalTime localStart = start.atZone(zone).toLocalTime();
+      LocalTime localEnd = end.atZone(zone).toLocalTime();
       if (date.isBefore(request.getRequestedFrom())
-          || start.atZone(zone).toLocalTime().isBefore(request.getWindowStart())
-          || end.atZone(zone).toLocalTime().isAfter(request.getWindowEnd())) {
+          || localStart.isBefore(request.getWindowStart())
+          || localStart.isAfter(request.getWindowEnd())
+          || localEnd.isBefore(request.getWindowStart())
+          || localEnd.isAfter(request.getWindowEnd())) {
         throw failure(
             HttpStatus.BAD_REQUEST,
             "RECURRENCE_INVALID",
@@ -4900,9 +4918,13 @@ public class ContractWorkflowService
     return request.getAssetId() != null ? List.of(request.getAssetId()) : List.of();
   }
 
-  private void validateRecurringQuoteSchedule(ServiceRequest request, Instant firstStartAt) {
+  private void validateRecurringQuoteSchedule(
+      ServiceRequest request, Instant firstStartAt, Instant firstEndAt) {
     ZoneId zone = ZoneId.of(request.getTimezone());
     LocalDate firstDate = firstStartAt.atZone(zone).toLocalDate();
+    LocalDate firstEndDate =
+        firstEndAt != null ? firstEndAt.minusNanos(1).atZone(zone).toLocalDate() : firstDate;
+    long spanDays = Math.max(0L, ChronoUnit.DAYS.between(firstDate, firstEndDate));
     if (firstDate.isBefore(request.getRequestedFrom())) {
       throw failure(
           HttpStatus.BAD_REQUEST,
@@ -4912,7 +4934,8 @@ public class ContractWorkflowService
     LocalDate occurrenceEnd;
     if (request.getOccurrenceCount() != null) {
       // The customer bought a fixed number of visits. Moving the first date shifts the whole term.
-      occurrenceEnd = recurrenceDate(request, firstDate, request.getOccurrenceCount() - 1);
+      occurrenceEnd =
+          recurrenceDate(request, firstDate, request.getOccurrenceCount() - 1).plusDays(spanDays);
     } else {
       // The customer chose an end date. It stays fixed; a later start must still fit two visits.
       occurrenceEnd = request.getRecurrenceEndDate();
@@ -4922,7 +4945,7 @@ public class ContractWorkflowService
             "RECURRENCE_INVALID",
             "The recurring schedule contract term has changed; create a new request with a valid end date");
       }
-      if (firstDate.isAfter(occurrenceEnd)) {
+      if (firstEndDate.isAfter(occurrenceEnd)) {
         throw failure(
             HttpStatus.BAD_REQUEST,
             "RECURRENCE_INVALID",
@@ -4932,7 +4955,7 @@ public class ContractWorkflowService
     int count = 0;
     for (int index = 0; index <= 100; index++) {
       LocalDate date = recurrenceDate(request, firstDate, index);
-      if (date.isAfter(occurrenceEnd)) break;
+      if (date.plusDays(spanDays).isAfter(occurrenceEnd)) break;
       count++;
     }
     if (count < 2) {
@@ -5022,13 +5045,18 @@ public class ContractWorkflowService
   private int estimateOccurrenceCount(ServiceRequest request, ServiceRequestQuote quote) {
     ZoneId zone = ZoneId.of(request.getTimezone());
     LocalDate firstDate = quote.getFirstOccurrenceStartAt().atZone(zone).toLocalDate();
+    LocalDate firstEndDate =
+        quote.getFirstOccurrenceEndAt() != null
+            ? quote.getFirstOccurrenceEndAt().minusNanos(1).atZone(zone).toLocalDate()
+            : firstDate;
+    long spanDays = Math.max(0L, ChronoUnit.DAYS.between(firstDate, firstEndDate));
     LocalDate lastDate =
         request.getRecurrenceEndDate().isBefore(request.getRequestedUntil())
             ? request.getRecurrenceEndDate()
             : request.getRequestedUntil();
     int count = 0;
     LocalDate date = firstDate;
-    while (!date.isAfter(lastDate) && count < 100) {
+    while (!date.plusDays(spanDays).isAfter(lastDate) && count < 100) {
       count++;
       date = recurrenceDate(request, firstDate, count);
     }
@@ -5095,9 +5123,9 @@ public class ContractWorkflowService
   }
 
   /**
-   * The Manager may move the first inspection later than the customer's requested date. The quote
-   * still has to use the customer's daily time window, and an end-date recurring quote may not run
-   * past the customer-selected end date.
+   * The Manager may move the first inspection later than the customer's requested date and span
+   * multiple work days. The quote still has to use the customer's daily time window, and an
+   * end-date recurring quote may not run past the customer-selected end date.
    */
   private void requireQuoteFirstOccurrenceWindow(
       ServiceRequest request, Instant start, Instant end) {
@@ -5107,26 +5135,30 @@ public class ContractWorkflowService
     ZoneId zone = ZoneId.of(request.getTimezone());
     LocalDate date = start.atZone(zone).toLocalDate();
     LocalDate endDate = end.minusNanos(1).atZone(zone).toLocalDate();
-    if (!date.equals(endDate)) {
-      throw failure(
-          HttpStatus.BAD_REQUEST,
-          "OUTSIDE_REQUESTED_WINDOW",
-          "The first occurrence must start and end on the same day");
-    }
     if (date.isBefore(request.getRequestedFrom())) {
       throw failure(
           HttpStatus.BAD_REQUEST,
           "OUTSIDE_REQUESTED_WINDOW",
           "The first occurrence cannot be earlier than the customer-requested date");
     }
-    if (request.getRequestType() == RequestType.RECURRING
-        && request.getOccurrenceCount() == null
-        && (request.getRecurrenceEndDate() == null
-            || date.isAfter(request.getRecurrenceEndDate()))) {
-      throw failure(
-          HttpStatus.BAD_REQUEST,
-          "OUTSIDE_REQUESTED_WINDOW",
-          "The first occurrence must be on or before the customer-selected end date");
+    if (request.getRequestType() == RequestType.RECURRING) {
+      LocalTime firstTime = start.atZone(zone).toLocalTime();
+      Instant nextStart =
+          recurrenceDate(request, date, 1).atTime(firstTime).atZone(zone).toInstant();
+      if (end.isAfter(nextStart)) {
+        throw failure(
+            HttpStatus.BAD_REQUEST,
+            "OUTSIDE_REQUESTED_WINDOW",
+            "An occurrence cannot extend past the start of the next recurring occurrence");
+      }
+      if (request.getOccurrenceCount() == null
+          && (request.getRecurrenceEndDate() == null
+              || endDate.isAfter(request.getRecurrenceEndDate()))) {
+        throw failure(
+            HttpStatus.BAD_REQUEST,
+            "OUTSIDE_REQUESTED_WINDOW",
+            "The first occurrence must be on or before the customer-selected end date");
+      }
     }
     requireDailyTimeWindow(request, start, end, zone);
   }
@@ -5136,32 +5168,36 @@ public class ContractWorkflowService
    * Customer accepted. A count-based recurring term shifts with the quoted first date.
    */
   private void requireQuotedOccurrenceWindow(
-      ServiceRequest request, Instant acceptedFirstStartAt, Instant start, Instant end) {
+      ServiceRequest request,
+      Instant acceptedFirstStartAt,
+      Instant acceptedFirstEndAt,
+      Instant start,
+      Instant end) {
     if (start == null || end == null || !end.isAfter(start)) {
       throw failure(HttpStatus.BAD_REQUEST, "INVALID_DATES", "Occurrence end must be after start");
     }
     ZoneId zone = ZoneId.of(request.getTimezone());
     LocalDate date = start.atZone(zone).toLocalDate();
     LocalDate endDate = end.minusNanos(1).atZone(zone).toLocalDate();
-    if (!date.equals(endDate)) {
-      throw failure(
-          HttpStatus.BAD_REQUEST,
-          "OUTSIDE_REQUESTED_WINDOW",
-          "An occurrence must start and end on the same day");
-    }
     LocalDate firstDate = acceptedFirstStartAt.atZone(zone).toLocalDate();
+    LocalDate acceptedEndDate =
+        acceptedFirstEndAt != null
+            ? acceptedFirstEndAt.minusNanos(1).atZone(zone).toLocalDate()
+            : firstDate;
+    long spanDays = Math.max(0L, ChronoUnit.DAYS.between(firstDate, acceptedEndDate));
     LocalDate lastDate;
     if (request.getRequestType() == RequestType.ONE_TIME) {
-      lastDate = firstDate;
+      lastDate = acceptedEndDate;
     } else if (request.getOccurrenceCount() != null) {
-      lastDate = recurrenceDate(request, firstDate, request.getOccurrenceCount() - 1);
+      lastDate =
+          recurrenceDate(request, firstDate, request.getOccurrenceCount() - 1).plusDays(spanDays);
     } else {
       lastDate =
           request.getRecurrenceEndDate() != null
               ? request.getRecurrenceEndDate()
               : request.getRequestedUntil();
     }
-    if (date.isBefore(firstDate) || date.isAfter(lastDate)) {
+    if (date.isBefore(firstDate) || endDate.isAfter(lastDate)) {
       throw failure(
           HttpStatus.BAD_REQUEST,
           "OUTSIDE_REQUESTED_WINDOW",
@@ -5174,7 +5210,10 @@ public class ContractWorkflowService
       ServiceRequest request, Instant start, Instant end, ZoneId zone) {
     LocalTime localStart = start.atZone(zone).toLocalTime();
     LocalTime localEnd = end.atZone(zone).toLocalTime();
-    if (localStart.isBefore(request.getWindowStart()) || localEnd.isAfter(request.getWindowEnd())) {
+    if (localStart.isBefore(request.getWindowStart())
+        || localStart.isAfter(request.getWindowEnd())
+        || localEnd.isBefore(request.getWindowStart())
+        || localEnd.isAfter(request.getWindowEnd())) {
       throw failure(
           HttpStatus.BAD_REQUEST,
           "OUTSIDE_REQUESTED_WINDOW",

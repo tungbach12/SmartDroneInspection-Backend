@@ -4415,4 +4415,112 @@ class ContractWorkflowServiceTest {
     verify(occurrences, never()).saveAndFlush(any(ServiceRequestOccurrence.class));
     verify(requests, never()).saveAndFlush(any(ServiceRequest.class));
   }
+
+  @Test
+  void allowsMultiDayOneTimeQuoteAndMultiDayDispatchWithinAcceptedWindow() {
+    UUID requestId = UUID.randomUUID();
+    UUID occurrenceId = UUID.randomUUID();
+    ServiceRequest request =
+        requestWithId(requestId, LocalDate.of(2027, 2, 10), LocalDate.of(2027, 2, 10));
+    when(requests.findWithLockById(requestId)).thenReturn(Optional.of(request));
+    when(quotes.findWithLockByRequestId(requestId)).thenReturn(Optional.empty());
+    when(quotes.saveAndFlush(any(ServiceRequestQuote.class)))
+        .thenAnswer(invocation -> invocation.getArgument(0));
+    when(occurrences.findByRequestIdOrderByOccurrenceIndexAsc(requestId)).thenReturn(List.of());
+    when(messages.findByRequestIdOrderByCreatedAtAscIdAsc(requestId)).thenReturn(List.of());
+
+    Instant quoteStart = Instant.parse("2027-02-10T08:00:00Z");
+    Instant quoteEnd = Instant.parse("2027-02-12T10:02:00Z");
+    when(quotes.findByRequestId(requestId))
+        .thenAnswer(invocation -> Optional.of(quoteEntity(requestId, quoteStart, quoteEnd)));
+    var quoted = service.saveQuote(managerId, requestId, quote(quoteStart, quoteEnd));
+
+    assertThat(quoted.currentQuote()).isNotNull();
+    assertThat(quoted.currentQuote().firstOccurrenceStartAt()).isEqualTo(quoteStart);
+    assertThat(quoted.currentQuote().firstOccurrenceEndAt()).isEqualTo(quoteEnd);
+
+    ServiceRequestQuote acceptedQuote = quoteEntity(requestId, quoteStart, quoteEnd);
+    request.acceptQuote(acceptedQuote, customerId);
+    request.recordSignedContract(
+        "contracts/key", "signed.pdf", "application/pdf", 8, "a".repeat(64), managerId);
+    markDepositPaid(request);
+    ServiceRequestOccurrence occurrence =
+        new ServiceRequestOccurrence(requestId, 1, quoteStart, quoteEnd);
+    occurrence.confirmDeposit("DEP-MULTI", "SEPAY", Instant.now());
+
+    when(occurrences.findWithLockById(occurrenceId)).thenReturn(Optional.of(occurrence));
+    when(occurrences.hasScheduleConflict(any(), any(), any(), any())).thenReturn(false);
+    when(occurrences.findByRequestIdOrderByOccurrenceIndexAsc(requestId))
+        .thenReturn(List.of(occurrence));
+    when(quotes.findByRequestId(requestId)).thenReturn(Optional.of(acceptedQuote));
+    when(assignment.assign(any(), any(), any(), any(), any(), any(), any()))
+        .thenReturn(UUID.randomUUID());
+
+    Instant dispatchStart = Instant.parse("2027-02-10T09:00:00Z");
+    Instant dispatchEnd = Instant.parse("2027-02-11T16:00:00Z");
+    var assigned =
+        service.assignOccurrence(
+            managerId,
+            requestId,
+            occurrenceId,
+            new AssignOccurrenceRequest(dispatchStart, dispatchEnd, inspectorId, droneId));
+
+    assertThat(assigned.status()).isEqualTo(ServiceRequestStatus.ASSIGNED);
+    assertThat(occurrence.getPlannedStartAt()).isEqualTo(dispatchStart);
+    assertThat(occurrence.getPlannedEndAt()).isEqualTo(dispatchEnd);
+  }
+
+  @Test
+  void rejectsMultiDayQuoteWhenEndTimeFallsBeforeCustomerDailyWindowStart() {
+    UUID requestId = UUID.randomUUID();
+    ServiceRequest request =
+        requestWithId(requestId, LocalDate.of(2027, 2, 10), LocalDate.of(2027, 2, 10));
+    when(requests.findWithLockById(requestId)).thenReturn(Optional.of(request));
+    when(quotes.findWithLockByRequestId(requestId)).thenReturn(Optional.empty());
+
+    assertThatThrownBy(
+            () ->
+                service.saveQuote(
+                    managerId,
+                    requestId,
+                    quote(
+                        Instant.parse("2027-02-10T08:00:00Z"),
+                        Instant.parse("2027-02-11T06:00:00Z"))))
+        .isInstanceOfSatisfying(
+            BusinessException.class,
+            error -> assertThat(error.code()).isEqualTo("OUTSIDE_REQUESTED_WINDOW"));
+  }
+
+  @Test
+  void allowsMultiDayRecurringQuoteAndRejectsOverlapIntoNextOccurrence() {
+    UUID requestId = UUID.randomUUID();
+    ServiceRequest request = recurringRequest(requestId, 3, null);
+    when(requests.findWithLockById(requestId)).thenReturn(Optional.of(request));
+    when(quotes.findWithLockByRequestId(requestId)).thenReturn(Optional.empty());
+    when(quotes.saveAndFlush(any(ServiceRequestQuote.class)))
+        .thenAnswer(invocation -> invocation.getArgument(0));
+    when(occurrences.findByRequestIdOrderByOccurrenceIndexAsc(requestId)).thenReturn(List.of());
+    when(messages.findByRequestIdOrderByCreatedAtAscIdAsc(requestId)).thenReturn(List.of());
+
+    Instant validStart = Instant.parse("2027-02-01T08:00:00Z");
+    Instant validEnd = Instant.parse("2027-02-02T16:00:00Z");
+    when(quotes.findByRequestId(requestId))
+        .thenReturn(Optional.of(quoteEntity(requestId, validStart, validEnd)));
+    var valid = service.saveQuote(managerId, requestId, quote(validStart, validEnd));
+    assertThat(valid.currentQuote().firstOccurrenceEndAt()).isEqualTo(validEnd);
+
+    ServiceRequest overlappingRequest = recurringRequest(requestId, 3, null);
+    when(requests.findWithLockById(requestId)).thenReturn(Optional.of(overlappingRequest));
+    assertThatThrownBy(
+            () ->
+                service.saveQuote(
+                    managerId,
+                    requestId,
+                    quote(
+                        Instant.parse("2027-02-01T08:00:00Z"),
+                        Instant.parse("2027-02-09T10:00:00Z"))))
+        .isInstanceOfSatisfying(
+            BusinessException.class,
+            error -> assertThat(error.code()).isEqualTo("OUTSIDE_REQUESTED_WINDOW"));
+  }
 }
