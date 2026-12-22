@@ -152,13 +152,18 @@ class ContractNotificationServiceTest {
             Instant.now()));
 
     ArgumentCaptor<Notification> captor = ArgumentCaptor.forClass(Notification.class);
-    verify(notificationRepository, times(6)).saveAndFlush(captor.capture());
+    verify(notificationRepository, times(7)).saveAndFlush(captor.capture());
+    assertThat(captor.getAllValues())
+        .filteredOn(n -> "REFUND_INITIATED".equals(n.getEventType()))
+        .extracting(Notification::getRecipientUserId)
+        .containsExactlyInAnyOrder(customerId, managerId, inspectorId);
     assertThat(captor.getAllValues())
         .extracting(Notification::getEventType)
         .containsExactlyInAnyOrder(
             "REPORT_ACCEPTED_BY_CUSTOMER",
             "PAYOUT_SETTLED",
             "PAYOUT_SETTLED",
+            "REFUND_INITIATED",
             "REFUND_INITIATED",
             "REFUND_INITIATED",
             "RECEIVABLE_RECOVERY_RECORDED");

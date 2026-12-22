@@ -17,7 +17,10 @@ public record PaymentOverdueEvent(
     UUID inspectorId,
     AdvanceStatus advanceStatus,
     Long orderCode,
-    BigDecimal advanceDue) {
+    BigDecimal advanceDue,
+    java.util.Set<String> recipients,
+    int planDays,
+    int restrictionDays) {
   public enum AdvanceStatus {
     NONE,
     HELD,

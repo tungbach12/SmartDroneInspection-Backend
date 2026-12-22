@@ -12,4 +12,6 @@ public record PaymentReminderEvent(
     UUID customerId,
     Instant dueAt,
     BigDecimal balance,
-    int daysLeft) {}
+    int daysLeft,
+    UUID managerId,
+    java.util.Set<String> recipients) {}

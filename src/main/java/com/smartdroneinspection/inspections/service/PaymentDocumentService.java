@@ -68,6 +68,7 @@ public class PaymentDocumentService {
           "PAYMENT_SERVICE_UNAVAILABLE",
           "Payment documents are unavailable because the payment service is not configured");
     }
+    String recordedReference = acceptancePort.get().paymentDocumentReference(actorId, inspectionId);
     InspectionReportAcceptancePort.PaymentStatusDetails status =
         acceptancePort.get().getPaymentStatus(actorId, inspectionId);
 
@@ -104,7 +105,9 @@ public class PaymentDocumentService {
             paidDeposit == null ? null : status.balanceAmount(),
             status.paymentStatus(),
             status.paymentMethod(),
-            kind == PaymentDocumentRenderer.Kind.RECEIPT ? paymentReference(status) : null,
+            kind == PaymentDocumentRenderer.Kind.RECEIPT
+                ? paymentReference(status, recordedReference)
+                : null,
             kind == PaymentDocumentRenderer.Kind.RECEIPT ? status.paymentConfirmedAt() : null,
             status.paymentDueAt(),
             status.paymentDueAt() != null && DemoClock.now().isAfter(status.paymentDueAt()),
@@ -142,8 +145,7 @@ public class PaymentDocumentService {
   /**
    * Resolves the inspection through a scoped repository query, so a caller with the right role but
    * the wrong organization receives not-found rather than another customer's payment document. A
-   * Manager or Admin may read a payment document for review; an Inspector assigned to the mission
-   * may read it because it is part of their own payout record.
+   * second check in contracts verifies the Manager assignment before rendering.
    */
   private Inspection requireScopedInspection(UUID actorId, UUID inspectionId) {
     UserAccess.ActiveUser actor = userAccess.findActiveUser(actorId).orElseThrow(this::notFound);
@@ -151,7 +153,7 @@ public class PaymentDocumentService {
       return inspections.findById(inspectionId).orElseThrow(this::notFound);
     }
     if (actor.hasRole(Roles.INSPECTOR)) {
-      return inspections.findAssignedByInspector(inspectionId, actorId).orElseThrow(this::notFound);
+      throw notFound();
     }
     if (actor.ownerCustomerId() == null) {
       throw notFound();
@@ -190,7 +192,8 @@ public class PaymentDocumentService {
   }
 
   private static String paymentReference(
-      InspectionReportAcceptancePort.PaymentStatusDetails status) {
+      InspectionReportAcceptancePort.PaymentStatusDetails status, String recordedReference) {
+    if (recordedReference != null && !recordedReference.isBlank()) return recordedReference.trim();
     if (status.orderCode() == null || status.orderCode() <= 0) {
       return null;
     }

@@ -55,7 +55,9 @@ class PaymentOverdueNotificationListenerTest {
               CUSTOMER_ID,
               DUE_AT,
               new java.math.BigDecimal("700000"),
-              days);
+              days,
+              null,
+              Set.of("CUSTOMER"));
       String key = "PAYMENT_REMINDER:" + OCCURRENCE_ID + ":" + days + ":" + CUSTOMER_ID;
       when(notifications.existsByDeduplicationKey(key)).thenReturn(false, true);
       listener.onPaymentReminder(event);
@@ -94,7 +96,10 @@ class PaymentOverdueNotificationListenerTest {
             UUID.randomUUID(),
             PaymentOverdueEvent.AdvanceStatus.PENDING,
             123L,
-            java.math.BigDecimal.ONE);
+            java.math.BigDecimal.ONE,
+            Set.of("MANAGER", "CUSTOMER"),
+            15,
+            30);
     listener.onPaymentOverdue(e);
     var captor = ArgumentCaptor.forClass(Notification.class);
     verify(notifications, times(3)).saveAndFlush(captor.capture());
@@ -135,7 +140,64 @@ class PaymentOverdueNotificationListenerTest {
             null,
             PaymentOverdueEvent.AdvanceStatus.NONE,
             null,
-            null));
+            null,
+            Set.of("MANAGER"),
+            15,
+            30));
     verifyNoInteractions(userAccess, notifications);
+  }
+
+  @Test
+  void customOverdueDateOnlyNotifiesSelectedCustomer() {
+    listener.onPaymentOverdue(
+        new PaymentOverdueEvent(
+            OCCURRENCE_ID,
+            REQUEST_ID,
+            2,
+            null,
+            CUSTOMER_ID,
+            UUID.randomUUID(),
+            DUE_AT,
+            java.math.BigDecimal.TEN,
+            12,
+            null,
+            PaymentOverdueEvent.AdvanceStatus.NONE,
+            null,
+            null,
+            Set.of("CUSTOMER"),
+            5,
+            12));
+    verify(notifications)
+        .saveAndFlush(
+            argThat(
+                n ->
+                    CUSTOMER_ID.equals(n.getRecipientUserId())
+                        && n.getBody().contains("New requests are paused")));
+    verifyNoInteractions(userAccess);
+  }
+
+  @Test
+  void customEarlyReminderCanBeManagerOnly() {
+    var manager = UUID.randomUUID();
+    when(userAccess.findActiveUser(manager))
+        .thenReturn(java.util.Optional.of(new UserAccess.ActiveUser(manager, Set.of("MANAGER"))));
+    listener.onPaymentReminder(
+        new PaymentReminderEvent(
+            OCCURRENCE_ID,
+            REQUEST_ID,
+            2,
+            INSPECTION_ID,
+            CUSTOMER_ID,
+            DUE_AT,
+            java.math.BigDecimal.TEN,
+            6,
+            manager,
+            Set.of("MANAGER")));
+    verify(notifications)
+        .saveAndFlush(
+            argThat(
+                n ->
+                    manager.equals(n.getRecipientUserId())
+                        && n.getTargetPath().startsWith("/manager/")));
   }
 }

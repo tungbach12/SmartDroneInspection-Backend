@@ -30,7 +30,10 @@ public record FinanceHistoryItemResponse(
       String assetName,
       UUID inspectorId,
       String inspectorName) {
-    BigDecimal resolvedAmount = occurrence.getRemainingBalanceDue();
+    BigDecimal resolvedAmount =
+        occurrence.getCapturedSettlement() != null
+            ? occurrence.getCapturedSettlement()
+            : occurrence.getRemainingBalanceDue();
     return new FinanceHistoryItemResponse(
         occurrence.getId(),
         occurrence.getRequestId(),
@@ -43,7 +46,7 @@ public record FinanceHistoryItemResponse(
         inspectorName,
         occurrence.getCurrency(),
         resolvedAmount,
-        occurrence.getPaymentStatus().name(),
+        occurrence.getSettlementStatus(),
         occurrence.getPaymentMethod(),
         occurrence.getPaymentReference(),
         occurrence.getPaymentConfirmedAt());
@@ -86,6 +89,8 @@ public record FinanceHistoryItemResponse(
 
   public static String resolveInspectorPayoutMethod(
       ServiceRequestOccurrence occurrence, String reference) {
+    if (occurrence.getPayout() != null && occurrence.getPayout().getTransferMethod() != null)
+      return occurrence.getPayout().getTransferMethod();
     if (occurrence.getPayoutOrderCode() != null
         || (reference != null && reference.toUpperCase(Locale.ROOT).startsWith("SEPAY"))) {
       return "SEPAY";

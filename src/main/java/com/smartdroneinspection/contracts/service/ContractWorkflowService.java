@@ -12,12 +12,12 @@ import com.smartdroneinspection.contracts.api.dto.request.CompleteOccurrenceRefu
 import com.smartdroneinspection.contracts.api.dto.request.ConfirmOccurrencePaymentRequest;
 import com.smartdroneinspection.contracts.api.dto.request.CreateServiceRequest;
 import com.smartdroneinspection.contracts.api.dto.request.EvaluatePartnerCandidatesRequest;
-import com.smartdroneinspection.contracts.api.dto.request.InitiateOccurrenceRefundRequest;
 import com.smartdroneinspection.contracts.api.dto.request.IssueServiceQuoteRequest;
 import com.smartdroneinspection.contracts.api.dto.request.ReconcileRefundAllocationRequest;
 import com.smartdroneinspection.contracts.api.dto.request.RecordInspectorPayoutAdvanceRequest;
 import com.smartdroneinspection.contracts.api.dto.request.RecordInspectorReceivableRecoveryRequest;
 import com.smartdroneinspection.contracts.api.dto.request.RecordOccurrencePayoutRequest;
+import com.smartdroneinspection.contracts.api.dto.response.CashLedgerResponse;
 import com.smartdroneinspection.contracts.api.dto.response.CollectionResponse;
 import com.smartdroneinspection.contracts.api.dto.response.ContractDepositHistoryItemResponse;
 import com.smartdroneinspection.contracts.api.dto.response.ContractDepositPolicyResponse;
@@ -152,6 +152,13 @@ public class ContractWorkflowService
   private final SepayGateway sepayGateway;
   private final VnPayGateway vnPayGateway;
   private final JdbcTemplate jdbcTemplate;
+  private java.util.function.Supplier<PaymentPolicy> paymentPolicy = PaymentPolicy::defaults;
+
+  @Autowired
+  void setPaymentPolicies(PaymentPolicyService policies) {
+    paymentPolicy = policies::current;
+  }
+
   private final ApplicationEventPublisher events;
   private Optional<ServiceRefundRepository> refundRepository = Optional.empty();
   private Optional<InspectorReceivableRepository> receivables = Optional.empty();
@@ -411,6 +418,18 @@ public class ContractWorkflowService
   @Transactional
   public ServiceRequestResponse create(UUID actorId, CreateServiceRequest input) {
     UserAccess.ActiveUser actor = requireActor(actorId, Mf2ActorPolicy.ActorKind.CUSTOMER);
+    Instant now = DemoClock.now();
+    int restrictionDays = paymentPolicy.get().restrictionDays();
+    for (var due : occurrences.findPendingOrDueByCustomer(actor.ownerCustomerId())) {
+      if (PaymentDueExpiryService.daysOverdue(due, now) >= restrictionDays) {
+        throw failure(
+            HttpStatus.CONFLICT,
+            "CUSTOMER_BALANCE_OVERDUE",
+            "Please pay all balances overdue by "
+                + restrictionDays
+                + " days or more before creating a new inspection request.");
+      }
+    }
     UUID sourceInspectionId = input.sourceInspectionId();
     List<UUID> targetAssetIds = input.resolvedAssetIds();
     if (targetAssetIds.isEmpty()) {
@@ -1825,6 +1844,7 @@ public class ContractWorkflowService
           "Payment amount must exactly match remaining balance due: " + expectedDue);
     }
     try {
+      if (!alreadyPaid) checkManualReference(input.paymentReference());
       occurrence.confirmPayment(input.paymentReference(), input.amount(), manager.id());
       markPayoutEligibleAfterCustomerPayment(occurrence);
     } catch (IllegalStateException ex) {
@@ -1944,15 +1964,8 @@ public class ContractWorkflowService
     if (occurrence == null || occurrence.getId() == null) {
       return;
     }
-    UUID customerUserId =
-        requests != null && occurrence.getRequestId() != null
-            ? requests
-                .findById(occurrence.getRequestId())
-                .map(ServiceRequest::getOwnerCustomerId)
-                .orElse(null)
-            : null;
     recordFinanceAudit(
-        customerUserId,
+        occurrence.getPaymentConfirmedByUserId(),
         "SERVICE_OCCURRENCE",
         occurrence.getId(),
         "PAYMENT_SETTLED",
@@ -1979,35 +1992,167 @@ public class ContractWorkflowService
             occurrence.getPayoutAdvanceRecoveredAmount()));
   }
 
+  public record RefundReview(
+      int days,
+      Instant deadline,
+      boolean eligible,
+      BigDecimal amount,
+      Boolean inspectorPaid,
+      List<RefundDecision> history) {}
+
+  public record RefundDecision(
+      UUID id,
+      String status,
+      String reason,
+      Instant requestedAt,
+      String rejection,
+      String transferReference,
+      BigDecimal amount,
+      String requestReference) {}
+
+  private int refundDays() {
+    return jdbcTemplate.queryForObject(
+        """
+        SELECT refund_days FROM payment_policies WHERE singleton
+        """,
+        Integer.class);
+  }
+
   @Transactional
-  public ServiceRequestResponse initiateOccurrenceRefund(
-      UUID actorId, UUID requestId, UUID occurrenceId, InitiateOccurrenceRefundRequest input) {
-    UserAccess.ActiveUser manager = requireActor(actorId, Mf2ActorPolicy.ActorKind.MANAGER);
-    ServiceRequest request = requireRequestForManagerLocked(manager, requestId);
-    ServiceRequestOccurrence occurrence = requireOccurrenceLocked(requestId, occurrenceId);
-    if (refundRepository.isPresent()
-        && refundRepository
-            .get()
-            .existsByRequestReferenceIgnoreCase(input.requestReference().trim())) {
-      throw failure(
-          HttpStatus.CONFLICT,
-          "REFUND_REQUEST_REFERENCE_DUPLICATE",
-          "Refund request reference has already been used");
+  public int refundWindow(UUID actorId, Integer days) {
+    if (users.findActiveUser(actorId).filter(user -> user.hasRole(Roles.ADMIN)).isEmpty())
+      throw forbidden();
+    if (days == null) return refundDays();
+    if (days < 1 || days > 365)
+      throw failure(HttpStatus.BAD_REQUEST, "INVALID_REFUND_WINDOW", "Choose 1 to 365 days");
+    jdbcTemplate.update("UPDATE payment_policies SET refund_days=? WHERE singleton", days);
+    jdbcTemplate.update(
+        """
+        INSERT INTO audit_events(actor_user_id,action,aggregate_type,aggregate_id,after_status,safe_metadata)
+        VALUES (?,'MF4_REFUND_WINDOW','REFUND_POLICY',?,'UPDATED',jsonb_build_object('days',?::int))
+        """,
+        actorId,
+        new UUID(0, 0),
+        days);
+    return days;
+  }
+
+  private static boolean customerRefund(ServiceRefund r, ServiceRequest request) {
+    return request.getOwnerCustomerId().equals(r.getInitiatedByUserId());
+  }
+
+  @Transactional(readOnly = true)
+  public RefundReview refundReview(UUID actorId, UUID requestId, UUID occurrenceId) {
+    var actor = requireActor(actorId, null);
+    var request = requireRequestForActor(actor, requestId);
+    if (actor.hasRole(Roles.MANAGER)) requireAssignedManager(request, actor);
+    if (!actor.hasRole(Roles.ADMIN)
+        && !actor.hasRole(Roles.MANAGER)
+        && !(actor.hasRole(Roles.CUSTOMER) && actorId.equals(request.getOwnerCustomerId()))) {
+      throw failure(HttpStatus.NOT_FOUND, "FINANCE_NOT_FOUND", "Financial record not found");
     }
+    var o =
+        occurrences
+            .findById(occurrenceId)
+            .filter(row -> requestId.equals(row.getRequestId()))
+            .orElseThrow(
+                () ->
+                    failure(HttpStatus.NOT_FOUND, "OCCURRENCE_NOT_FOUND", "Occurrence not found"));
+    int days = refundDays();
+    var paid = o.getPaymentConfirmedAt();
+    return new RefundReview(
+        days,
+        paid == null ? null : paid.plus(Duration.ofDays(days)),
+        o.canRequestFullRefund(DemoClock.now(), days),
+        o.getTotalPrice(),
+        actor.hasRole(Roles.MANAGER)
+            ? o.getPayoutStatus() == ServiceRequestOccurrence.OccurrencePayoutStatus.PAID
+            : null,
+        o.getRefunds().stream()
+            .filter(r -> customerRefund(r, request))
+            .map(
+                r ->
+                    new RefundDecision(
+                        r.getId(),
+                        switch (r.getStatus()) {
+                          case INITIATED -> r.getApprovedAt() != null ? "APPROVED" : "REQUESTED";
+                          case COMPLETED -> "REFUNDED";
+                          case CANCELLED -> "REJECTED";
+                        },
+                        r.getReason(),
+                        r.getInitiatedAt(),
+                        r.getCancellationReason(),
+                        r.getReference(),
+                        r.getAmount(),
+                        r.getRequestReference()))
+            .toList());
+  }
+
+  @Transactional
+  public UUID approveRefund(UUID actorId, UUID requestId, UUID occurrenceId, UUID refundId) {
+    var manager = requireActor(actorId, Mf2ActorPolicy.ActorKind.MANAGER);
+    var request = requireRequestForManagerLocked(manager, requestId);
+    var o = requireOccurrenceLocked(requestId, occurrenceId);
+    var refund =
+        o.getRefunds().stream()
+            .filter(
+                r ->
+                    refundId.equals(r.getId())
+                        && customerRefund(r, request)
+                        && r.getStatus() == ServiceRefund.RefundStatus.INITIATED)
+            .findFirst()
+            .orElseThrow(
+                () ->
+                    failure(
+                        HttpStatus.CONFLICT, "REFUND_NOT_PENDING", "No pending customer request"));
+    if (refund.getApprovedAt() != null)
+      throw failure(HttpStatus.CONFLICT, "REFUND_APPROVED", "Already approved");
+    refund.approve(actorId);
+    occurrences.saveAndFlush(o);
+    jdbcTemplate.update(
+        """
+        INSERT INTO audit_events(actor_user_id,action,aggregate_type,aggregate_id,after_status)
+        VALUES (?,'MF4_REFUND_APPROVED','SERVICE_REFUND',?,'APPROVED')
+        """,
+        actorId,
+        refundId);
+    events.publishEvent(
+        new OccurrenceRefundEvent(
+            refundId,
+            occurrenceId,
+            requestId,
+            o.getInspectionId(),
+            request.getOwnerCustomerId(),
+            null,
+            actorId,
+            "APPROVED",
+            refund.getAmount(),
+            refund.getRequestReference(),
+            null,
+            DemoClock.now()));
+    return refundId;
+  }
+
+  @Transactional
+  public UUID requestFullRefund(
+      UUID actorId, UUID requestId, UUID occurrenceId, String reason, List<MultipartFile> files) {
+    var customer = requireActor(actorId, Mf2ActorPolicy.ActorKind.CUSTOMER);
+    var request = requireCustomerRequestLocked(customer, requestId);
+    var occurrence = requireOccurrenceLocked(requestId, occurrenceId);
+    if (reason == null || reason.isBlank() || reason.length() > 2000)
+      throw failure(
+          HttpStatus.BAD_REQUEST,
+          "REFUND_REASON_REQUIRED",
+          "Provide a refund reason (1-2000 characters)");
     ServiceRefund refund;
     try {
-      refund =
-          occurrence.initiateRefund(
-              input.amount(),
-              input.requestReference(),
-              input.reason(),
-              input.inspectorReceivableAmount(),
-              input.platformAbsorbedAmount(),
-              manager.id());
-      occurrences.saveAndFlush(occurrence);
+      refund = occurrence.requestFullRefund(reason.strip(), actorId, refundDays());
+      occurrences.flush();
     } catch (IllegalArgumentException | IllegalStateException ex) {
       throw failure(HttpStatus.CONFLICT, "REFUND_INITIATION_INVALID", ex.getMessage());
     }
+    if (files != null && !files.isEmpty())
+      postMessage(actorId, requestId, "Refund evidence - " + refund.getRequestReference(), files);
     if (events != null) {
       events.publishEvent(
           new OccurrenceRefundEvent(
@@ -2016,7 +2161,9 @@ public class ContractWorkflowService
               request.getId(),
               occurrence.getInspectionId(),
               request.getOwnerCustomerId(),
-              occurrence.getInspectorId(),
+              occurrence.getPayoutStatus() == ServiceRequestOccurrence.OccurrencePayoutStatus.PAID
+                  ? null
+                  : occurrence.getInspectorId(),
               request.getAssignedManagerId(),
               "INITIATED",
               refund.getAmount(),
@@ -2025,13 +2172,65 @@ public class ContractWorkflowService
               DemoClock.now()));
     }
     recordFinanceAudit(
-        manager.id(),
+        actorId,
         "SERVICE_OCCURRENCE",
         occurrence.getId(),
         "REFUND_INITIATED",
         "PENDING",
         "amount=" + refund.getAmount() + ",ref=" + refund.getRequestReference());
-    return toResponse(request);
+    return refund.getId();
+  }
+
+  private void storeProof(
+      UUID occurrenceId,
+      UUID managerId,
+      String kind,
+      String ref,
+      com.smartdroneinspection.contracts.api.dto.request.TransferProofRequest proof,
+      UserAccess.PayoutBankDetails bank) {
+    String bankName = bank == null ? proof.bank() : bank.bankName();
+    String number = bank == null ? proof.accountNumber() : bank.accountNumber();
+    String holder = bank == null ? proof.holder() : bank.accountHolder();
+    if (!StringUtils.hasText(bankName)
+        || !StringUtils.hasText(number)
+        || !StringUtils.hasText(holder)
+        || proof.transferredAt().isAfter(DemoClock.now().plusSeconds(60)))
+      throw failure(
+          HttpStatus.BAD_REQUEST, "TRANSFER_PROOF_INVALID", "Check transfer date and beneficiary");
+    String media = ChatAttachmentValidator.resolveContentType(proof.content(), proof.mediaType());
+    if (!media.startsWith("image/") && !"application/pdf".equals(media))
+      throw failure(HttpStatus.BAD_REQUEST, "TRANSFER_PROOF_INVALID", "Upload an image or PDF");
+    jdbcTemplate.update(
+        """
+       INSERT INTO finance_transfer_proofs(occurrence_id,kind,reference,bank,account_number,holder,
+           transferred_at,recorded_at,actor,media_type,content,checksum)
+       VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
+       """,
+        occurrenceId,
+        kind,
+        ref.strip(),
+        bankName.strip(),
+        number.strip(),
+        holder.strip(),
+        java.sql.Timestamp.from(proof.transferredAt()),
+        java.sql.Timestamp.from(DemoClock.now()),
+        managerId,
+        media,
+        proof.content(),
+        ChatAttachmentValidator.sha256(proof.content()));
+  }
+
+  private void checkManualReference(String reference) {
+    if (jdbcTemplate != null
+        && Boolean.TRUE.equals(
+            jdbcTemplate.queryForObject(
+                "SELECT EXISTS(SELECT 1 FROM finance_references WHERE provider='MANUAL_WIRE' AND reference=lower(btrim(?)))",
+                Boolean.class,
+                reference)))
+      throw failure(
+          HttpStatus.CONFLICT,
+          "DUPLICATE_TRANSFER_REFERENCE",
+          "This transfer reference was already used");
   }
 
   @Transactional
@@ -2044,6 +2243,20 @@ public class ContractWorkflowService
     UserAccess.ActiveUser manager = requireActor(actorId, Mf2ActorPolicy.ActorKind.MANAGER);
     ServiceRequest request = requireRequestForManagerLocked(manager, requestId);
     ServiceRequestOccurrence occurrence = requireOccurrenceLocked(requestId, occurrenceId);
+    var proof = input.proof();
+    for (var r : occurrence.getRefunds()) {
+      if (!refundId.equals(r.getId()) || !customerRefund(r, request)) continue;
+      if (r.getApprovedAt() == null)
+        throw failure(HttpStatus.CONFLICT, "REFUND_NOT_APPROVED", "Approve the refund first");
+      if (occurrence.getCommissionAmount() == null)
+        throw failure(HttpStatus.CONFLICT, "REFUND_ALLOCATION_INVALID", "Check commission");
+      input =
+          new CompleteOccurrenceRefundRequest(
+              BigDecimal.ZERO,
+              occurrence.getCommissionAmount(),
+              r.getAmount().subtract(occurrence.getCommissionAmount()),
+              input.externalReference());
+    }
     if (refundRepository.isPresent()
         && refundRepository.get().existsByReferenceIgnoreCase(input.externalReference().trim())) {
       throw failure(
@@ -2052,6 +2265,9 @@ public class ContractWorkflowService
           "Refund transfer reference has already been recorded");
     }
     try {
+      checkManualReference(input.externalReference());
+      if (proof != null)
+        storeProof(occurrenceId, actorId, "REFUND", input.externalReference(), proof, null);
       occurrence.completeRefund(
           refundId,
           input.inspectorPayoutReduction(),
@@ -2101,6 +2317,9 @@ public class ContractWorkflowService
     ServiceRequest request = requireRequestForManagerLocked(manager, requestId);
     ServiceRequestOccurrence occurrence = requireOccurrenceLocked(requestId, occurrenceId);
     try {
+      if (occurrence.getRefunds().stream()
+          .anyMatch(r -> refundId.equals(r.getId()) && r.getApprovedAt() != null))
+        throw new IllegalStateException("An approved refund cannot be rejected");
       occurrence.cancelRefund(refundId, input.reason(), manager.id());
       occurrences.saveAndFlush(occurrence);
     } catch (IllegalArgumentException | IllegalStateException ex) {
@@ -2299,6 +2518,17 @@ public class ContractWorkflowService
           "External payout reference is already used");
     }
     try {
+      if (occurrence.isOverduePayoutAdvanceEligible(DemoClock.now())
+          && !paymentPolicy.get().allowsAdvance(occurrence, DemoClock.now()))
+        throw new IllegalStateException(
+            "Advance is not available under the current payment policy");
+      checkManualReference(reference);
+      if (input.proof() != null)
+        storeProof(occurrenceId, actorId, "PAYOUT", reference, input.proof(), bank);
+      occurrence
+          .getPayout()
+          .snapshotRecipient(
+              bank.bankName(), bank.accountNumber(), bank.accountHolder(), "MANUAL_WIRE");
       occurrence.recordPayoutAdvance(input.amount(), reference, input.reason(), manager.id());
     } catch (IllegalStateException ex) {
       throw failure(HttpStatus.CONFLICT, "INSPECTOR_ADVANCE_UNAVAILABLE", ex.getMessage());
@@ -2333,6 +2563,22 @@ public class ContractWorkflowService
 
   /** Manager manually records external bank transfer payout to the assigned Inspector. */
   @Transactional
+  public ServiceRequestResponse recordPayoutFromWeb(
+      UUID actorId, UUID requestId, UUID occurrenceId, RecordOccurrencePayoutRequest input) {
+    if (input.proof() == null) {
+      requireMockPaymentEnabled();
+      var manager = requireActor(actorId, Mf2ActorPolicy.ActorKind.MANAGER);
+      requireRequestForManagerLocked(manager, requestId);
+      var o = requireOccurrenceLocked(requestId, occurrenceId);
+      if (o.getPayoutOrderCode() == null
+          || !input.payoutReference().equals("SEPAY-" + o.getPayoutOrderCode()))
+        throw failure(
+            HttpStatus.BAD_REQUEST, "PROOF_REQUIRED", "A bank transfer receipt is required");
+    }
+    return recordOccurrencePayout(actorId, requestId, occurrenceId, input);
+  }
+
+  @Transactional
   public ServiceRequestResponse recordOccurrencePayout(
       UUID actorId, UUID requestId, UUID occurrenceId, RecordOccurrencePayoutRequest input) {
     UserAccess.ActiveUser manager = requireActor(actorId, Mf2ActorPolicy.ActorKind.MANAGER);
@@ -2348,7 +2594,13 @@ public class ContractWorkflowService
       throw failure(
           HttpStatus.CONFLICT, "INSPECTOR_PAYOUT_UNAVAILABLE", "Inspector payout is not available");
     }
-    boolean overdueAdvance = occurrence.isOverduePayoutAdvanceEligible(DemoClock.now());
+    if ("FULL".equals(occurrence.getRefundStatus())
+        && occurrence.getInspectorPayoutTransferDue().signum() <= 0) {
+      throw failure(HttpStatus.CONFLICT, "PAYOUT_NOT_DUE", "No remaining Inspector payment");
+    }
+    boolean overdueAdvance =
+        occurrence.getPaymentStatus() == OccurrencePaymentStatus.PAYMENT_DUE
+            && paymentPolicy.get().allowsAdvance(occurrence, DemoClock.now());
     if (occurrence.getPaymentStatus() != OccurrencePaymentStatus.PAID && !overdueAdvance) {
       throw failure(
           HttpStatus.CONFLICT, "CUSTOMER_PAYMENT_REQUIRED", CUSTOMER_PAYMENT_REQUIRED_DETAIL);
@@ -2370,6 +2622,7 @@ public class ContractWorkflowService
           "INSPECTOR_PAYOUT_BANK_INFO_REQUIRED",
           "Inspector must enter payout bank account details before Manager can settle payout");
     }
+
     String normalizedPayoutRef =
         input.payoutReference() == null ? "" : input.payoutReference().trim();
     if (!normalizedPayoutRef.isEmpty()
@@ -2380,6 +2633,21 @@ public class ContractWorkflowService
           HttpStatus.CONFLICT,
           "PAYOUT_REFERENCE_DUPLICATE",
           "External payout reference has already been used for another occurrence");
+    }
+    if (occurrence.getPayoutStatus() == ServiceRequestOccurrence.OccurrencePayoutStatus.PAID) {
+      if (normalizedPayoutRef.equals(occurrence.getPayoutReference())) return toResponse(request);
+      throw failure(HttpStatus.CONFLICT, "PAYOUT_ALREADY_SETTLED", "Inspector already paid");
+    }
+    if (input.proof() != null) {
+      checkManualReference(normalizedPayoutRef);
+      storeProof(occurrenceId, actorId, "PAYOUT", normalizedPayoutRef, input.proof(), bankDetails);
+      occurrence
+          .getPayout()
+          .snapshotRecipient(
+              bankDetails.bankName(),
+              bankDetails.accountNumber(),
+              bankDetails.accountHolder(),
+              "MANUAL_WIRE");
     }
     java.math.BigDecimal transferAmount = occurrence.getInspectorPayoutTransferDue();
     try {
@@ -2444,12 +2712,15 @@ public class ContractWorkflowService
                     failure(HttpStatus.NOT_FOUND, "OCCURRENCE_NOT_FOUND", "Occurrence not found"));
     var now = DemoClock.now();
     int days = PaymentDueExpiryService.daysOverdue(o, now);
+    var policy = paymentPolicy.get();
     if (input != null) {
-      if (days < 15)
+      if (days < policy.planDays())
         throw failure(
             HttpStatus.CONFLICT,
             "COLLECTION_NOT_DUE",
-            "An outstanding balance overdue by at least 15 days is required");
+            "An outstanding balance overdue by at least "
+                + policy.planDays()
+                + " days is required");
       if (!input.nextReview().isAfter(now.atZone(PaymentDueExpiryService.VN).toLocalDate()))
         throw failure(
             HttpStatus.BAD_REQUEST, "INVALID_NEXT_REVIEW", "Next review must be after today");
@@ -2466,12 +2737,15 @@ public class ContractWorkflowService
           input.nextReview().toString());
     }
     var status =
-        PaymentDueExpiryService.hasOverdueBalance(o, now)
+        PaymentDueExpiryService.hasOverdueBalance(o, now) && days >= policy.advanceDays()
             ? PaymentDueExpiryService.advanceStatus(o, now, users)
             : AdvanceStatus.NONE;
     return new CollectionResponse(
         days,
-        days >= 30,
+        policy.advanceDays(),
+        policy.planDays(),
+        policy.restrictionDays(),
+        days >= policy.restrictionDays(),
         status,
         status == AdvanceStatus.PENDING ? "SDIPAY" + o.getPayoutOrderCode() : null,
         PaymentCollectionHistory.load(jdbcTemplate, occurrenceId));
@@ -2577,7 +2851,12 @@ public class ContractWorkflowService
       throw failure(
           HttpStatus.BAD_REQUEST, "INVALID_PAGE", "Page must be nonnegative and size 1-100");
     }
-    var pageable = org.springframework.data.domain.PageRequest.of(page, size);
+    boolean filtered =
+        hasAnyFinanceFilter(statusFilter, kindFilter, methodFilter, searchFilter, from, to);
+    org.springframework.data.domain.Pageable pageable =
+        filtered
+            ? org.springframework.data.domain.Pageable.unpaged()
+            : org.springframework.data.domain.PageRequest.of(page, size);
     var result =
         customer
             ? occurrences.pagePaidByCustomer(actor.ownerCustomerId(), pageable)
@@ -2643,7 +2922,12 @@ public class ContractWorkflowService
             ? content.size()
             : result.getTotalElements();
     return FinanceHistoryPageResponse.of(
-        content, effectiveTotal, page, size, contractDeposits, pendingItems);
+        filtered ? content.stream().skip((long) page * size).limit(size).toList() : content,
+        effectiveTotal,
+        page,
+        size,
+        contractDeposits,
+        pendingItems);
   }
 
   private FinanceHistoryItemResponse mapFinanceHistoryItem(
@@ -2852,19 +3136,131 @@ public class ContractWorkflowService
             ? occurrences.findAllPayoutTrackableForManager()
             : occurrences.findAllCollectedOrDisbursedForManager();
 
-    var pageable = org.springframework.data.domain.PageRequest.of(page, size);
-    var pageResult =
-        payoutsScope
-            ? occurrences.pagePayoutTrackableForManager(pageable)
-            : occurrences.pagePaidForManager(pageable);
+    var source = financeSource(actor, allRecords, payoutsScope);
+    List<ManagerFinanceHistoryResponse.ManagerFinanceHistoryItem> content =
+        source.items().stream()
+            .filter(x -> payoutsScope || "PAID".equals(x.paymentStatus()))
+            .sorted(
+                payoutsScope
+                    ? (left, right) -> 0
+                    : java.util.Comparator.comparing(
+                            ManagerFinanceHistoryResponse.ManagerFinanceHistoryItem
+                                ::paymentConfirmedAt,
+                            java.util.Comparator.nullsLast(java.util.Comparator.reverseOrder()))
+                        .thenComparing(
+                            ManagerFinanceHistoryResponse.ManagerFinanceHistoryItem::occurrenceId,
+                            java.util.Comparator.nullsLast(java.util.Comparator.reverseOrder())))
+            .filter(
+                item ->
+                    matchesFinanceFilter(
+                        payoutsScope ? item.payoutStatus() : item.paymentStatus(),
+                        payoutsScope ? "PAYOUT" : "SETTLEMENT",
+                        item.paymentMethod(),
+                        payoutsScope ? item.payoutRecordedAt() : item.paymentConfirmedAt(),
+                        item.assetName(),
+                        item.customerName(),
+                        item.inspectorName(),
+                        item.paymentReference(),
+                        statusFilter,
+                        kindFilter,
+                        methodFilter,
+                        searchFilter,
+                        from,
+                        to))
+            .toList();
 
-    java.util.Map<UUID, ServiceRequest> requestCache = new java.util.HashMap<>();
+    var contractDeposits =
+        source.deposits().stream()
+            .filter(
+                dep ->
+                    matchesFinanceFilter(
+                        "PAID",
+                        "DEPOSIT",
+                        dep.depositMethod(),
+                        dep.confirmedAt(),
+                        dep.assetName(),
+                        dep.customerName(),
+                        dep.requestDescription(),
+                        dep.reference(),
+                        statusFilter,
+                        kindFilter,
+                        methodFilter,
+                        searchFilter,
+                        from,
+                        to))
+            .toList();
+
+    boolean filtered =
+        hasAnyFinanceFilter(statusFilter, kindFilter, methodFilter, searchFilter, from, to);
+    var ids =
+        content.stream()
+            .map(ManagerFinanceHistoryResponse.ManagerFinanceHistoryItem::occurrenceId)
+            .collect(java.util.stream.Collectors.toSet());
+    var included =
+        filtered
+            ? source.occurrences().stream().filter(x -> ids.contains(x.getId())).toList()
+            : source.occurrences();
+    var summary = ManagerFinanceHistoryResponse.summarize(included, contractDeposits);
+    return new ManagerFinanceHistoryResponse(
+        summary,
+        content.stream().skip((long) page * size).limit(size).toList(),
+        source.avatars(),
+        content.size(),
+        page,
+        size,
+        contractDeposits);
+  }
+
+  private record FinanceSource(
+      List<ServiceRequestOccurrence> occurrences,
+      List<ManagerFinanceHistoryResponse.ManagerFinanceHistoryItem> items,
+      List<ContractDepositHistoryItemResponse> deposits,
+      Map<UUID, String> avatars) {}
+
+  @Transactional(readOnly = true)
+  public CashLedgerResponse cashLedger(
+      UUID actorId, int page, int size, Map<String, String> filters) {
+    var actor = requireActor(actorId, null);
+    if (!actor.hasRole(Roles.ADMIN) && !actor.hasRole(Roles.MANAGER)) throw forbidden();
+    if (page < 0 || size < 1 || size > 100)
+      throw failure(HttpStatus.BAD_REQUEST, "INVALID_PAGE", "Invalid page");
+    var source = financeSource(actor, occurrences.findAllCollectedOrDisbursedForManager(), false);
+    var proofs = new java.util.HashSet<CashLedger.ProofKey>();
+    jdbcTemplate.query(
+        "SELECT occurrence_id,kind,reference FROM finance_transfer_proofs",
+        (org.springframework.jdbc.core.RowCallbackHandler)
+            rs ->
+                proofs.add(
+                    new CashLedger.ProofKey(
+                        rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3))));
+    try {
+      return CashLedger.build(
+          source.occurrences(), source.items(), source.deposits(), proofs, filters, page, size);
+    } catch (NumberFormatException | java.time.format.DateTimeParseException ex) {
+      throw failure(HttpStatus.BAD_REQUEST, "INVALID_FILTER", "Invalid date or amount");
+    }
+  }
+
+  private FinanceSource financeSource(
+      UserAccess.ActiveUser actor, List<ServiceRequestOccurrence> records, boolean payoutsScope) {
+    Map<UUID, ServiceRequest> requestCache = new HashMap<>();
+    List<ServiceRequestOccurrence> allRecords =
+        records.stream()
+            .filter(
+                o -> {
+                  var req =
+                      requestCache.computeIfAbsent(
+                          o.getRequestId(), id -> requests.findById(id).orElse(null));
+                  return actor.hasRole(Roles.ADMIN)
+                      || (req != null && actor.id().equals(req.getAssignedManagerId()));
+                })
+            .toList();
     java.util.Map<UUID, String> assetNameCache = new java.util.HashMap<>();
     Map<UUID, Optional<UserAccess.ActiveUser>> customerCache = new HashMap<>();
     Map<UUID, String> inspectorNameCache = new HashMap<>();
 
     List<ManagerFinanceHistoryResponse.ManagerFinanceHistoryItem> mappedContent =
-        pageResult.getContent().stream()
+        allRecords.stream()
             .map(
                 occurrence -> {
                   ServiceRequest request =
@@ -2909,65 +3305,32 @@ public class ContractWorkflowService
                 })
             .toList();
 
-    List<ManagerFinanceHistoryResponse.ManagerFinanceHistoryItem> content =
-        mappedContent.stream()
-            .filter(
-                item ->
-                    matchesFinanceFilter(
-                        payoutsScope ? item.payoutStatus() : item.paymentStatus(),
-                        payoutsScope ? "PAYOUT" : "SETTLEMENT",
-                        item.paymentMethod(),
-                        payoutsScope ? item.payoutRecordedAt() : item.paymentConfirmedAt(),
-                        item.assetName(),
-                        item.customerName(),
-                        item.inspectorName(),
-                        item.paymentReference(),
-                        statusFilter,
-                        kindFilter,
-                        methodFilter,
-                        searchFilter,
-                        from,
-                        to))
-            .toList();
-
     Map<UUID, String> customerAvatarUrls = new HashMap<>();
     List<ContractDepositHistoryItemResponse> contractDeposits = List.of();
     if (!payoutsScope) {
       if (requests != null) {
         contractDeposits =
             buildContractDepositHistoryItems(
-                    requests.findByDepositStatusOrderByDepositConfirmedAtDesc(
-                        ServiceRequest.DepositStatus.PAID),
-                    assetNameCache,
-                    req -> {
-                      UUID customerId = req.getOwnerCustomerId();
-                      UserAccess.ActiveUser customer =
-                          customerId != null
-                              ? customerCache
-                                  .computeIfAbsent(customerId, users::findActiveUser)
-                                  .orElse(null)
-                              : null;
-                      return customer != null ? customer.fullName() : null;
-                    })
-                .stream()
-                .filter(
-                    dep ->
-                        matchesFinanceFilter(
-                            "PAID",
-                            "DEPOSIT",
-                            dep.depositMethod(),
-                            dep.confirmedAt(),
-                            dep.assetName(),
-                            dep.customerName(),
-                            dep.requestDescription(),
-                            dep.reference(),
-                            statusFilter,
-                            kindFilter,
-                            methodFilter,
-                            searchFilter,
-                            from,
-                            to))
-                .toList();
+                requests
+                    .findByDepositStatusOrderByDepositConfirmedAtDesc(
+                        ServiceRequest.DepositStatus.PAID)
+                    .stream()
+                    .filter(
+                        r ->
+                            actor.hasRole(Roles.ADMIN)
+                                || actor.id().equals(r.getAssignedManagerId()))
+                    .toList(),
+                assetNameCache,
+                req -> {
+                  UUID customerId = req.getOwnerCustomerId();
+                  UserAccess.ActiveUser customer =
+                      customerId != null
+                          ? customerCache
+                              .computeIfAbsent(customerId, users::findActiveUser)
+                              .orElse(null)
+                          : null;
+                  return customer != null ? customer.fullName() : null;
+                });
       }
       customerCache.forEach(
           (id, customer) ->
@@ -2976,14 +3339,7 @@ public class ContractWorkflowService
                   .filter(url -> !url.isBlank())
                   .ifPresent(url -> customerAvatarUrls.put(id, url)));
     }
-    ManagerFinanceHistoryResponse.ManagerFinanceSummary summary =
-        ManagerFinanceHistoryResponse.summarize(allRecords, contractDeposits);
-    long effectiveTotal =
-        hasAnyFinanceFilter(statusFilter, kindFilter, methodFilter, searchFilter, from, to)
-            ? content.size()
-            : pageResult.getTotalElements();
-    return new ManagerFinanceHistoryResponse(
-        summary, content, customerAvatarUrls, effectiveTotal, page, size, contractDeposits);
+    return new FinanceSource(allRecords, mappedContent, contractDeposits, customerAvatarUrls);
   }
 
   /** Manager or Admin read-only financial breakdown detail for a single occurrence. */
@@ -2998,6 +3354,7 @@ public class ContractWorkflowService
             .findFinanceHistoryByIdForManager(occurrenceId)
             .orElseThrow(
                 () -> failure(HttpStatus.NOT_FOUND, "PAYMENT_NOT_FOUND", "Payment not found"));
+    requireScopedFinancialRequest(actorId, occurrence.getRequestId());
     UserAccess.PayoutBankDetails bankDetails =
         occurrence.getInspectorId() != null
             ? users.findInspectorPayoutBankDetails(occurrence.getInspectorId()).orElse(null)
@@ -4238,6 +4595,10 @@ public class ContractWorkflowService
       throw failure(
           HttpStatus.CONFLICT, "INSPECTOR_PAYOUT_UNAVAILABLE", "Inspector payout is not available");
     }
+    if ("FULL".equals(occurrence.getRefundStatus())
+        && occurrence.getInspectorPayoutTransferDue().signum() <= 0) {
+      throw failure(HttpStatus.CONFLICT, "PAYOUT_NOT_DUE", "No remaining Inspector payment");
+    }
     if (occurrence.getPayoutStatus() == ServiceRequestOccurrence.OccurrencePayoutStatus.PAID
         && occurrence.getPayoutAdvanceAmount().signum() > 0) {
       throw failure(
@@ -4259,7 +4620,9 @@ public class ContractWorkflowService
       return new SepayPaymentLinkResponse(
           existingCode, null, "SDIPAY" + existingCode, paidAmount, String.valueOf(existingCode));
     }
-    boolean overdueAdvance = occurrence.isOverduePayoutAdvanceEligible(DemoClock.now());
+    boolean overdueAdvance =
+        occurrence.getPaymentStatus() == OccurrencePaymentStatus.PAYMENT_DUE
+            && paymentPolicy.get().allowsAdvance(occurrence, DemoClock.now());
     if (occurrence.getPaymentStatus() != OccurrencePaymentStatus.PAID && !overdueAdvance) {
       throw failure(
           HttpStatus.CONFLICT, "CUSTOMER_PAYMENT_REQUIRED", CUSTOMER_PAYMENT_REQUIRED_DETAIL);
@@ -4302,6 +4665,13 @@ public class ContractWorkflowService
             bankDetails.bankName(),
             bankDetails.accountHolder());
 
+    occurrence
+        .getPayout()
+        .snapshotRecipient(
+            bankDetails.bankName(),
+            bankDetails.accountNumber(),
+            bankDetails.accountHolder(),
+            "SEPAY");
     occurrence.assignSepayPayoutOrder(payoutOrderCode);
     occurrences.saveAndFlush(occurrence);
     return new SepayPaymentLinkResponse(
@@ -4359,7 +4729,13 @@ public class ContractWorkflowService
           "PAYOUT_ALREADY_SETTLED",
           "Inspector payout was already completed; reconcile the incoming transfer record");
     }
-    boolean overdueAdvance = occurrence.isOverduePayoutAdvanceEligible(DemoClock.now());
+    if ("FULL".equals(occurrence.getRefundStatus())
+        && occurrence.getInspectorPayoutTransferDue().signum() <= 0) {
+      throw failure(HttpStatus.CONFLICT, "PAYOUT_NOT_DUE", "No remaining Inspector payment");
+    }
+    boolean overdueAdvance =
+        occurrence.getPaymentStatus() == OccurrencePaymentStatus.PAYMENT_DUE
+            && paymentPolicy.get().allowsAdvance(occurrence, DemoClock.now());
     if (occurrence.getPaymentStatus() != OccurrencePaymentStatus.PAID && !overdueAdvance) {
       throw failure(
           HttpStatus.CONFLICT, "CUSTOMER_PAYMENT_REQUIRED", CUSTOMER_PAYMENT_REQUIRED_DETAIL);
@@ -4490,6 +4866,18 @@ public class ContractWorkflowService
                         "OCCURRENCE_NOT_FOUND",
                         "No contract occurrence linked to inspection"));
     cancelUnpaidPaymentOrder(actorId, occurrence.getRequestId(), occurrence.getId());
+  }
+
+  @Override
+  @Transactional(readOnly = true)
+  public String paymentDocumentReference(UUID actorId, UUID inspectionId) {
+    var occurrence =
+        occurrences
+            .findByInspectionId(inspectionId)
+            .orElseThrow(
+                () -> failure(HttpStatus.NOT_FOUND, "PAYMENT_NOT_FOUND", "Payment not found"));
+    requireScopedFinancialRequest(actorId, occurrence.getRequestId());
+    return occurrence.getPaymentReference();
   }
 
   @Override

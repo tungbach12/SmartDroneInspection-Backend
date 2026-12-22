@@ -49,6 +49,16 @@ public record ManagerFinanceHistoryResponse(
       BigDecimal totalSettlementCollected,
       BigDecimal unrecoveredAdvanceTotal) {
 
+    @com.fasterxml.jackson.annotation.JsonProperty("cashBalance")
+    public BigDecimal cashBalance() {
+      return totalCustomerPaid.subtract(totalRefunded).subtract(paidInspectorPayout);
+    }
+
+    @com.fasterxml.jackson.annotation.JsonProperty("afterInspectorObligations")
+    public BigDecimal afterInspectorObligations() {
+      return cashBalance().subtract(pendingInspectorPayout);
+    }
+
     public ManagerFinanceSummary(
         String currency,
         long transactionCount,
@@ -276,7 +286,7 @@ public record ManagerFinanceHistoryResponse(
               : BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
       BigDecimal settlementPaid =
           occurrence.getPaymentStatus() == ServiceRequestOccurrence.OccurrencePaymentStatus.PAID
-              ? nonNullZero(occurrence.getRemainingBalanceDue())
+              ? nonNullZero(occurrence.getCapturedSettlement())
               : BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
       BigDecimal refunded = nonNullZero(occurrence.getRefundedAmount());
       BigDecimal netInflow = settlementPaid.subtract(refunded).max(BigDecimal.ZERO);
@@ -318,7 +328,9 @@ public record ManagerFinanceHistoryResponse(
           occurrence.getPaymentMethod(),
           occurrence.getPaymentReference(),
           occurrence.getPaymentConfirmedAt(),
-          payout == null ? null : payout.getPayoutStatus().name(),
+          payout == null
+              ? null
+              : occurrence.isPayoutHeldForRefund() ? "HELD" : payout.getPayoutStatus().name(),
           occurrence.getPayoutReference(),
           occurrence.getPayoutRecordedAt(),
           payoutUpdatedAt,
@@ -340,6 +352,8 @@ public record ManagerFinanceHistoryResponse(
   }
 
   public static BigDecimal completedCommissionReduction(ServiceRequestOccurrence occurrence) {
+    if ("FULL".equals(occurrence.getRefundStatus()))
+      return nonNullZero(occurrence.getCommissionAmount());
     BigDecimal reduction = BigDecimal.ZERO;
     for (ServiceRefund refund : occurrence.getRefunds()) {
       if (refund.getStatus() == ServiceRefund.RefundStatus.COMPLETED
@@ -386,7 +400,7 @@ public record ManagerFinanceHistoryResponse(
           occ.getPaymentStatus() == ServiceRequestOccurrence.OccurrencePaymentStatus.PAID;
       if (customerPaid) {
         settlementTransactionCount++;
-        BigDecimal settlementPaid = nonNullZero(occ.getRemainingBalanceDue());
+        BigDecimal settlementPaid = nonNullZero(occ.getCapturedSettlement());
         BigDecimal refunded = nonNullZero(occ.getRefundedAmount());
         BigDecimal grossComm = nonNullZero(occ.getCommissionAmount());
         BigDecimal netComm =
@@ -414,7 +428,7 @@ public record ManagerFinanceHistoryResponse(
     }
 
     BigDecimal totalPaid = totalDeposit.add(totalSettlement);
-    BigDecimal netInflow = totalPaid.subtract(totalRefunded).max(BigDecimal.ZERO);
+    BigDecimal netInflow = totalPaid.subtract(totalRefunded);
     return new ManagerFinanceSummary(
         "VND",
         depositTransactionCount + settlementTransactionCount,

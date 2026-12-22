@@ -311,7 +311,35 @@ public class ServicePayment {
     return value.setScale(2, java.math.RoundingMode.HALF_UP);
   }
 
-  void confirm(String reference, String method) {
+  @Column(name = "confirmed_by")
+  private UUID confirmedBy;
+
+  @Column(name = "captured_amount", precision = 15, scale = 2)
+  private BigDecimal capturedAmount;
+
+  @Column(name = "advance_recovered_at")
+  private Instant advanceRecoveredAt;
+
+  @Column(name = "advance_recovered_amount", precision = 15, scale = 2)
+  private BigDecimal advanceRecoveredAmount;
+
+  public UUID getConfirmedBy() {
+    return confirmedBy;
+  }
+
+  public BigDecimal getCapturedAmount() {
+    return capturedAmount;
+  }
+
+  public Instant getAdvanceRecoveredAt() {
+    return advanceRecoveredAt;
+  }
+
+  public BigDecimal getAdvanceRecoveredAmount() {
+    return advanceRecoveredAmount;
+  }
+
+  void confirm(String reference, String method, BigDecimal amount, UUID actor, BigDecimal advance) {
     if (paymentStatus == OccurrencePaymentStatus.PAID) {
       String normalizedMethod = (method != null && !method.isBlank()) ? method : "SEPAY";
       if (reference.trim().equals(paymentReference) && normalizedMethod.equals(paymentMethod)) {
@@ -323,8 +351,12 @@ public class ServicePayment {
     paymentReference = reference.trim();
     paymentMethod = (method != null && !method.isBlank()) ? method : "SEPAY";
     paymentConfirmedAt = DemoClock.now();
-    paymentDueAt = null;
-    paymentOverdueNotifiedAt = null;
+    confirmedBy = actor;
+    capturedAmount = amount;
+    if (advance.signum() > 0) {
+      advanceRecoveredAt = paymentConfirmedAt;
+      advanceRecoveredAmount = advance;
+    }
     updatedAt = paymentConfirmedAt;
   }
 

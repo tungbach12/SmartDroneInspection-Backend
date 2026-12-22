@@ -1,6 +1,5 @@
 package com.smartdroneinspection.contracts.service;
 
-import com.smartdroneinspection.contracts.domain.ServiceRequest;
 import com.smartdroneinspection.contracts.domain.ServiceRequestOccurrence;
 import com.smartdroneinspection.contracts.domain.ServiceRequestOccurrence.OccurrencePaymentStatus;
 import com.smartdroneinspection.contracts.domain.ServiceRequestOccurrence.OccurrenceStatus;
@@ -35,13 +34,16 @@ public class PaymentReminderService {
   private final PaymentDueProperties properties;
   private final ApplicationEventPublisher events;
   private final TransactionTemplate transactions;
+  private final PaymentPolicyService policies;
 
   public PaymentReminderService(
       ServiceRequestOccurrenceRepository occurrences,
       ServiceRequestRepository requests,
       PaymentDueProperties properties,
       ApplicationEventPublisher events,
-      TransactionTemplate transactions) {
+      TransactionTemplate transactions,
+      PaymentPolicyService policies) {
+    this.policies = policies;
     this.occurrences = occurrences;
     this.requests = requests;
     this.properties = properties;
@@ -66,14 +68,17 @@ public class PaymentReminderService {
     if (!properties.enabled()) return;
     var now = clock.instant().atZone(VN);
     var today = now.toLocalDate();
-    int[] offsets = now.toLocalTime().isBefore(MORNING) ? new int[] {0} : new int[] {0, 1, 3};
-    for (int offset : offsets) {
+    var policy = policies.current();
+    for (var rule : policy.reminders()) {
+      if (!rule.enabled() || rule.offset() > 0) continue;
+      int offset = -rule.offset();
+      if (offset != 0 && now.toLocalTime().isBefore(MORNING)) continue;
       var day = today.plusDays(offset);
       for (UUID id :
           occurrences.findPaymentReminderIds(
               day.atStartOfDay(VN).toInstant(), day.plusDays(1).atStartOfDay(VN).toInstant())) {
         try {
-          transactions.executeWithoutResult(tx -> checkLocked(id, clock));
+          transactions.executeWithoutResult(tx -> checkLocked(id, clock, policy));
         } catch (RuntimeException ex) {
           log.error("Payment reminder failed for occurrence {}", id, ex);
         }
@@ -81,21 +86,24 @@ public class PaymentReminderService {
     }
   }
 
-  // A one- or three-day term may begin after today's scheduled scan.
+  // A term may begin after the scheduled scan for its first reminder.
   @ApplicationModuleListener
   public void afterAcceptance(CustomerReportAcceptedEvent event) {
     if (!properties.enabled() || event.paymentDueAt() == null) return;
     var dueDay = event.paymentDueAt().atZone(VN).toLocalDate();
-    if (!dueDay.isAfter(DemoClock.now().atZone(VN).toLocalDate().plusDays(3))) {
-      checkLocked(event.occurrenceId(), Clock.fixed(DemoClock.now(), VN));
+    var policy = policies.current();
+    var now = DemoClock.now();
+    int offset = (int) ChronoUnit.DAYS.between(dueDay, now.atZone(VN).toLocalDate());
+    if (offset <= 0 && !policy.recipients(offset).isEmpty()) {
+      checkLocked(event.occurrenceId(), Clock.fixed(now, VN), policy);
     }
   }
 
-  private void checkLocked(UUID id, Clock clock) {
-    occurrences.findWithLockById(id).ifPresent(o -> remind(o, clock.instant()));
+  private void checkLocked(UUID id, Clock clock, PaymentPolicy policy) {
+    occurrences.findWithLockById(id).ifPresent(o -> remind(o, clock.instant(), policy));
   }
 
-  void remind(ServiceRequestOccurrence o, Instant now) {
+  void remind(ServiceRequestOccurrence o, Instant now, PaymentPolicy policy) {
     Instant due = o.getPaymentDueAt();
     if (due == null
         || now.isAfter(due)
@@ -104,25 +112,27 @@ public class PaymentReminderService {
     var local = now.atZone(VN);
     var deadline = due.atZone(VN);
     int days = (int) ChronoUnit.DAYS.between(local.toLocalDate(), deadline.toLocalDate());
-    if (days != 0 && days != 1 && days != 3) return;
+    var recipients = policy.recipients(-days);
+    if (recipients.isEmpty()) return;
     boolean earlyDeadline = days == 0 && !deadline.toLocalTime().isAfter(MORNING);
     if (!earlyDeadline && local.toLocalTime().isBefore(MORNING)) return;
     var balance = o.getRemainingBalanceDue();
     if (balance == null || balance.signum() <= 0) return;
     requests
         .findById(o.getRequestId())
-        .map(ServiceRequest::getOwnerCustomerId)
         .ifPresent(
-            customer ->
+            request ->
                 events.publishEvent(
                     new PaymentReminderEvent(
                         o.getId(),
                         o.getRequestId(),
                         o.getOccurrenceIndex(),
                         o.getInspectionId(),
-                        customer,
+                        request.getOwnerCustomerId(),
                         due,
                         balance,
-                        days)));
+                        days,
+                        request.getAssignedManagerId(),
+                        recipients)));
   }
 }

@@ -84,6 +84,11 @@ final class ContractStatementRenderer {
             .map(occ -> resolveOccurrenceSettlementAmount(occ, depositPaid))
             .reduce(BigDecimal.ZERO, BigDecimal::add);
     BigDecimal totalPaidToDate = depositPaidAmount.add(settledBalances);
+    BigDecimal refunded =
+        activeOccurrences.stream()
+            .map(ServiceRequestOccurrence::getRefundedAmount)
+            .filter(java.util.Objects::nonNull)
+            .reduce(BigDecimal.ZERO, BigDecimal::add);
     BigDecimal effectiveContractTotal =
         totalContractVnd != null && totalContractVnd.signum() > 0
             ? totalContractVnd
@@ -150,6 +155,9 @@ final class ContractStatementRenderer {
     }
     row(body, "Flight settlements collected", money(settledBalances));
     row(body, "Total paid to date", money(totalPaidToDate));
+    row(body, "Refunds completed", money(refunded));
+    row(body, "Net paid after refunds", money(totalPaidToDate.subtract(refunded)));
+    row(body, "Statement generated", formatIct(com.smartdroneinspection.shared.DemoClock.now()));
     row(body, "Remaining balance", money(remainingDue));
     body.append("</table>");
 
@@ -183,6 +191,15 @@ final class ContractStatementRenderer {
                     + " · "
                     + formatIct(occ.getPaymentConfirmedAt())
                 : occ.getPaymentStatus().name();
+        if (paid && occ.getPaymentReference() != null)
+          verification += " · " + occ.getPaymentReference();
+        if (occ.getRefundedAmount() != null && occ.getRefundedAmount().signum() > 0) {
+          verification += " · " + occ.getSettlementStatus() + " " + money(occ.getRefundedAmount());
+          for (var refund : occ.getRefunds()) {
+            if (refund.getCompletedAt() != null && refund.getReference() != null)
+              verification += " · " + refund.getReference();
+          }
+        }
         body.append("<tr>")
             .append("<td>")
             .append(escape(flightLabel))
@@ -235,6 +252,8 @@ final class ContractStatementRenderer {
 
   private static BigDecimal resolveOccurrenceSettlementAmount(
       ServiceRequestOccurrence occ, boolean depositPaid) {
+    if (occ.getPaymentStatus() == ServiceRequestOccurrence.OccurrencePaymentStatus.PAID
+        && occ.getCapturedSettlement() != null) return occ.getCapturedSettlement();
     if (depositPaid && occ.getBalanceAmount() != null) {
       return occ.getBalanceAmount();
     }

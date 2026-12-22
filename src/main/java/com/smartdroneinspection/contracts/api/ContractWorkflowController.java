@@ -10,7 +10,6 @@ import com.smartdroneinspection.contracts.api.dto.request.CompleteOccurrenceRefu
 import com.smartdroneinspection.contracts.api.dto.request.ConfirmOccurrencePaymentRequest;
 import com.smartdroneinspection.contracts.api.dto.request.CreateServiceRequest;
 import com.smartdroneinspection.contracts.api.dto.request.EvaluatePartnerCandidatesRequest;
-import com.smartdroneinspection.contracts.api.dto.request.InitiateOccurrenceRefundRequest;
 import com.smartdroneinspection.contracts.api.dto.request.IssueServiceQuoteRequest;
 import com.smartdroneinspection.contracts.api.dto.request.ReconcileRefundAllocationRequest;
 import com.smartdroneinspection.contracts.api.dto.request.RecordInspectorPayoutAdvanceRequest;
@@ -363,14 +362,44 @@ public class ContractWorkflowController {
         workflow.confirmOccurrencePayment(actorId(jwt), requestId, occurrenceId, request));
   }
 
-  @PostMapping("/{requestId}/occurrences/{occurrenceId}/refunds")
-  public ApiResponse<ServiceRequestResponse> initiateOccurrenceRefund(
+  @GetMapping("/refund-window")
+  public ApiResponse<Integer> refundWindow(@AuthenticationPrincipal Jwt jwt) {
+    return ApiResponse.success(workflow.refundWindow(actorId(jwt), null));
+  }
+
+  @PostMapping("/refund-window")
+  public ApiResponse<Integer> updateRefundWindow(
+      @AuthenticationPrincipal Jwt jwt, @RequestParam int days) {
+    return ApiResponse.success(workflow.refundWindow(actorId(jwt), days));
+  }
+
+  @GetMapping("/{requestId}/occurrences/{occurrenceId}/refunds")
+  public ApiResponse<ContractWorkflowService.RefundReview> refundReview(
+      @AuthenticationPrincipal Jwt jwt,
+      @PathVariable UUID requestId,
+      @PathVariable UUID occurrenceId) {
+    return ApiResponse.success(workflow.refundReview(actorId(jwt), requestId, occurrenceId));
+  }
+
+  @PostMapping("/{requestId}/occurrences/{occurrenceId}/refunds/request")
+  public ApiResponse<UUID> requestFullRefund(
       @AuthenticationPrincipal Jwt jwt,
       @PathVariable UUID requestId,
       @PathVariable UUID occurrenceId,
-      @Valid @RequestBody InitiateOccurrenceRefundRequest request) {
+      @RequestParam String reason,
+      @RequestPart(name = "files", required = false) List<MultipartFile> files) {
     return ApiResponse.success(
-        workflow.initiateOccurrenceRefund(actorId(jwt), requestId, occurrenceId, request));
+        workflow.requestFullRefund(actorId(jwt), requestId, occurrenceId, reason, files));
+  }
+
+  @PostMapping("/{requestId}/occurrences/{occurrenceId}/refunds/{refundId}/approve")
+  public ApiResponse<UUID> approveRefund(
+      @AuthenticationPrincipal Jwt jwt,
+      @PathVariable UUID requestId,
+      @PathVariable UUID occurrenceId,
+      @PathVariable UUID refundId) {
+    return ApiResponse.success(
+        workflow.approveRefund(actorId(jwt), requestId, occurrenceId, refundId));
   }
 
   @PostMapping("/{requestId}/occurrences/{occurrenceId}/refunds/{refundId}/complete")
@@ -446,7 +475,7 @@ public class ContractWorkflowController {
       @PathVariable UUID occurrenceId,
       @Valid @RequestBody RecordOccurrencePayoutRequest request) {
     return ApiResponse.success(
-        workflow.recordOccurrencePayout(actorId(jwt), requestId, occurrenceId, request));
+        workflow.recordPayoutFromWeb(actorId(jwt), requestId, occurrenceId, request));
   }
 
   public ApiResponse<FinanceHistoryPageResponse> customerFinanceHistory(
@@ -537,6 +566,16 @@ public class ContractWorkflowController {
       return ApiResponse.success(workflow.managerFinanceHistory(actorId(jwt), page, size, scope));
     }
     return ApiResponse.success(workflow.managerFinanceHistory(actorId(jwt), page, size));
+  }
+
+  @GetMapping("/finance-history/ledger")
+  public ApiResponse<com.smartdroneinspection.contracts.api.dto.response.CashLedgerResponse>
+      cashLedger(
+          @AuthenticationPrincipal Jwt jwt,
+          @RequestParam(defaultValue = "0") int page,
+          @RequestParam(defaultValue = "20") int size,
+          @RequestParam java.util.Map<String, String> filters) {
+    return ApiResponse.success(workflow.cashLedger(actorId(jwt), page, size, filters));
   }
 
   @GetMapping("/finance-history/manager")

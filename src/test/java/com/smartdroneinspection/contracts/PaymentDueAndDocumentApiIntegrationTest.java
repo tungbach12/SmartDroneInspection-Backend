@@ -99,6 +99,22 @@ class PaymentDueAndDocumentApiIntegrationTest {
   private UUID droneId;
   private UUID assetId;
 
+  private Map<String, String> transferProof() {
+    return Map.of(
+        "bank",
+        "Test Bank",
+        "accountNumber",
+        "00112233",
+        "holder",
+        "Test Customer",
+        "mediaType",
+        "application/pdf",
+        "content",
+        "JVBERi0xLjQKJSVFT0YK",
+        "transferredAt",
+        java.time.Instant.now().toString());
+  }
+
   @BeforeEach
   void setUp() {
     mockMvc =
@@ -106,6 +122,9 @@ class PaymentDueAndDocumentApiIntegrationTest {
 
     jdbcTemplate.execute("DELETE FROM notifications");
     jdbcTemplate.execute("DELETE FROM inspection_finance_settings");
+    jdbcTemplate.execute("DELETE FROM service_refunds");
+    jdbcTemplate.execute("DELETE FROM finance_transfer_proofs");
+    jdbcTemplate.execute("DELETE FROM finance_references");
     jdbcTemplate.execute("DELETE FROM service_request_occurrences");
     jdbcTemplate.execute("DELETE FROM service_requests");
     jdbcTemplate.execute("DELETE FROM service_request_quotes");
@@ -619,7 +638,9 @@ class PaymentDueAndDocumentApiIntegrationTest {
                 occurrenceId)
             .with(principal(managerUserId, "MANAGER"))
             .contentType(MediaType.APPLICATION_JSON)
-            .content(objectMapper.writeValueAsString(Map.of("payoutReference", "PAYOUT-25"))));
+            .content(
+                objectMapper.writeValueAsString(
+                    Map.of("proof", transferProof(), "payoutReference", "PAYOUT-25"))));
   }
 
   private String readPaymentDocument(UUID inspectionId, UUID userId, String role) throws Exception {
@@ -868,7 +889,7 @@ class PaymentDueAndDocumentApiIntegrationTest {
     String base = "/api/v1/contracts/requests/" + requestId + "/occurrences/" + occurrenceId;
     String advance =
         """
-        {"amount":4000000,"payoutReference":"BANK-NO-ADV","reason":"Platform funds"}
+        {"amount":4000000,"payoutReference":"BANK-NO-ADV","reason":"Platform funds","proof":{"transferredAt":"2026-01-01T00:00:00Z","mediaType":"application/pdf","content":"JVBERi0xLjQKJSVFT0YK"}}
         """;
     assertThat(occurrences.findById(occurrenceId).orElseThrow().getPaymentDueAt())
         .isAfter(Instant.now());
@@ -898,7 +919,10 @@ class PaymentDueAndDocumentApiIntegrationTest {
             post(base + "/record-payout")
                 .with(principal(managerUserId, "MANAGER"))
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"payoutReference\":\"BANK-REGULAR-PAYOUT\"}"))
+                .content(
+                    objectMapper.writeValueAsString(
+                        Map.of(
+                            "proof", transferProof(), "payoutReference", "BANK-REGULAR-PAYOUT"))))
         .andExpect(status().isOk());
     mockMvc
         .perform(get(base + "/finance").with(principal(managerUserId, "MANAGER")))
@@ -919,7 +943,7 @@ class PaymentDueAndDocumentApiIntegrationTest {
     String base = "/api/v1/contracts/requests/" + requestId + "/occurrences/" + occurrenceId;
     String advance =
         """
-        {"amount":4000000,"payoutReference":"BANK-ADV-1","reason":"Platform funds"}
+        {"amount":4000000,"payoutReference":"BANK-ADV-1","reason":"Platform funds","proof":{"transferredAt":"2026-01-01T00:00:00Z","mediaType":"application/pdf","content":"JVBERi0xLjQKJSVFT0YK"}}
         """;
     mockMvc
         .perform(
@@ -955,7 +979,7 @@ class PaymentDueAndDocumentApiIntegrationTest {
     String base = "/api/v1/contracts/requests/" + requestId + "/occurrences/" + occurrenceId;
     String advance =
         """
-        {"amount":9350000,"payoutReference":"BANK-ADV-FULL","reason":"Platform funds"}
+        {"amount":9350000,"payoutReference":"BANK-ADV-FULL","reason":"Platform funds","proof":{"transferredAt":"2026-01-01T00:00:00Z","mediaType":"application/pdf","content":"JVBERi0xLjQKJSVFT0YK"}}
         """;
     mockMvc
         .perform(
@@ -1002,7 +1026,9 @@ class PaymentDueAndDocumentApiIntegrationTest {
             post(base + "/record-payout")
                 .with(principal(managerUserId, "MANAGER"))
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"payoutReference\":\"BANK-SECOND\"}"))
+                .content(
+                    objectMapper.writeValueAsString(
+                        Map.of("proof", transferProof(), "payoutReference", "BANK-SECOND"))))
         .andExpect(status().isConflict());
     mockMvc
         .perform(get(base + "/finance").with(principal(managerUserId, "MANAGER")))
@@ -1129,6 +1155,176 @@ class PaymentDueAndDocumentApiIntegrationTest {
             .content(
                 objectMapper.writeValueAsString(
                     Map.of("commissionRate", 15, "depositRate", depositRate))));
+  }
+
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(strings = {"before", "after", "advance"})
+  void refundAlwaysProtectsInspectorAndReturnsDeposit(String order) throws Exception {
+    configureFinance();
+    UUID requestId = createRequestWithAcceptedRevisedQuote(11_000_000);
+    UUID id = occurrences.findByRequestIdOrderByOccurrenceIndexAsc(requestId).getFirst().getId();
+    assignAndSeedPublishedReport(requestId, id);
+    acceptReport(requestId, id);
+    String base = "/api/v1/contracts/requests/" + requestId + "/occurrences/" + id;
+    var manager = principal(managerUserId, "MANAGER");
+    var customer = principal(customerUserId, "CUSTOMER");
+    if (order.equals("advance")) {
+      makePaymentOverdue(id);
+      mockMvc
+          .perform(
+              post(base + "/payout-advance")
+                  .with(manager)
+                  .contentType(MediaType.APPLICATION_JSON)
+                  .content(
+                      objectMapper.writeValueAsString(
+                          Map.of(
+                              "amount",
+                              9350000,
+                              "payoutReference",
+                              "ADV-" + id,
+                              "reason",
+                              "Platform funds",
+                              "proof",
+                              transferProof()))))
+          .andExpect(status().isOk());
+    }
+    var due = occurrences.findById(id).orElseThrow().getPaymentDueAt();
+    mockMvc
+        .perform(
+            post(base + "/confirm-payment")
+                .with(manager)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        Map.of("paymentReference", "CUSTOMER-" + id, "amount", 7700000))))
+        .andExpect(status().isOk());
+    String payout =
+        objectMapper.writeValueAsString(
+            Map.of("payoutReference", "INSPECTOR-" + id, "proof", transferProof()));
+    if (order.equals("before"))
+      mockMvc
+          .perform(
+              post(base + "/record-payout")
+                  .with(manager)
+                  .contentType(MediaType.APPLICATION_JSON)
+                  .content(payout))
+          .andExpect(status().isOk());
+    var result =
+        mockMvc
+            .perform(
+                post(base + "/refunds/request")
+                    .with(customer)
+                    .param("reason", "Mistaken acceptance"))
+            .andExpect(status().isOk())
+            .andReturn();
+    String refundId =
+        objectMapper.readTree(result.getResponse().getContentAsString()).get("data").stringValue();
+    String path = base + "/refunds/" + refundId;
+    mockMvc.perform(post(path + "/approve").with(manager)).andExpect(status().isOk());
+    mockMvc
+        .perform(
+            post(path + "/complete")
+                .with(manager)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        Map.of(
+                            "externalReference",
+                            "REF-" + id,
+                            "proof",
+                            transferProof(),
+                            "inspectorPayoutReduction",
+                            1,
+                            "platformCommissionAdjustment",
+                            0,
+                            "platformAbsorbedAmount",
+                            0))))
+        .andExpect(status().isOk());
+    if (order.equals("after"))
+      mockMvc
+          .perform(
+              post(base + "/record-payout")
+                  .with(manager)
+                  .contentType(MediaType.APPLICATION_JSON)
+                  .content(payout))
+          .andExpect(status().isOk());
+    var o = occurrences.findById(id).orElseThrow();
+    assertThat(o.getInspectorPayoutTransferDue()).isZero();
+    if (order.equals("advance"))
+      assertThat(o.getPayoutAdvanceRecoveredAmount()).isEqualByComparingTo("9350000");
+    mockMvc
+        .perform(
+            post(base + "/record-payout")
+                .with(manager)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        Map.of("payoutReference", "SECOND-" + id, "proof", transferProof()))))
+        .andExpect(status().isConflict());
+    assertThat(o.getPaymentDueAt()).isEqualTo(due);
+    assertThat(o.getPaymentConfirmedByUserId()).isEqualTo(managerUserId);
+    assertThat(o.getCapturedSettlement()).isEqualByComparingTo("7700000");
+    assertThat(o.getPaymentMethod()).isEqualTo("MANUAL_WIRE");
+    assertThat(o.getRefundedAmount()).isEqualByComparingTo("11000000");
+    assertThat(o.getFinalPayoutAmount()).isEqualByComparingTo("9350000");
+    assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT platform_commission_adjustment FROM service_refunds WHERE occurrence_id=?",
+                Integer.class,
+                id))
+        .isEqualTo(1650000);
+    mockMvc
+        .perform(
+            get("/api/v1/contracts/requests/finance-history/manager")
+                .param("scope", "REVENUE")
+                .with(manager))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.summary.totalCustomerPaid").value(11000000))
+        .andExpect(jsonPath("$.data.summary.totalRefunded").value(11000000))
+        .andExpect(jsonPath("$.data.summary.totalCommissionEarned").value(0))
+        .andExpect(jsonPath("$.data.summary.paidInspectorPayout").value(9350000))
+        .andExpect(jsonPath("$.data.summary.pendingInspectorPayout").value(0))
+        .andExpect(jsonPath("$.data.summary.cashBalance").value(-9350000));
+    String timeline = "/api/v1/contracts/finance-timeline/" + id;
+    var inspector = principal(inspectorUserId, "INSPECTOR");
+    mockMvc
+        .perform(get(timeline).with(inspector))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.proofs.length()").value(1))
+        .andExpect(jsonPath("$.data.proofs[0].kind").value("PAYOUT"))
+        .andExpect(jsonPath("$.data.entries[?(@.kind == 'REFUNDED')]").isEmpty())
+        .andExpect(jsonPath("$.data.entries[?(@.kind == 'PAYMENT_SETTLED')]").isEmpty());
+    mockMvc
+        .perform(get("/api/v1/contracts/requests/finance-history/inspector/" + id).with(inspector))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.payment").doesNotExist())
+        .andExpect(jsonPath("$.data.refundedAmount").doesNotExist())
+        .andExpect(jsonPath("$.data.payout.recordedByUserId").doesNotExist());
+    mockMvc
+        .perform(get(timeline).with(principal(adminUserId, "ADMIN")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.proofs.length()").value(2));
+    mockMvc
+        .perform(get(timeline).with(customer))
+        .andExpect(jsonPath("$.data.entries[?(@.kind == 'PAYOUT_PAID')]").isEmpty())
+        .andExpect(jsonPath("$.data.entries[?(@.kind == 'ADVANCED')]").isEmpty())
+        .andExpect(jsonPath("$.data.entries[?(@.actorName != null)]").isEmpty());
+
+    mockMvc
+        .perform(get(timeline).with(customer))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.status").value("REFUNDED"))
+        .andExpect(jsonPath("$.data.proofs.length()").value(1));
+    mockMvc
+        .perform(get(timeline).with(manager))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.proofs.length()").value(2));
+    mockMvc
+        .perform(get(timeline).with(principal(foreignCustomerUserId, "CUSTOMER")))
+        .andExpect(status().isNotFound());
+    mockMvc
+        .perform(post(base + "/refunds/request").with(customer).param("reason", "Duplicate"))
+        .andExpect(status().isConflict());
   }
 
   private void configureFinance() throws Exception {

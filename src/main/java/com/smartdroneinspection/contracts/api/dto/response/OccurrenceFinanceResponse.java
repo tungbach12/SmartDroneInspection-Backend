@@ -37,7 +37,8 @@ public record OccurrenceFinanceResponse(
     UUID payoutRecordedByUserId,
     ServiceInvoiceSummary invoice,
     ServicePaymentSummary payment,
-    InspectorPayoutSummary payout) {
+    InspectorPayoutSummary payout,
+    String settlementStatus) {
 
   public record ServiceInvoiceSummary(
       BigDecimal totalPrice, BigDecimal commissionRate, Instant reportAcceptedAt) {}
@@ -287,44 +288,6 @@ public record OccurrenceFinanceResponse(
         .toList();
   }
 
-  /**
-   * Inspector-scoped refund view: only amounts that affect the Inspector payout/receivable.
-   * Platform absorbed amounts, commission adjustments, actor ids, and reconciliation notes are
-   * masked.
-   */
-  private static java.util.List<RefundSummary> inspectorRefundSummaries(
-      ServiceRequestOccurrence occurrence) {
-    return occurrence.getRefunds().stream()
-        .map(
-            refund ->
-                new RefundSummary(
-                    refund.getId(),
-                    refund.getAmount(),
-                    refund.getStatus().name(),
-                    null,
-                    refund.getInspectorReceivableAmount(),
-                    null,
-                    null,
-                    refund.getInitiatedAt(),
-                    null,
-                    refund.getCompletedAt(),
-                    null,
-                    refund.getCancelledAt(),
-                    null,
-                    refund.getInspectorPayoutReduction(),
-                    null,
-                    null,
-                    null,
-                    null,
-                    null,
-                    null,
-                    null,
-                    null,
-                    null,
-                    refund.getRecordedAt()))
-        .toList();
-  }
-
   private static ServicePaymentSummary paymentSummary(ServiceRequestOccurrence occurrence) {
     return new ServicePaymentSummary(
         occurrence.getPaymentStatus(),
@@ -367,13 +330,20 @@ public record OccurrenceFinanceResponse(
             : payout.getAdvanceReference();
     String payoutMethod =
         FinanceHistoryItemResponse.resolveInspectorPayoutMethod(occurrence, resolvedPayoutRef);
+    if (payout.getPayoutRecordedAt() != null && payout.getRecipientNumber() != null)
+      bankDetails =
+          new com.smartdroneinspection.users.UserAccess.PayoutBankDetails(
+              payout.getRecipientBank(),
+              payout.getRecipientNumber(),
+              payout.getRecipientHolder(),
+              null);
     return new InspectorPayoutSummary(
         occurrence.getPayout().getInspectorId(),
         occurrence.getPayoutStatus(),
         payoutMethod,
         occurrence.getPayoutReference(),
         occurrence.getPayoutRecordedAt(),
-        occurrence.getPayout().getPayoutRecordedByUserId(),
+        internal ? occurrence.getPayout().getPayoutRecordedByUserId() : null,
         occurrence.isPayoutHeldForRefund(),
         occurrence.getPayout().getFinalPayoutAmount(),
         bankDetails != null ? bankDetails.bankName() : null,
@@ -424,7 +394,8 @@ public record OccurrenceFinanceResponse(
         occurrence.getPayoutRecordedByUserId(),
         invoiceSummary(occurrence),
         paymentSummary(occurrence),
-        payoutSummary(occurrence, bankDetails, true));
+        payoutSummary(occurrence, bankDetails, true),
+        occurrence.getSettlementStatus());
   }
 
   /**
@@ -472,7 +443,8 @@ public record OccurrenceFinanceResponse(
             occurrence.getBalanceAmount(),
             occurrence.getDepositStatus(),
             occurrence.getDepositPaidAt()),
-        null);
+        null,
+        occurrence.getSettlementStatus());
   }
 
   /**
@@ -499,32 +471,23 @@ public record OccurrenceFinanceResponse(
         occurrence.getReportAcceptedAt(),
         null,
         occurrence.getAcceptedReportVersionId(),
-        occurrence.getPaymentStatus(),
-        occurrence.isPaymentOverdue(DemoClock.now()),
         null,
-        occurrence.getPaymentAmount(),
-        occurrence.getRefundedAmount(),
-        occurrence.getRefundStatus(),
-        inspectorRefundSummaries(occurrence),
+        false,
+        null,
+        null,
+        null,
+        null,
         java.util.List.of(),
-        occurrence.getPaymentConfirmedAt(),
+        java.util.List.of(),
+        null,
         null,
         occurrence.getPayoutStatus(),
         occurrence.getPayoutReference(),
         occurrence.getPayoutRecordedAt(),
         null,
         invoiceSummary(occurrence),
-        new ServicePaymentSummary(
-            occurrence.getPaymentStatus(),
-            occurrence.getGatewayOrderCode(),
-            occurrence.getPaymentMethod(),
-            null,
-            occurrence.getPaymentConfirmedAt(),
-            occurrence.getDepositRate(),
-            occurrence.getDepositAmount(),
-            occurrence.getBalanceAmount(),
-            occurrence.getDepositStatus(),
-            occurrence.getDepositPaidAt()),
-        payoutSummary(occurrence, bankDetails, false));
+        null,
+        payoutSummary(occurrence, bankDetails, false),
+        null);
   }
 }

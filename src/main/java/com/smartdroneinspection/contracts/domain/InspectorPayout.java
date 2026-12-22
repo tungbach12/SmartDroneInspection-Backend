@@ -80,6 +80,42 @@ public class InspectorPayout {
   @Column(name = "row_version", nullable = false)
   private long rowVersion;
 
+  @Column(name = "recipient_bank")
+  private String recipientBank;
+
+  @Column(name = "recipient_number")
+  private String recipientNumber;
+
+  @Column(name = "recipient_holder")
+  private String recipientHolder;
+
+  @Column(name = "transfer_method")
+  private String transferMethod;
+
+  public void snapshotRecipient(String bank, String number, String holder, String method) {
+    if (payoutStatus == OccurrencePayoutStatus.PAID) return;
+    recipientBank = bank;
+    recipientNumber = number;
+    recipientHolder = holder;
+    transferMethod = method;
+  }
+
+  public String getRecipientBank() {
+    return recipientBank;
+  }
+
+  public String getRecipientNumber() {
+    return recipientNumber;
+  }
+
+  public String getRecipientHolder() {
+    return recipientHolder;
+  }
+
+  public String getTransferMethod() {
+    return transferMethod;
+  }
+
   protected InspectorPayout() {}
 
   InspectorPayout(ServiceRequestOccurrence occurrence) {

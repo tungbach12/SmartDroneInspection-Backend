@@ -110,7 +110,11 @@ class OccurrenceFinanceResponseTest {
     assertThat(response.paymentConfirmedByUserId()).isNull();
     assertThat(response.payoutRecordedByUserId()).isNull();
     assertThat(response.inspectorReceivables()).isEmpty();
+    assertThat(response.payment()).isNull();
+    assertThat(response.refundedAmount()).isNull();
+    assertThat(response.refunds()).isEmpty();
     assertThat(response.payout()).isNotNull();
+    assertThat(response.payout().recordedByUserId()).isNull();
     assertThat(response.inspectionId()).isEqualTo(fixture.occurrence().getInspectionId());
   }
 
@@ -157,7 +161,7 @@ class OccurrenceFinanceResponseTest {
     occurrence.acceptReport(UUID.randomUUID(), UUID.randomUUID());
     UUID managerId = UUID.randomUUID();
     occurrence.assignSepayOrder(1001L);
-    occurrence.confirmPayment("SEPAY-1", TOTAL, managerId);
+    occurrence.confirmOnlinePayment("SEPAY-1", TOTAL, "SEPAY");
     occurrence.recordPayout("PAYOUT-1", managerId);
 
     ServiceRefund refund =

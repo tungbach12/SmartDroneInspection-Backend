@@ -95,6 +95,39 @@ public class ServiceRefund {
   @Column(name = "allocation_reconciled_at")
   private Instant allocationReconciledAt;
 
+  @Column(name = "approved_by")
+  private UUID approvedBy;
+
+  @Column(name = "approved_at")
+  private Instant approvedAt;
+
+  public Instant getApprovedAt() {
+    return approvedAt;
+  }
+
+  public UUID getApprovedBy() {
+    return approvedBy;
+  }
+
+  public void approve(UUID managerId) {
+    if (status != RefundStatus.INITIATED || approvedAt != null)
+      throw new IllegalStateException("Refund not awaiting review");
+    approvedBy = managerId;
+    approvedAt = DemoClock.now();
+  }
+
+  boolean isCustomerFullRefund() {
+    return requestReference != null
+        && requestReference.startsWith("FULL-")
+        && requestReference.length() == 41;
+  }
+
+  void setFullRefundPlan(BigDecimal cost) {
+    if (status != RefundStatus.INITIATED || inspectorReceivableAmount.signum() != 0)
+      throw new IllegalStateException("Invalid full refund");
+    platformAbsorbedPlanAmount = cost;
+  }
+
   protected ServiceRefund() {}
 
   ServiceRefund(

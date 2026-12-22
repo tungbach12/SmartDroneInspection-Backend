@@ -29,7 +29,8 @@ class PaymentReminderServiceTest {
           requests,
           new PaymentDueProperties(),
           events,
-          mock(TransactionTemplate.class));
+          mock(TransactionTemplate.class),
+          mock(PaymentPolicyService.class));
   final Instant due = Instant.parse("2026-12-08T03:00:00Z");
 
   PaymentReminderServiceTest() {
@@ -51,32 +52,41 @@ class PaymentReminderServiceTest {
     ServiceRequest request = mock(ServiceRequest.class);
     when(request.getOwnerCustomerId()).thenReturn(customer);
     when(requests.findById(occurrence.getRequestId())).thenReturn(Optional.of(request));
-    service.remind(occurrence, Instant.parse(instant));
+    service.remind(occurrence, Instant.parse(instant), PaymentPolicy.defaults());
     if (days < 0) verifyNoInteractions(events);
     else
       verify(events)
           .publishEvent(
               new PaymentReminderEvent(
-                  null, occurrence.getRequestId(), 0, null, customer, due, BigDecimal.TEN, days));
+                  null,
+                  occurrence.getRequestId(),
+                  0,
+                  null,
+                  customer,
+                  due,
+                  BigDecimal.TEN,
+                  days,
+                  null,
+                  java.util.Set.of("CUSTOMER")));
   }
 
   @Test
   void earlyDeadlineStartsAtMidnight() {
     when(occurrence.getPaymentDueAt()).thenReturn(Instant.parse("2026-12-08T00:00:00Z"));
-    service.remind(occurrence, Instant.parse("2026-12-07T17:00:00Z"));
+    service.remind(occurrence, Instant.parse("2026-12-07T17:00:00Z"), PaymentPolicy.defaults());
     verify(requests).findById(occurrence.getRequestId());
   }
 
   @Test
   void skipsSettledCancelledAndZeroBalances() {
     when(occurrence.getPaymentStatus()).thenReturn(OccurrencePaymentStatus.PAID);
-    service.remind(occurrence, due);
+    service.remind(occurrence, due, PaymentPolicy.defaults());
     when(occurrence.getPaymentStatus()).thenReturn(OccurrencePaymentStatus.PAYMENT_DUE);
     when(occurrence.getStatus()).thenReturn(OccurrenceStatus.CANCELLED);
-    service.remind(occurrence, due);
+    service.remind(occurrence, due, PaymentPolicy.defaults());
     when(occurrence.getStatus()).thenReturn(OccurrenceStatus.ASSIGNED);
     when(occurrence.getRemainingBalanceDue()).thenReturn(BigDecimal.ZERO);
-    service.remind(occurrence, due);
+    service.remind(occurrence, due, PaymentPolicy.defaults());
     verifyNoInteractions(requests, events);
   }
 }

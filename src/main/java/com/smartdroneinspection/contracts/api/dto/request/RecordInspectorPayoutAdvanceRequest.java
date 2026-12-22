@@ -10,4 +10,9 @@ import java.math.BigDecimal;
 public record RecordInspectorPayoutAdvanceRequest(
     @NotNull @Positive @Digits(integer = 13, fraction = 0) BigDecimal amount,
     @NotBlank @Size(max = 255) String payoutReference,
-    @NotBlank @Size(max = 500) String reason) {}
+    @NotBlank @Size(max = 500) String reason,
+    @NotNull @jakarta.validation.Valid TransferProofRequest proof) {
+  public RecordInspectorPayoutAdvanceRequest(BigDecimal amount, String ref, String reason) {
+    this(amount, ref, reason, null);
+  }
+}

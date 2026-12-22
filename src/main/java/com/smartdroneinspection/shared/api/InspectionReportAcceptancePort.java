@@ -62,6 +62,9 @@ public interface InspectionReportAcceptancePort {
     throw new UnsupportedOperationException("Cancelling unpaid payment order is not supported");
   }
 
+  /** Authorizes a customer payment document and resolves its recorded transaction reference. */
+  String paymentDocumentReference(UUID actorId, UUID inspectionId);
+
   /** Retrieves commercial payment, commission, and payout status for the occurrence. */
   default PaymentStatusDetails getPaymentStatus(UUID actorId, UUID inspectionId) {
     return new PaymentStatusDetails(false, false, "NOT_APPLICABLE", null, null, null);

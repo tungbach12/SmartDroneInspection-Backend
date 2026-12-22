@@ -100,9 +100,6 @@ class PaymentDocumentServiceTest {
   void unassignedInspectorGetsNotFound() {
     when(userAccess.findActiveUser(OTHER_INSPECTOR_ID))
         .thenReturn(Optional.of(activeUser(OTHER_INSPECTOR_ID, Roles.INSPECTOR)));
-    when(inspections.findAssignedByInspector(INSPECTION_ID, OTHER_INSPECTOR_ID))
-        .thenReturn(Optional.empty());
-
     assertNotFound(() -> service.render(OTHER_INSPECTOR_ID, INSPECTION_ID));
 
     // The unscoped finder must not be used as a fallback, or assignment would not gate anything.
@@ -135,20 +132,23 @@ class PaymentDocumentServiceTest {
   }
 
   @Test
-  @DisplayName("An assigned Inspector may read the document for their own payout record")
-  void assignedInspectorMayRead() throws Exception {
-    stubRenderedPdf();
+  @DisplayName("Even an assigned Inspector cannot read a customer payment receipt")
+  void assignedInspectorCannotReadCustomerReceipt() {
     when(userAccess.findActiveUser(ASSIGNED_INSPECTOR_ID))
         .thenReturn(Optional.of(activeUser(ASSIGNED_INSPECTOR_ID, Roles.INSPECTOR)));
-    when(inspections.findAssignedByInspector(INSPECTION_ID, ASSIGNED_INSPECTOR_ID))
-        .thenReturn(Optional.of(inspection()));
-    when(acceptancePort.getPaymentStatus(ASSIGNED_INSPECTOR_ID, INSPECTION_ID))
-        .thenReturn(status(true, true, "PAID", 9901L, "VNPAY", DUE_AT));
+    assertNotFound(() -> service.render(ASSIGNED_INSPECTOR_ID, INSPECTION_ID));
+  }
 
-    ResponseEntity<byte[]> response = service.render(ASSIGNED_INSPECTOR_ID, INSPECTION_ID);
-
-    assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
-    assertThat(captureDetails().kind()).isEqualTo(PaymentDocumentRenderer.Kind.RECEIPT);
+  @Test
+  void manualTransferUsesRecordedReferenceWithoutGatewayOrder() throws Exception {
+    stubRenderedPdf();
+    stubOwningCustomer();
+    when(acceptancePort.getPaymentStatus(OWNER_CUSTOMER_ID, INSPECTION_ID))
+        .thenReturn(status(true, true, "PAID", null, "MANUAL_WIRE", null));
+    when(acceptancePort.paymentDocumentReference(OWNER_CUSTOMER_ID, INSPECTION_ID))
+        .thenReturn("MF4-PAY-10");
+    service.render(OWNER_CUSTOMER_ID, INSPECTION_ID);
+    assertThat(captureDetails().paymentReference()).isEqualTo("MF4-PAY-10");
   }
 
   @Test

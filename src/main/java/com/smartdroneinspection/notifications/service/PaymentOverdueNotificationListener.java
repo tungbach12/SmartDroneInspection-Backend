@@ -51,14 +51,6 @@ public class PaymentOverdueNotificationListener {
   @EventListener
   @Transactional(propagation = Propagation.MANDATORY)
   public void onPaymentReminder(PaymentReminderEvent event) {
-    String key =
-        "PAYMENT_REMINDER:"
-            + event.occurrenceId()
-            + ":"
-            + event.daysLeft()
-            + ":"
-            + event.customerId();
-    if (notificationRepository.existsByDeduplicationKey(key)) return;
     String asset =
         NotificationText.resolveInspectionAssetName(
             event.inspectionId(), inspectionLabelLookup, contractSyncPort);
@@ -91,20 +83,50 @@ public class PaymentOverdueNotificationListener {
                 + " due by "
                 + due
                 + " (Vietnam time).");
-    notificationRepository.saveAndFlush(
-        new Notification(
-            event.customerId(),
-            "PAYMENT_REMINDER",
-            NotificationChannel.IN_APP,
+    if (event.recipients().contains("CUSTOMER"))
+      saveReminder(
+          event,
+          event.customerId(),
+          title,
+          body,
+          settlementRoute("/client/inspections", event.inspectionId()));
+    if (event.recipients().contains("MANAGER")
+        && event.managerId() != null
+        && userAccess
+            .findActiveUser(event.managerId())
+            .filter(UserAccess.ActiveUser::isServiceManager)
+            .isPresent())
+      saveReminder(
+          event,
+          event.managerId(),
+          title,
+          body,
+          "/manager/finance-history?occurrence=" + event.occurrenceId());
+    if (event.recipients().contains("ADMIN"))
+      for (var admin : userAccess.listActiveAdmins())
+        saveReminder(
+            event,
+            admin.id(),
             title,
             body,
-            settlementRoute("/client/inspections", event.inspectionId()),
-            key));
+            "/admin/finance-history?occurrence=" + event.occurrenceId());
+  }
+
+  private void saveReminder(
+      PaymentReminderEvent event, UUID recipient, String title, String body, String path) {
+    if (recipient == null) return;
+    String key =
+        "PAYMENT_REMINDER:" + event.occurrenceId() + ":" + event.daysLeft() + ":" + recipient;
+    if (!notificationRepository.existsByDeduplicationKey(key))
+      notificationRepository.saveAndFlush(
+          new Notification(
+              recipient, "PAYMENT_REMINDER", NotificationChannel.IN_APP, title, body, path, key));
   }
 
   @EventListener
   @Transactional(propagation = Propagation.MANDATORY)
   public void onPaymentOverdue(PaymentOverdueEvent e) {
+    if (e.recipients().isEmpty()) return;
     int days = e.days();
     String title =
         NotificationText.bilingual(
@@ -135,41 +157,49 @@ public class PaymentOverdueNotificationListener {
             + ". Due "
             + due
             + " (Vietnam time). ";
-    if (days == 1 || days == 3) {
+    if (e.recipients().contains("CUSTOMER")) {
       save(
           e,
           e.ownerCustomerId(),
           "PAYMENT_OVERDUE",
           title,
           NotificationText.bilingual(
-              vi + "Vui lòng thanh toán số tiền còn nợ.",
-              en + "Please pay the outstanding balance."),
+              vi
+                  + (days >= e.restrictionDays()
+                      ? "Quyền tạo yêu cầu mới đang tạm ngừng. Vui lòng thanh toán các khoản nợ đã đến ngưỡng hạn chế."
+                      : "Vui lòng thanh toán số tiền còn nợ. Quyền tạo yêu cầu mới sẽ tạm ngừng khi quá hạn "
+                          + e.restrictionDays()
+                          + " ngày."),
+              en
+                  + (days >= e.restrictionDays()
+                      ? "New requests are paused. Pay all balances that reached the restriction threshold."
+                      : "Please pay the outstanding balance. New requests will be paused at "
+                          + e.restrictionDays()
+                          + " days overdue.")),
           settlementRoute("/client/inspections", e.inspectionId()));
     }
+    boolean restricted = days >= e.restrictionDays();
+    boolean planning = days >= e.planDays();
     String body =
         NotificationText.bilingual(
             vi
-                + switch (days) {
-                  case 1 -> "Kiểm tra công nợ.";
-                  case 3 -> "Liên hệ khách hàng.";
-                  case 7 -> "Kiểm tra nguyên nhân chưa thu được tiền và tình trạng liên hệ khách.";
-                  case 15 ->
-                      "Quản lý phụ trách cần ghi phương án xử lý, người theo dõi và ngày kiểm tra tiếp theo.";
-                  default -> "Công nợ kéo dài. Chuyển sang đối soát thủ công.";
-                },
+                + (restricted
+                    ? "Công nợ kéo dài. Chuyển sang đối soát thủ công."
+                    : planning
+                        ? "Quản lý phụ trách cần ghi phương án xử lý, người theo dõi và ngày kiểm tra tiếp theo."
+                        : "Kiểm tra công nợ và liên hệ khách hàng."),
             en
-                + switch (days) {
-                  case 1 -> "Review the outstanding balance.";
-                  case 3 -> "Contact the customer.";
-                  case 7 -> "Check why payment is outstanding and review customer contact.";
-                  case 15 -> "The assigned manager must record a plan, owner and next review date.";
-                  default -> "Long outstanding debt. Reconcile manually.";
-                });
+                + (restricted
+                    ? "Long outstanding debt. Reconcile manually."
+                    : planning
+                        ? "The assigned manager must record a plan, owner and next review date."
+                        : "Review the outstanding balance and contact the customer."));
     String path =
         e.inspectionId() == null
             ? "/manager/inspections"
             : "/manager/inspections/" + e.inspectionId() + "/payout";
-    if (e.managerId() != null
+    if (e.recipients().contains("MANAGER")
+        && e.managerId() != null
         && userAccess
             .findActiveUser(e.managerId())
             .filter(UserAccess.ActiveUser::isServiceManager)
@@ -231,7 +261,7 @@ public class PaymentOverdueNotificationListener {
         save(e, e.managerId(), "INSPECTOR_ADVANCE_REMINDER", label, hint, path);
       }
     }
-    if (days == 15 || days == 30)
+    if (e.recipients().contains("ADMIN"))
       for (var admin : userAccess.listActiveAdmins()) {
         save(
             e,

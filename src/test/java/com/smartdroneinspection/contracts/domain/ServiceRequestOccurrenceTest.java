@@ -542,6 +542,42 @@ class ServiceRequestOccurrenceTest {
   }
 
   @Test
+  void declinedFullRefundDoesNotHoldPayoutOrMoveMoney() {
+    var o = assignedOccurrence();
+    paidOccurrence(o);
+    var refund = o.requestFullRefund("Mistake", UUID.randomUUID(), 7);
+    ReflectionTestUtils.setField(refund, "id", UUID.randomUUID());
+    assertThat(o.isPayoutHeldForRefund()).isFalse();
+    assertThatThrownBy(() -> o.cancelRefund(refund.getId(), " ", UUID.randomUUID()))
+        .isInstanceOf(IllegalArgumentException.class);
+    o.cancelRefund(refund.getId(), "Report matches the agreed scope", UUID.randomUUID());
+    assertThat(o.isPayoutHeldForRefund()).isFalse();
+    assertThat(o.getRefundedAmount()).isZero();
+    assertThat(refund.getCancellationReason()).isEqualTo("Report matches the agreed scope");
+  }
+
+  @Test
+  void fullRefundAfterInspectorPaymentDoesNotAutomaticallyChargeInspector() {
+    var o = assignedOccurrence();
+    paidOccurrence(o);
+    o.recordPayout("PAID-INSPECTOR", UUID.randomUUID());
+    var refund = o.requestFullRefund("Accepted by mistake", UUID.randomUUID(), 7);
+    ReflectionTestUtils.setField(refund, "id", UUID.randomUUID());
+    var receivables = mock(InspectorReceivableRepository.class);
+    o.completeRefund(
+        refund.getId(),
+        BigDecimal.ZERO,
+        BigDecimal.ZERO,
+        TOTAL,
+        "BANK-REF",
+        UUID.randomUUID(),
+        receivables);
+    assertThat(o.getRefundedAmount()).isEqualByComparingTo(TOTAL);
+    assertThat(o.getPayoutStatus()).isEqualTo(ServiceRequestOccurrence.OccurrencePayoutStatus.PAID);
+    org.mockito.Mockito.verifyNoInteractions(receivables);
+  }
+
+  @Test
   void postPayoutRefundCreatesInspectorReceivable() {
     ServiceRequestOccurrence occurrence = assignedOccurrence();
     ReflectionTestUtils.setField(occurrence, "id", UUID.randomUUID());

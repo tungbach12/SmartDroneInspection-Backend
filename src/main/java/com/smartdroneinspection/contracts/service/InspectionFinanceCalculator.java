@@ -15,6 +15,11 @@ public final class InspectionFinanceCalculator {
 
   public static FinanceCalculation calculate(
       BigDecimal totalPrice, BigDecimal commissionRatePercent) {
+    return calculate(totalPrice, commissionRatePercent, true);
+  }
+
+  public static FinanceCalculation calculate(
+      BigDecimal totalPrice, BigDecimal commissionRatePercent, boolean wholeVnd) {
     if (totalPrice == null || totalPrice.signum() <= 0) {
       throw new IllegalArgumentException("Total price must be positive");
     }
@@ -31,6 +36,15 @@ public final class InspectionFinanceCalculator {
         normalizedTotal.multiply(commissionRatio).setScale(2, RoundingMode.HALF_UP);
     BigDecimal inspectorNetPayout = normalizedTotal.subtract(commissionAmount);
 
+    // Round the bank transfer once. The commission is the exact remainder.
+    if (wholeVnd && normalizedTotal.stripTrailingZeros().scale() <= 0) {
+      inspectorNetPayout =
+          normalizedTotal
+              .multiply(BigDecimal.ONE.subtract(commissionRatio))
+              .setScale(0, RoundingMode.HALF_UP)
+              .setScale(2);
+      commissionAmount = normalizedTotal.subtract(inspectorNetPayout);
+    }
     return new FinanceCalculation(
         normalizedTotal, normalizedCommissionRate, commissionAmount, inspectorNetPayout);
   }

@@ -32,6 +32,9 @@ public class ServiceInvoice {
   @Column(name = "total_price", precision = 15, scale = 2)
   private BigDecimal totalPrice;
 
+  @Column(name = "whole_vnd", nullable = false)
+  private boolean wholeVnd = true;
+
   @Column(name = "commission_rate", precision = 5, scale = 2)
   private BigDecimal commissionRate;
 
@@ -74,7 +77,7 @@ public class ServiceInvoice {
     if (totalPrice == null || totalPrice.signum() <= 0 || commissionRate == null) {
       return null;
     }
-    return InspectionFinanceCalculator.calculate(totalPrice, commissionRate);
+    return InspectionFinanceCalculator.calculate(totalPrice, commissionRate, wholeVnd);
   }
 
   public UUID getOccurrenceId() {

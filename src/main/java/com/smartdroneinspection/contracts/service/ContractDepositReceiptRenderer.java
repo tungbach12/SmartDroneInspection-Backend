@@ -100,7 +100,10 @@ final class ContractDepositReceiptRenderer {
     row(body, "Contract total (100%)", money(totalContractVnd));
     row(body, "Deposit rate", request.getDepositRate().stripTrailingZeros().toPlainString() + "%");
     row(body, "Deposit amount paid", money(request.getDepositAmount()));
-    row(body, "Deposit policy", "Non-refundable once contract is signed");
+    row(
+        body,
+        "Deposit policy",
+        "Allocated to contracted flights. An approved full refund includes the allocated deposit.");
     body.append("</table>");
 
     body.append("<h2>Settlement verification</h2><table class=\"meta\">");

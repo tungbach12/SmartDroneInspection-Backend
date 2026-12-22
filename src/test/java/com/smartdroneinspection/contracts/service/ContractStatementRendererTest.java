@@ -95,7 +95,7 @@ class ContractStatementRendererTest {
             Map.of(occ1.getId(), "Cầu Phú Mỹ", occ2.getId(), "Cầu Phú Mỹ"));
 
     try (PDDocument document = PDDocument.load(pdf)) {
-      String text = new PDFTextStripper().getText(document);
+      String text = new PDFTextStripper().getText(document).replaceAll("\\s+", " ");
       assertThat(text)
           .contains(
               "Contract billing statement",
@@ -106,7 +106,9 @@ class ContractStatementRendererTest {
               "#1 · Cầu Phú Mỹ",
               "#2 · Cầu Phú Mỹ",
               "PAID · Sepay (VietQR)",
-              "PAYMENT_DUE");
+              "PAYMENT_DUE",
+              "SEPAY-SET-01",
+              "Net paid after refunds 13.000.000 VND");
     }
   }
 }

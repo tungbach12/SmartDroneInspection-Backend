@@ -19,7 +19,7 @@ class PaymentCollectionHistory {
 
   @EventListener
   public void recordEscalation(PaymentOverdueEvent event) {
-    if (event.days() != 30) return;
+    if (event.days() != event.restrictionDays()) return;
     jdbc.update(
         """
       INSERT INTO audit_events(action,aggregate_type,aggregate_id,after_status,safe_metadata,created_at)

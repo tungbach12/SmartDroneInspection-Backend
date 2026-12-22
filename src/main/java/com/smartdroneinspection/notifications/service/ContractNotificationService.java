@@ -449,7 +449,29 @@ public class ContractNotificationService {
     String reasonLabel = NotificationText.safeOrFallback(event.reason(), "");
 
     switch (event.eventKind()) {
+      case "APPROVED" -> {
+        save(
+            event.ownerCustomerId(),
+            "REFUND_APPROVED",
+            NotificationText.bilingual("Đã duyệt hoàn tiền", "Refund approved"),
+            NotificationText.bilingual(
+                "Đã duyệt hoàn " + amountLabel + ". Đang chờ chuyển khoản.",
+                "Full refund approved for " + amountLabel + ". Transfer pending."),
+            "/client/finance-history",
+            "REFUND_APPROVED:" + event.refundId());
+      }
       case "INITIATED" -> {
+        if (event.assignedManagerId() != null) {
+          save(
+              event.assignedManagerId(),
+              "REFUND_INITIATED",
+              NotificationText.bilingual("Yêu cầu hoàn tiền mới", "New refund request"),
+              NotificationText.bilingual(
+                  "Khách hàng yêu cầu hoàn " + amountLabel + ". Mã " + refLabel,
+                  "Customer requested a full refund of " + amountLabel + ". Ref " + refLabel),
+              "/manager/finance-history?occurrence=" + event.occurrenceId(),
+              "REFUND_INITIATED:" + event.refundId() + ":" + event.assignedManagerId());
+        }
         if (event.ownerCustomerId() != null) {
           save(
               event.ownerCustomerId(),
@@ -520,11 +542,11 @@ public class ContractNotificationService {
           save(
               event.ownerCustomerId(),
               "REFUND_CANCELLED",
-              NotificationText.bilingual("Yêu cầu hoàn tiền đã bị hủy", "Refund request cancelled"),
+              NotificationText.bilingual("Yêu cầu hoàn tiền bị từ chối", "Refund request declined"),
               NotificationText.bilingual(
-                  "Yêu cầu hoàn tiền đã được hủy"
+                  "Yêu cầu hoàn tiền đã bị từ chối"
                       + (reasonLabel.isEmpty() ? "." : " (Lý do: " + reasonLabel + ")."),
-                  "The pending refund request was cancelled"
+                  "The pending refund request was declined"
                       + (reasonLabel.isEmpty() ? "." : " (Reason: " + reasonLabel + ").")),
               "/client/finance-history",
               "REFUND_CANCELLED:" + event.refundId() + ":" + epoch + ":" + event.ownerCustomerId());

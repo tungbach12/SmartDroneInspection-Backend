@@ -22,6 +22,7 @@ class PaymentDueExpiryServiceTest {
             new PaymentDueProperties(java.time.Duration.ofDays(7), false),
             null,
             null,
+            null,
             null);
     job.scanOverduePayments();
     assertThat(job.runOnce(Instant.parse("2026-12-09T01:15:00Z")).overdueNotified()).isZero();

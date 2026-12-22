@@ -14,7 +14,6 @@ import java.time.Instant;
 import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
-import java.util.List;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -30,7 +29,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class PaymentDueExpiryService {
   private static final Logger log = LoggerFactory.getLogger(PaymentDueExpiryService.class);
   static final ZoneId VN = ZoneId.of("Asia/Ho_Chi_Minh");
-  private static final List<Integer> DAYS = List.of(1, 3, 7, 15, 30);
+  private final PaymentPolicyService policies;
   private final ServiceRequestOccurrenceRepository occurrences;
   private final ServiceRequestRepository requests;
   private final PaymentDueProperties properties;
@@ -44,7 +43,9 @@ public class PaymentDueExpiryService {
       PaymentDueProperties properties,
       ApplicationEventPublisher events,
       TransactionTemplate transactions,
-      UserAccess users) {
+      UserAccess users,
+      PaymentPolicyService policies) {
+    this.policies = policies;
     this.occurrences = occurrences;
     this.requests = requests;
     this.properties = properties;
@@ -71,13 +72,21 @@ public class PaymentDueExpiryService {
         || now.atZone(VN).toLocalTime().isBefore(LocalTime.of(8, 15))) return new Summary(0, 0);
     var today = now.atZone(VN).toLocalDate();
     int notified = 0, skipped = 0;
-    for (int days : DAYS) {
+    var policy = policies.current();
+    var milestones = new java.util.TreeSet<Integer>();
+    // Reconciliation is a business action even if all reminders are disabled.
+    milestones.add(policy.restrictionDays());
+    for (var rule : policy.reminders()) {
+      if (rule.enabled() && rule.offset() > 0) milestones.add(rule.offset());
+    }
+    for (int days : milestones) {
       var due = today.minusDays(days);
       for (UUID id :
           occurrences.findPaymentReminderIds(
               due.atStartOfDay(VN).toInstant(), due.plusDays(1).atStartOfDay(VN).toInstant())) {
         try {
-          if (Boolean.TRUE.equals(transactions.execute(tx -> dispatch(id, now, days)))) notified++;
+          if (Boolean.TRUE.equals(transactions.execute(tx -> dispatch(id, now, days, policy))))
+            notified++;
           else skipped++;
         } catch (RuntimeException ex) {
           skipped++;
@@ -119,14 +128,18 @@ public class PaymentDueExpiryService {
     return o.getPayoutOrderCode() != null ? AdvanceStatus.PENDING : AdvanceStatus.READY;
   }
 
-  private boolean dispatch(UUID id, Instant now, int days) {
+  private boolean dispatch(UUID id, Instant now, int days, PaymentPolicy policy) {
     var o = occurrences.findWithLockById(id).orElse(null);
     if (o == null || daysOverdue(o, now) != days) return false;
     var last = o.getPaymentOverdueNotifiedAt();
     if (last != null && last.atZone(VN).toLocalDate().equals(now.atZone(VN).toLocalDate()))
       return false;
     var request = requests.findById(o.getRequestId()).orElseThrow();
-    var status = advanceStatus(o, now, users);
+    var recipients = policy.recipients(days);
+    var status =
+        days >= policy.advanceDays() && recipients.contains("MANAGER")
+            ? advanceStatus(o, now, users)
+            : AdvanceStatus.NONE;
     events.publishEvent(
         new PaymentOverdueEvent(
             id,
@@ -141,7 +154,11 @@ public class PaymentDueExpiryService {
             o.getInspectorId(),
             status,
             status == AdvanceStatus.PENDING ? o.getPayoutOrderCode() : null,
-            o.getInspectorPayoutTransferDue()));
+            o.getInspectorPayoutTransferDue(),
+            recipients,
+            policy.planDays(),
+            policy.restrictionDays()));
+    if (recipients.isEmpty()) return false;
     o.markOverdueNotified(now);
     return true;
   }

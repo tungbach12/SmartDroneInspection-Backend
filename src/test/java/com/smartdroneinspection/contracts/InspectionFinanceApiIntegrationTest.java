@@ -90,6 +90,22 @@ class InspectionFinanceApiIntegrationTest {
   private UUID droneId;
   private UUID assetId;
 
+  private Map<String, String> transferProof() {
+    return Map.of(
+        "bank",
+        "Test Bank",
+        "accountNumber",
+        "00112233",
+        "holder",
+        "Test Customer",
+        "mediaType",
+        "application/pdf",
+        "content",
+        "JVBERi0xLjQKJSVFT0YK",
+        "transferredAt",
+        java.time.Instant.now().toString());
+  }
+
   @BeforeEach
   void setUp() {
     mockMvc =
@@ -97,6 +113,8 @@ class InspectionFinanceApiIntegrationTest {
 
     // Clean tables to maintain independent state (respect FK order)
     jdbcTemplate.execute("DELETE FROM inspection_finance_settings");
+    jdbcTemplate.execute("DELETE FROM finance_transfer_proofs");
+    jdbcTemplate.execute("DELETE FROM finance_references");
     jdbcTemplate.execute("DELETE FROM service_request_occurrences");
     jdbcTemplate.execute("DELETE FROM service_requests");
     jdbcTemplate.execute("DELETE FROM service_request_quotes");
@@ -531,7 +549,8 @@ class InspectionFinanceApiIntegrationTest {
                 .with(principal(managerUserId, "MANAGER"))
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(
-                    objectMapper.writeValueAsString(Map.of("payoutReference", "PREMATURE-PAYOUT"))))
+                    objectMapper.writeValueAsString(
+                        Map.of("proof", transferProof(), "payoutReference", "PREMATURE-PAYOUT"))))
         .andExpect(status().isConflict());
 
     // Manager approval publishes the report without unlocking Inspector payout.
@@ -560,7 +579,8 @@ class InspectionFinanceApiIntegrationTest {
                 .with(principal(managerUserId, "MANAGER"))
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(
-                    objectMapper.writeValueAsString(Map.of("payoutReference", "PAYOUT-BANK-8888"))))
+                    objectMapper.writeValueAsString(
+                        Map.of("proof", transferProof(), "payoutReference", "PAYOUT-BANK-8888"))))
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.code").value("CUSTOMER_PAYMENT_REQUIRED"));
 
@@ -680,7 +700,8 @@ class InspectionFinanceApiIntegrationTest {
                 .with(principal(managerUserId, "MANAGER"))
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(
-                    objectMapper.writeValueAsString(Map.of("payoutReference", "PAYOUT-BANK-8888"))))
+                    objectMapper.writeValueAsString(
+                        Map.of("proof", transferProof(), "payoutReference", "PAYOUT-BANK-8888"))))
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.code").value("INSPECTOR_PAYOUT_BANK_INFO_REQUIRED"));
 
@@ -732,7 +753,8 @@ class InspectionFinanceApiIntegrationTest {
                 .with(principal(managerUserId, "MANAGER"))
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(
-                    objectMapper.writeValueAsString(Map.of("payoutReference", "PAYOUT-BANK-8888"))))
+                    objectMapper.writeValueAsString(
+                        Map.of("proof", transferProof(), "payoutReference", "PAYOUT-BANK-8888"))))
         .andExpect(status().isOk());
 
     updatedOcc = occurrences.findById(occurrenceId).orElseThrow();
@@ -751,7 +773,8 @@ class InspectionFinanceApiIntegrationTest {
                 .with(principal(managerUserId, "MANAGER"))
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(
-                    objectMapper.writeValueAsString(Map.of("payoutReference", "PAYOUT-BANK-8888"))))
+                    objectMapper.writeValueAsString(
+                        Map.of("proof", transferProof(), "payoutReference", "PAYOUT-BANK-8888"))))
         .andExpect(status().isOk());
 
     assertThat(updatedOcc.getPayout().getInspectorId()).isEqualTo(inspectorUserId);
@@ -806,9 +829,12 @@ class InspectionFinanceApiIntegrationTest {
         .andExpect(jsonPath("$.data.inspectorNetPayout").value(9350000.00))
         .andExpect(jsonPath("$.data.payoutStatus").value("PAID"))
         .andExpect(jsonPath("$.data.invoice.totalPrice").value(11000000.00))
-        .andExpect(jsonPath("$.data.payment.status").value("PAID"))
-        .andExpect(jsonPath("$.data.payment.method").value("MANUAL_WIRE"))
-        .andExpect(jsonPath("$.data.payment.reference").doesNotExist())
+        .andExpect(jsonPath("$.data.payment").doesNotExist())
+        .andExpect(jsonPath("$.data.paymentStatus").doesNotExist())
+        .andExpect(jsonPath("$.data.paymentConfirmedAt").doesNotExist())
+        .andExpect(jsonPath("$.data.paymentAmount").doesNotExist())
+        .andExpect(jsonPath("$.data.refundedAmount").doesNotExist())
+        .andExpect(jsonPath("$.data.refunds").isEmpty())
         .andExpect(jsonPath("$.data.payout.inspectorId").value(inspectorUserId.toString()))
         .andExpect(jsonPath("$.data.payout.status").value("PAID"));
 

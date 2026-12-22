@@ -46,6 +46,7 @@ import com.smartdroneinspection.contracts.repository.ServiceRequestQuoteReposito
 import com.smartdroneinspection.contracts.repository.ServiceRequestRepository;
 import com.smartdroneinspection.inspections.spi.InspectionReportAccess;
 import com.smartdroneinspection.inspections.spi.Mf2InspectionAssignment;
+import com.smartdroneinspection.shared.DemoClock;
 import com.smartdroneinspection.shared.auth.Roles;
 import com.smartdroneinspection.shared.exception.BusinessException;
 import com.smartdroneinspection.shared.storage.EvidenceObjectStore;
@@ -251,8 +252,21 @@ class ContractWorkflowServiceTest {
     verifyNoInteractions(requests, occurrences, events);
   }
 
-  @Test
-  void customerCreatesValidOneTimeRequestWithOneRequestedDate() {
+  private ServiceRequestOccurrence overdueBalance(int days) {
+    var debt = mock(ServiceRequestOccurrence.class);
+    when(debt.isPaymentOverdue(any(Instant.class))).thenReturn(true);
+    when(debt.getRemainingBalanceDue()).thenReturn(BigDecimal.TEN);
+    var today = DemoClock.now().atZone(PaymentDueExpiryService.VN);
+    when(debt.getPaymentDueAt()).thenReturn(today.minusDays(days).toInstant());
+    return debt;
+  }
+
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(ints = {12, 30, 45})
+  void restrictionAppliesEvenWhenAdminDeletesEveryReminder(int threshold) {
+    var policies = mock(PaymentPolicyService.class);
+    when(policies.current()).thenReturn(new PaymentPolicy(0, 10, threshold, List.of()));
+    service.setPaymentPolicies(policies);
     Asset asset = mock(Asset.class);
     when(asset.getId()).thenReturn(assetId);
     when(asset.getName()).thenReturn("Bridge 1");
@@ -275,6 +289,16 @@ class ContractWorkflowServiceTest {
             null,
             null,
             null);
+
+    var recent = overdueBalance(threshold - 1);
+    var older = overdueBalance(threshold);
+    when(occurrences.findPendingOrDueByCustomer(orgId))
+        .thenReturn(List.of(recent, older))
+        .thenReturn(List.of(recent));
+    assertThatThrownBy(() -> service.create(customerId, input))
+        .isInstanceOfSatisfying(
+            BusinessException.class,
+            error -> assertThat(error.code()).isEqualTo("CUSTOMER_BALANCE_OVERDUE"));
 
     var response = service.create(customerId, input);
 
@@ -781,8 +805,7 @@ class ContractWorkflowServiceTest {
     ReflectionTestUtils.setField(
         pending.getPayment(), "paymentDueAt", Instant.parse("2026-12-09T18:30:00Z"));
     when(occurrences.findPendingOrDueByCustomer(orgId)).thenReturn(List.of(pending));
-    when(occurrences.pagePaidByCustomer(
-            orgId, org.springframework.data.domain.PageRequest.of(0, 20)))
+    when(occurrences.pagePaidByCustomer(orgId, org.springframework.data.domain.Pageable.unpaged()))
         .thenReturn(org.springframework.data.domain.Page.empty());
 
     var localDueDate = LocalDate.of(2026, 12, 10);
@@ -908,7 +931,6 @@ class ContractWorkflowServiceTest {
         new org.springframework.data.domain.PageImpl<ServiceRequestOccurrence>(
             List.of(paidOccurrence), pageable, 1);
     when(occurrences.findAllCollectedOrDisbursedForManager()).thenReturn(List.of(paidOccurrence));
-    when(occurrences.pagePaidForManager(pageable)).thenReturn(page);
     when(requests.findById(requestId))
         .thenReturn(
             Optional.of(
@@ -955,10 +977,6 @@ class ContractWorkflowServiceTest {
 
     when(occurrences.findAllPayoutTrackableForManager())
         .thenReturn(List.of(paidOccurrence, unpaidEligibleOccurrence));
-    when(occurrences.pagePayoutTrackableForManager(pageable))
-        .thenReturn(
-            new org.springframework.data.domain.PageImpl<ServiceRequestOccurrence>(
-                List.of(paidOccurrence, unpaidEligibleOccurrence), pageable, 2));
 
     var payoutScopeResult = service.managerFinanceHistory(managerId, 0, 20, "PAYOUTS");
     assertThat(payoutScopeResult.summary().transactionCount()).isEqualTo(1);
@@ -1006,9 +1024,6 @@ class ContractWorkflowServiceTest {
 
     var pageable = org.springframework.data.domain.PageRequest.of(0, 20);
     when(occurrences.findAllCollectedOrDisbursedForManager()).thenReturn(List.of(settledOcc1));
-    when(occurrences.pagePaidForManager(pageable))
-        .thenReturn(
-            new org.springframework.data.domain.PageImpl<>(List.of(settledOcc1), pageable, 1));
     when(requests.findById(requestId)).thenReturn(Optional.of(recurring));
     when(requests.findByDepositStatusOrderByDepositConfirmedAtDesc(
             ServiceRequest.DepositStatus.PAID))
@@ -1066,6 +1081,10 @@ class ContractWorkflowServiceTest {
     when(occurrences.findFinanceHistoryByIdForManager(occurrenceId))
         .thenReturn(Optional.of(paidOccurrence));
 
+    when(requests.findById(paidOccurrence.getRequestId()))
+        .thenReturn(
+            Optional.of(
+                requestWithId(paidOccurrence.getRequestId(), LocalDate.now(), LocalDate.now())));
     var detail = service.managerFinanceHistoryDetail(managerId, occurrenceId);
 
     assertThat(detail.totalPrice()).isEqualByComparingTo("11000000.00");
@@ -3302,6 +3321,89 @@ class ContractWorkflowServiceTest {
   }
 
   @Test
+  void customerRequestsFullRefundAndManagerMustApproveBeforeRecordingTransfer() {
+    UUID requestId = UUID.randomUUID();
+    UUID occurrenceId = UUID.randomUUID();
+    UUID inspectionId = UUID.randomUUID();
+    ServiceRequest request =
+        requestWithId(requestId, LocalDate.of(2027, 2, 1), LocalDate.of(2027, 2, 10));
+    ServiceRequestOccurrence occurrence =
+        new ServiceRequestOccurrence(
+            requestId,
+            1,
+            Instant.parse("2027-02-01T09:00:00Z"),
+            Instant.parse("2027-02-01T10:00:00Z"));
+    occurrence.assign(inspectorId, droneId, inspectionId, managerId);
+    occurrence.snapshotFinance(
+        "VND",
+        new BigDecimal("11000000.00"),
+        new BigDecimal("15.00"),
+        new BigDecimal("1650000.00"),
+        new BigDecimal("9350000.00"));
+    occurrence.acceptReport(UUID.randomUUID(), customerId);
+    occurrence.confirmOnlinePayment("SEPAY-REFUND-TEST", new BigDecimal("11000000.00"), "SEPAY");
+
+    ReflectionTestUtils.setField(occurrence, "id", occurrenceId);
+    var jdbc = mock(org.springframework.jdbc.core.JdbcTemplate.class);
+    ReflectionTestUtils.setField(service, "jdbcTemplate", jdbc);
+    when(jdbc.queryForObject(any(String.class), eq(Integer.class))).thenReturn(7);
+    when(requests.findWithLockByIdAndOwnerCustomerId(requestId, customerId))
+        .thenReturn(Optional.of(request));
+    when(requests.findWithLockById(requestId)).thenReturn(Optional.of(request));
+    when(occurrences.findWithLockById(occurrenceId)).thenReturn(Optional.of(occurrence));
+    when(occurrences.findByRequestIdOrderByOccurrenceIndexAsc(requestId))
+        .thenReturn(List.of(occurrence));
+    ReflectionTestUtils.setField(
+        service,
+        "receivables",
+        Optional.of(
+            mock(
+                com.smartdroneinspection.contracts.repository.InspectorReceivableRepository
+                    .class)));
+    assertThat(
+            occurrence.canRequestFullRefund(
+                occurrence.getPaymentConfirmedAt().plusSeconds(604800), 7))
+        .isFalse();
+    assertThatThrownBy(
+            () -> service.requestFullRefund(managerId, requestId, occurrenceId, "error", List.of()))
+        .isInstanceOf(BusinessException.class);
+    service.requestFullRefund(
+        customerId, requestId, occurrenceId, "Accepted by mistake", List.of());
+    var refund = occurrence.getRefunds().getFirst();
+    UUID id = UUID.randomUUID();
+    ReflectionTestUtils.setField(refund, "id", id);
+    assertThat(refund.getAmount()).isEqualByComparingTo("11000000");
+    assertThat(occurrence.isPayoutHeldForRefund()).isFalse();
+    assertThatThrownBy(
+            () ->
+                service.requestFullRefund(
+                    customerId, requestId, occurrenceId, "duplicate", List.of()))
+        .isInstanceOf(BusinessException.class);
+    var transfer =
+        new CompleteOccurrenceRefundRequest(
+            BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, "BANK-123");
+    assertThatThrownBy(
+            () ->
+                service.completeOccurrenceRefund(managerId, requestId, occurrenceId, id, transfer))
+        .isInstanceOf(BusinessException.class)
+        .hasMessageContaining("Approve");
+    service.approveRefund(managerId, requestId, occurrenceId, id);
+
+    service.completeOccurrenceRefund(managerId, requestId, occurrenceId, id, transfer);
+    assertThat(occurrence.getRefundStatus()).isEqualTo("FULL");
+    assertThat(occurrence.getInspectorPayoutTransferDue()).isEqualByComparingTo("9350000");
+    assertThat(refund.getInspectorPayoutReduction()).isZero();
+    assertThat(refund.getPlatformCommissionAdjustment()).isEqualByComparingTo("1650000");
+    assertThat(refund.getPlatformAbsorbedAmount()).isEqualByComparingTo("9350000");
+    assertThat(occurrence.isPayoutHeldForRefund()).isFalse();
+    occurrence.recordPayout("AFTER-REFUND", managerId);
+    assertThat(occurrence.getFinalPayoutAmount()).isEqualByComparingTo("9350000");
+    assertThatThrownBy(() -> occurrence.recordPayout("TWICE", managerId))
+        .isInstanceOf(IllegalStateException.class);
+    assertThat(occurrence.canRequestFullRefund(DemoClock.now(), 7)).isFalse();
+  }
+
+  @Test
   void refundInitiationDoesNotHoldPayoutAndRefundCompletesAfterPayout() {
     UUID requestId = UUID.randomUUID();
     UUID occurrenceId = UUID.randomUUID();
@@ -3840,8 +3942,6 @@ class ContractWorkflowServiceTest {
         .startsWith("contract-deposit-receipt-");
 
     when(occurrences.findAllCollectedOrDisbursedForManager()).thenReturn(List.of());
-    when(occurrences.pagePaidForManager(any()))
-        .thenReturn(org.springframework.data.domain.Page.empty());
     when(requests.findByDepositStatusOrderByDepositConfirmedAtDesc(
             ServiceRequest.DepositStatus.PAID))
         .thenReturn(List.of(request));

@@ -242,8 +242,7 @@ public class ServiceRequestOccurrence {
 
   public void confirmPayment(String reference, BigDecimal amount, UUID managerUserId) {
     validatePayment(reference, amount);
-    payment.confirm(
-        reference, payment.getPaymentMethod() != null ? payment.getPaymentMethod() : "MANUAL_WIRE");
+    payment.confirm(reference, "MANUAL_WIRE", amount, managerUserId, getPayoutAdvanceAmount());
     if (payout != null) {
       payout.markEligible();
     }
@@ -266,11 +265,39 @@ public class ServiceRequestOccurrence {
 
   public void confirmOnlinePayment(String reference, BigDecimal amount, String method) {
     validatePayment(reference, amount);
-    payment.confirm(reference, method);
+    payment.confirm(reference, method, amount, null, getPayoutAdvanceAmount());
     if (payout != null) {
       payout.markEligible();
     }
     updatedAt = payment.getPaymentConfirmedAt();
+  }
+
+  public boolean canRequestFullRefund(Instant now, int days) {
+    Instant paid = getPaymentConfirmedAt();
+    return getPaymentStatus() == OccurrencePaymentStatus.PAID
+        && paid != null
+        && !now.isBefore(paid)
+        && now.isBefore(paid.plus(java.time.Duration.ofDays(days)))
+        && getTotalPrice() != null
+        && getTotalPrice().signum() > 0
+        && getRefundedAmount().signum() == 0
+        && payout != null
+        && !payout.isHeldForRefund()
+        && getRefunds().stream()
+            .noneMatch(r -> r.getStatus() == ServiceRefund.RefundStatus.INITIATED);
+  }
+
+  public ServiceRefund requestFullRefund(String reason, UUID customerId, int days) {
+    if (!canRequestFullRefund(DemoClock.now(), days)) {
+      throw new IllegalStateException("This payment is not eligible for a full refund request");
+    }
+    return initiateRefund(
+        getTotalPrice(),
+        "FULL-" + UUID.randomUUID(),
+        reason,
+        BigDecimal.ZERO,
+        getPayoutStatus() == OccurrencePayoutStatus.PAID ? getTotalPrice() : BigDecimal.ZERO,
+        customerId);
   }
 
   public ServiceRefund initiateRefund(
@@ -322,10 +349,6 @@ public class ServiceRequestOccurrence {
             absorbed,
             managerId,
             payoutAlreadyDisbursed);
-    if (payoutAlreadyDisbursed && inspectorId == null) {
-      throw new IllegalStateException(
-          "A paid Inspector payout must retain its recipient before a refund");
-    }
     updatedAt = DemoClock.now();
     return refund;
   }
@@ -339,6 +362,14 @@ public class ServiceRequestOccurrence {
       UUID managerId,
       InspectorReceivableRepository receivables) {
     ServiceRefund refund = findRefund(refundId);
+    if (refund.isCustomerFullRefund()) {
+      if (getCommissionAmount() == null || refund.getAmount().compareTo(getTotalPrice()) != 0)
+        throw new IllegalStateException("Full refund requires the original invoice");
+      inspectorPayoutReduction = BigDecimal.ZERO;
+      platformCommissionAdjustment = getCommissionAmount();
+      platformAbsorbedAmount = refund.getAmount().subtract(platformCommissionAdjustment);
+      refund.setFullRefundPlan(platformAbsorbedAmount);
+    }
     if (payment.getRefunds().stream()
         .anyMatch(
             existing ->
@@ -756,6 +787,7 @@ public class ServiceRequestOccurrence {
   }
 
   public BigDecimal getInspectorPayoutTransferDue() {
+    if (getPayoutStatus() == OccurrencePayoutStatus.PAID) return BigDecimal.ZERO;
     BigDecimal remaining = getRemainingInspectorNetPayout();
     return remaining == null
         ? null
@@ -763,9 +795,9 @@ public class ServiceRequestOccurrence {
   }
 
   public BigDecimal getPayoutAdvanceRecoveredAmount() {
-    return getPaymentStatus() == OccurrencePaymentStatus.PAID
-        ? getPayoutAdvanceAmount()
-        : BigDecimal.ZERO;
+    return payment.getAdvanceRecoveredAmount() == null
+        ? BigDecimal.ZERO
+        : payment.getAdvanceRecoveredAmount();
   }
 
   public void recordPayout(String reference, UUID managerUserId) {
@@ -1065,6 +1097,23 @@ public class ServiceRequestOccurrence {
     return payment.getPaymentReference();
   }
 
+  public BigDecimal getCapturedSettlement() {
+    if (getPaymentStatus() != OccurrencePaymentStatus.PAID) return null;
+    return payment.getCapturedAmount() != null
+        ? payment.getCapturedAmount()
+        : getRemainingBalanceDue();
+  }
+
+  public String getSettlementStatus() {
+    if ("FULL".equals(getRefundStatus())) return "REFUNDED";
+    for (var refund : getRefunds()) {
+      if (refund.getStatus() == ServiceRefund.RefundStatus.INITIATED)
+        return refund.getApprovedAt() != null ? "REFUND_APPROVED" : "REFUND_REQUESTED";
+    }
+    if ("PARTIAL".equals(getRefundStatus())) return "PARTIALLY_REFUNDED";
+    return isPaymentOverdue(DemoClock.now()) ? "OVERDUE" : getPaymentStatus().name();
+  }
+
   public BigDecimal getPaymentAmount() {
     return getPaymentStatus() == OccurrencePaymentStatus.PAID ? getTotalPrice() : null;
   }
@@ -1082,7 +1131,7 @@ public class ServiceRequestOccurrence {
   }
 
   public UUID getPaymentConfirmedByUserId() {
-    return null;
+    return payment.getConfirmedBy();
   }
 
   public Instant getPaymentConfirmedAt() {

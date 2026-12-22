@@ -35,6 +35,14 @@ class InspectionFinanceCalculatorTest {
     BigDecimal commissionRate = new BigDecimal("12.50");
 
     var calc = InspectionFinanceCalculator.calculate(totalPrice, commissionRate);
+    assertThat(calc.inspectorNetPayout()).isEqualByComparingTo("4861111");
+    assertThat(calc.commissionAmount()).isEqualByComparingTo("694444");
+    var legacy = InspectionFinanceCalculator.calculate(totalPrice, commissionRate, false);
+    assertThat(legacy.inspectorNetPayout()).isEqualByComparingTo("4861110.62");
+    var tie =
+        InspectionFinanceCalculator.calculate(new BigDecimal("1000010"), new BigDecimal("15"));
+    assertThat(tie.inspectorNetPayout()).isEqualByComparingTo("850009");
+    assertThat(tie.commissionAmount()).isEqualByComparingTo("150001");
 
     assertThat(calc.commissionAmount().add(calc.inspectorNetPayout()))
         .isEqualByComparingTo(totalPrice);

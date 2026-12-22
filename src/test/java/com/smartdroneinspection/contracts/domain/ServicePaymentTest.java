@@ -34,7 +34,7 @@ class ServicePaymentTest {
   }
 
   @Test
-  void paymentConfirmationClearsOverdueDeadlineAndNotificationMarker() {
+  void paymentConfirmationPreservesDeadlineAndNotificationHistory() {
     ServiceRequestOccurrence occurrence = occurrence();
     occurrence.acceptReport(UUID.randomUUID(), UUID.randomUUID());
     occurrence.startPaymentDueWindow(Duration.ofDays(15));
@@ -45,8 +45,9 @@ class ServicePaymentTest {
 
     assertThat(occurrence.getPaymentStatus())
         .isEqualTo(ServiceRequestOccurrence.OccurrencePaymentStatus.PAID);
-    assertThat(occurrence.getPaymentDueAt()).isNull();
-    assertThat(occurrence.getPaymentOverdueNotifiedAt()).isNull();
+    assertThat(occurrence.getPaymentDueAt()).isEqualTo(deadline);
+    assertThat(occurrence.getPaymentOverdueNotifiedAt())
+        .isEqualTo(deadline.plus(Duration.ofDays(1)));
     assertThat(occurrence.needsOverdueNotification(Instant.now())).isFalse();
   }
 
