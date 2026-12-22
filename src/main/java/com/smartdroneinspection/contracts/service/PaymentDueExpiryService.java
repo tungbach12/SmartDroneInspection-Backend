@@ -109,7 +109,6 @@ public class PaymentDueExpiryService {
         || o.getInspectorId() == null
         || o.getInspectorPayoutTransferDue() == null
         || o.getInspectorPayoutTransferDue().signum() <= 0) return AdvanceStatus.NONE;
-    if (o.isPayoutHeldForRefund()) return AdvanceStatus.HELD;
     if (!o.isOverduePayoutAdvanceEligible(now)
         || (o.getCurrency() != null && !"VND".equalsIgnoreCase(o.getCurrency())))
       return AdvanceStatus.CONFLICT;

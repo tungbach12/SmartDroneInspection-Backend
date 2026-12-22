@@ -472,15 +472,14 @@ public class ContractNotificationService {
           save(
               event.inspectorId(),
               "REFUND_INITIATED",
-              NotificationText.bilingual(
-                  "Tạm giữ chi trả để đối soát hoàn tiền", "Payout held for refund reconciliation"),
+              NotificationText.bilingual("Yêu cầu hoàn tiền đã được mở", "Customer refund opened"),
               NotificationText.bilingual(
                   "Một yêu cầu hoàn tiền ("
                       + amountLabel
-                      + ") đã được mở trên lượt kiểm tra của bạn; khoản chi trả liên quan đang tạm giữ chờ đối soát.",
+                      + ") đã được mở trên lượt kiểm tra của bạn; khoản chi trả thù lao của bạn không bị tạm giữ.",
                   "A refund ("
                       + amountLabel
-                      + ") was opened on your assigned occurrence; payout is held pending reconciliation."),
+                      + ") was opened on your assigned occurrence; your payout is not held."),
               "/operations/finance-history",
               "REFUND_INITIATED:" + event.refundId() + ":" + event.inspectorId());
         }
@@ -534,12 +533,10 @@ public class ContractNotificationService {
           save(
               event.inspectorId(),
               "REFUND_CANCELLED",
+              NotificationText.bilingual("Yêu cầu hoàn tiền đã bị hủy", "Refund request cancelled"),
               NotificationText.bilingual(
-                  "Đã gỡ tạm giữ chi trả sau hủy hoàn tiền",
-                  "Refund cancelled; payout hold updated"),
-              NotificationText.bilingual(
-                  "Yêu cầu hoàn tiền đang chờ đã bị hủy; trạng thái tạm giữ chi trả đã được tính toán lại.",
-                  "The pending refund was cancelled and your payout hold status has been recalculated."),
+                  "Yêu cầu hoàn tiền đang chờ trên lượt kiểm tra của bạn đã bị hủy.",
+                  "The pending refund request on your assigned occurrence was cancelled."),
               "/operations/finance-history",
               "REFUND_CANCELLED:" + event.refundId() + ":" + epoch + ":" + event.inspectorId());
         }

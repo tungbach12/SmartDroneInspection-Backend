@@ -53,8 +53,6 @@ class PaymentDueExpiryServiceTest {
     when(o.getPayoutStatus()).thenReturn(ServiceRequestOccurrence.OccurrencePayoutStatus.PENDING);
     when(o.getInspectorPayoutTransferDue()).thenReturn(java.math.BigDecimal.TEN);
     when(o.isPayoutHeldForRefund()).thenReturn(true);
-    assertThat(PaymentDueExpiryService.advanceStatus(o, now, users).name()).isEqualTo("HELD");
-    when(o.isPayoutHeldForRefund()).thenReturn(false);
     assertThat(PaymentDueExpiryService.advanceStatus(o, now, users).name()).isEqualTo("CONFLICT");
     when(o.isOverduePayoutAdvanceEligible(now)).thenReturn(true);
     assertThat(PaymentDueExpiryService.advanceStatus(o, now, users).name())

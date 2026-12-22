@@ -107,21 +107,9 @@ public class InspectorPayout {
     updatedAt = DemoClock.now();
   }
 
-  void holdForRefund() {
-    if (heldForRefund) {
-      throw new IllegalStateException("Existing refund allocation must be reconciled first");
-    }
-    heldForRefund = true;
-    if (payoutStatus == OccurrencePayoutStatus.ELIGIBLE) {
-      payoutStatus = OccurrencePayoutStatus.PENDING;
-    }
-    updatedAt = DemoClock.now();
-  }
-
   void recordAdvance(
       BigDecimal amount, BigDecimal available, String reference, String reason, UUID managerId) {
     if (advanceAmount != null
-        || heldForRefund
         || payoutStatus == OccurrencePayoutStatus.PAID
         || payoutOrderCode != null) {
       throw new IllegalStateException("Inspector payout does not allow an advance");
@@ -149,7 +137,7 @@ public class InspectorPayout {
 
   void confirmOverdueAdvance(
       BigDecimal available, String reference, String reason, UUID managerId) {
-    if (advanceAmount != null || heldForRefund || payoutStatus == OccurrencePayoutStatus.PAID) {
+    if (advanceAmount != null || payoutStatus == OccurrencePayoutStatus.PAID) {
       throw new IllegalStateException("Inspector payout does not allow an advance");
     }
     if (available == null || available.signum() <= 0) {
@@ -191,9 +179,6 @@ public class InspectorPayout {
   }
 
   void recordPayout(String reference, UUID managerId, java.math.BigDecimal originalNetAmount) {
-    if (heldForRefund) {
-      throw new IllegalStateException("Inspector payout is held pending refund reconciliation");
-    }
     if (managerId == null) {
       throw new IllegalArgumentException("Payout recorder is required");
     }
@@ -222,9 +207,6 @@ public class InspectorPayout {
 
   void confirmSepayWebhookPayout(
       String reference, UUID attributedManagerId, java.math.BigDecimal originalNetAmount) {
-    if (heldForRefund) {
-      throw new IllegalStateException("Inspector payout is held pending refund reconciliation");
-    }
     if (payoutStatus == OccurrencePayoutStatus.PAID) {
       if (reference.trim().equals(payoutReference)) {
         return;

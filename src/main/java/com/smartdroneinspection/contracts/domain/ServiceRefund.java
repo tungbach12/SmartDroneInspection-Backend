@@ -163,6 +163,26 @@ public class ServiceRefund {
     this.status = RefundStatus.CANCELLED;
   }
 
+  void syncPostPayoutRecoveryPlan(
+      BigDecimal inspectorReceivableAmount, BigDecimal platformAbsorbedPlanAmount) {
+    if (status != RefundStatus.INITIATED) {
+      throw new IllegalStateException(
+          "Post-payout recovery plan sync applies only to an initiated refund");
+    }
+    if (this.inspectorReceivableAmount.signum() > 0
+        || this.platformAbsorbedPlanAmount.signum() > 0) {
+      throw new IllegalStateException("Refund recovery plan was already set at initiation");
+    }
+    this.inspectorReceivableAmount =
+        requireNonNegative(inspectorReceivableAmount, "Inspector receivable");
+    this.platformAbsorbedPlanAmount =
+        requireNonNegative(platformAbsorbedPlanAmount, "Platform absorbed plan");
+    if (this.inspectorReceivableAmount.add(this.platformAbsorbedPlanAmount).compareTo(amount) > 0) {
+      throw new IllegalArgumentException(
+          "Receivable plan and platform absorption cannot exceed the refund amount");
+    }
+  }
+
   void setLegacyRecoveryPlan(
       BigDecimal inspectorReceivableAmount, BigDecimal platformAbsorbedPlanAmount) {
     if (status != RefundStatus.COMPLETED || !isAllocationMissing()) {
