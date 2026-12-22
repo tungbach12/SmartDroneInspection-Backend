@@ -3302,7 +3302,7 @@ class ContractWorkflowServiceTest {
   }
 
   @Test
-  void refundInitiationHoldsPayoutBeforeTransferThenCompletesAndAllowsActualPayout() {
+  void refundInitiationDoesNotHoldPayoutAndRefundCompletesAfterPayout() {
     UUID requestId = UUID.randomUUID();
     UUID occurrenceId = UUID.randomUUID();
     UUID inspectionId = UUID.randomUUID();
@@ -3314,6 +3314,7 @@ class ContractWorkflowServiceTest {
             1,
             Instant.parse("2027-02-01T09:00:00Z"),
             Instant.parse("2027-02-01T10:00:00Z"));
+    ReflectionTestUtils.setField(occurrence, "id", occurrenceId);
     occurrence.assign(inspectorId, droneId, inspectionId, managerId);
     occurrence.snapshotFinance(
         "VND",
@@ -3336,9 +3337,9 @@ class ContractWorkflowServiceTest {
     assertThat(partial.getInitiatedByUserId()).isEqualTo(managerId);
     assertThat(partial.getStatus()).isEqualTo(ServiceRefund.RefundStatus.INITIATED);
     assertThat(occurrence.getRefundedAmount()).isEqualByComparingTo("0.00");
-    assertThat(occurrence.isPayoutHeldForRefund()).isTrue();
+    assertThat(occurrence.isPayoutHeldForRefund()).isFalse();
     assertThat(occurrence.getPayoutStatus())
-        .isEqualTo(ServiceRequestOccurrence.OccurrencePayoutStatus.PENDING);
+        .isEqualTo(ServiceRequestOccurrence.OccurrencePayoutStatus.ELIGIBLE);
 
     assertThatThrownBy(
             () ->
@@ -3358,24 +3359,19 @@ class ContractWorkflowServiceTest {
     when(occurrences.findByRequestIdOrderByOccurrenceIndexAsc(requestId))
         .thenReturn(List.of(occurrence));
     when(messages.findByRequestIdOrderByCreatedAtAscIdAsc(requestId)).thenReturn(List.of());
-    ReflectionTestUtils.setField(
-        service,
-        "receivables",
-        Optional.of(
-            mock(
-                com.smartdroneinspection.contracts.repository.InspectorReceivableRepository
-                    .class)));
+    com.smartdroneinspection.contracts.repository.InspectorReceivableRepository receivablesRepo =
+        mock(com.smartdroneinspection.contracts.repository.InspectorReceivableRepository.class);
+    when(receivablesRepo.findByRefundId(partial.getId())).thenReturn(Optional.empty());
+    ReflectionTestUtils.setField(service, "receivables", Optional.of(receivablesRepo));
 
-    assertThatThrownBy(
-            () ->
-                service.recordOccurrencePayout(
-                    managerId,
-                    requestId,
-                    occurrenceId,
-                    new RecordOccurrencePayoutRequest(
-                        "PAYOUT-001", "Attempt before external refund completion")))
-        .isInstanceOf(BusinessException.class)
-        .hasMessageContaining("held while a customer refund");
+    service.recordOccurrencePayout(
+        managerId,
+        requestId,
+        occurrenceId,
+        new RecordOccurrencePayoutRequest("PAYOUT-001", "Paid while refund is initiated"));
+    assertThat(occurrence.getPayoutStatus())
+        .isEqualTo(ServiceRequestOccurrence.OccurrencePayoutStatus.PAID);
+    assertThat(occurrence.getPayout().getPayoutRecordedByUserId()).isEqualTo(managerId);
 
     service.completeOccurrenceRefund(
         managerId,
@@ -3388,20 +3384,13 @@ class ContractWorkflowServiceTest {
             new BigDecimal("1250000.00"),
             "BANK-REFUND-001"));
     assertThat(partial.getStatus()).isEqualTo(ServiceRefund.RefundStatus.COMPLETED);
+    assertThat(partial.getInspectorReceivableAmount()).isEqualByComparingTo("1000000.00");
+    assertThat(partial.getPlatformAbsorbedPlanAmount()).isEqualByComparingTo("1250000.00");
     assertThat(occurrence.getRefundedAmount()).isEqualByComparingTo("2500000.00");
     assertThat(occurrence.getRefundStatus()).isEqualTo("PARTIAL");
     assertThat(occurrence.isPayoutHeldForRefund()).isFalse();
-    assertThat(occurrence.getPayoutStatus())
-        .isEqualTo(ServiceRequestOccurrence.OccurrencePayoutStatus.ELIGIBLE);
-
-    service.recordOccurrencePayout(
-        managerId,
-        requestId,
-        occurrenceId,
-        new RecordOccurrencePayoutRequest("PAYOUT-001", "Paid after refund completion"));
-    assertThat(occurrence.getPayoutStatus())
-        .isEqualTo(ServiceRequestOccurrence.OccurrencePayoutStatus.PAID);
-    assertThat(occurrence.getPayout().getPayoutRecordedByUserId()).isEqualTo(managerId);
+    verify(receivablesRepo)
+        .save(any(com.smartdroneinspection.contracts.domain.InspectorReceivable.class));
   }
 
   @Test
@@ -4095,8 +4084,8 @@ class ContractWorkflowServiceTest {
   }
 
   @Test
-  @DisplayName("MF4/FE-22: recordOccurrencePayout blocks disbursement while refund hold is active")
-  void recordOccurrencePayoutRejectsWhenPayoutHeldForRefund() {
+  @DisplayName("MF4/FE-22: recordOccurrencePayout allows disbursement while a refund is initiated")
+  void recordOccurrencePayoutAllowsDisbursementDuringInitiatedRefund() {
     UUID requestId = UUID.randomUUID();
     UUID occurrenceId = UUID.randomUUID();
     UUID inspectionId = UUID.randomUUID();
@@ -4124,21 +4113,20 @@ class ContractWorkflowServiceTest {
 
     when(requests.findWithLockById(requestId)).thenReturn(Optional.of(request));
     when(occurrences.findWithLockById(occurrenceId)).thenReturn(Optional.of(occurrence));
+    when(quotes.findByRequestId(requestId)).thenReturn(Optional.empty());
+    when(occurrences.findByRequestIdOrderByOccurrenceIndexAsc(requestId))
+        .thenReturn(List.of(occurrence));
+    when(messages.findByRequestIdOrderByCreatedAtAscIdAsc(requestId)).thenReturn(List.of());
 
-    assertThatThrownBy(
-            () ->
-                service.recordOccurrencePayout(
-                    managerId,
-                    requestId,
-                    occurrenceId,
-                    new RecordOccurrencePayoutRequest("PAYOUT-HOLD-01", "Manual transfer")))
-        .isInstanceOf(BusinessException.class)
-        .satisfies(
-            ex -> {
-              BusinessException be = (BusinessException) ex;
-              assertThat(be.status()).isEqualTo(HttpStatus.CONFLICT);
-              assertThat(be.code()).isEqualTo("PAYOUT_HELD_FOR_REFUND");
-            });
+    service.recordOccurrencePayout(
+        managerId,
+        requestId,
+        occurrenceId,
+        new RecordOccurrencePayoutRequest("PAYOUT-HOLD-01", "Manual transfer"));
+
+    assertThat(occurrence.getPayoutStatus())
+        .isEqualTo(ServiceRequestOccurrence.OccurrencePayoutStatus.PAID);
+    assertThat(occurrence.isPayoutHeldForRefund()).isFalse();
   }
 
   @Test
@@ -4217,7 +4205,7 @@ class ContractWorkflowServiceTest {
 
   @Test
   @DisplayName(
-      "MF4/FE-05 & FE-22: getPaymentStatus masks internal finance for CUSTOMER and exposes payoutHeldForRefund for MANAGER")
+      "MF4/FE-05 & FE-22: getPaymentStatus masks internal finance for CUSTOMER and does not hold payout on refund")
   void getPaymentStatusMasksInternalFinanceForCustomerAndExposesRefundHoldForManager() {
     UUID requestId = UUID.randomUUID();
     UUID occurrenceId = UUID.randomUUID();
@@ -4259,7 +4247,7 @@ class ContractWorkflowServiceTest {
     var managerStatus = service.getPaymentStatus(managerId, inspectionId);
     assertThat(managerStatus.commissionAmount()).isNotNull();
     assertThat(managerStatus.inspectorNetPayout()).isNotNull();
-    assertThat(managerStatus.payoutHeldForRefund()).isTrue();
+    assertThat(managerStatus.payoutHeldForRefund()).isFalse();
   }
 
   @Test

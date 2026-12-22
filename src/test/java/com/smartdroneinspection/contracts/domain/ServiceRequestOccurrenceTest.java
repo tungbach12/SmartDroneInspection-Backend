@@ -434,7 +434,7 @@ class ServiceRequestOccurrenceTest {
   }
 
   @Test
-  void prePayoutRefundHoldsAndReleasesInspectorPayout() {
+  void prePayoutRefundDoesNotHoldInspectorPayoutAndAllowsCompletion() {
     ServiceRequestOccurrence occurrence = occurrence();
     paidOccurrence(occurrence);
     UUID managerId = UUID.randomUUID();
@@ -449,7 +449,7 @@ class ServiceRequestOccurrenceTest {
             managerId);
 
     ReflectionTestUtils.setField(refund, "id", UUID.randomUUID());
-    assertThat(occurrence.isPayoutHeldForRefund()).isTrue();
+    assertThat(occurrence.isPayoutHeldForRefund()).isFalse();
     assertThat(refund.getStatus()).isEqualTo(ServiceRefund.RefundStatus.INITIATED);
     assertThatThrownBy(
             () ->
@@ -479,7 +479,46 @@ class ServiceRequestOccurrenceTest {
   }
 
   @Test
-  void cancellingRefundReleasesThePayoutHold() {
+  void refundInitiatedBeforePayoutCanCompleteAfterPayoutIsDisbursed() {
+    ServiceRequestOccurrence occurrence = assignedOccurrence();
+    ReflectionTestUtils.setField(occurrence, "id", UUID.randomUUID());
+    paidOccurrence(occurrence);
+    UUID managerId = UUID.randomUUID();
+
+    ServiceRefund refund =
+        occurrence.initiateRefund(
+            new BigDecimal("100.00"),
+            "REQ-MID-1",
+            "Service adjustment",
+            BigDecimal.ZERO,
+            BigDecimal.ZERO,
+            managerId);
+    ReflectionTestUtils.setField(refund, "id", UUID.randomUUID());
+    assertThat(occurrence.isPayoutHeldForRefund()).isFalse();
+
+    occurrence.recordPayout("PAYOUT-MID-1", managerId);
+    assertThat(occurrence.getPayoutStatus())
+        .isEqualTo(ServiceRequestOccurrence.OccurrencePayoutStatus.PAID);
+
+    InspectorReceivableRepository receivables = mock(InspectorReceivableRepository.class);
+    occurrence.completeRefund(
+        refund.getId(),
+        BigDecimal.ZERO,
+        BigDecimal.ZERO,
+        new BigDecimal("100.00"),
+        "TX-MID-1",
+        managerId,
+        receivables);
+
+    assertThat(refund.getStatus()).isEqualTo(ServiceRefund.RefundStatus.COMPLETED);
+    assertThat(refund.getPlatformAbsorbedPlanAmount()).isEqualByComparingTo("100.00");
+    assertThat(refund.getInspectorReceivableAmount()).isEqualByComparingTo("0.00");
+    assertThat(occurrence.getRefundedAmount()).isEqualByComparingTo("100.00");
+    org.mockito.Mockito.verifyNoInteractions(receivables);
+  }
+
+  @Test
+  void cancellingRefundLeavesPayoutUnheld() {
     ServiceRequestOccurrence occurrence = occurrence();
     paidOccurrence(occurrence);
     ServiceRefund refund =

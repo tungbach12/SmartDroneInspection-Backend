@@ -2348,12 +2348,6 @@ public class ContractWorkflowService
       throw failure(
           HttpStatus.CONFLICT, "INSPECTOR_PAYOUT_UNAVAILABLE", "Inspector payout is not available");
     }
-    if (occurrence.isPayoutHeldForRefund()) {
-      throw failure(
-          HttpStatus.CONFLICT,
-          "PAYOUT_HELD_FOR_REFUND",
-          "Inspector payout is held while a customer refund is recorded and reconciled");
-    }
     boolean overdueAdvance = occurrence.isOverduePayoutAdvanceEligible(DemoClock.now());
     if (occurrence.getPaymentStatus() != OccurrencePaymentStatus.PAID && !overdueAdvance) {
       throw failure(
@@ -3013,8 +3007,8 @@ public class ContractWorkflowService
 
   private void markPayoutEligibleAfterCustomerPayment(ServiceRequestOccurrence occurrence) {
     if (occurrence.getPaymentStatus() == OccurrencePaymentStatus.PAID
-        && occurrence.getPayoutStatus() == ServiceRequestOccurrence.OccurrencePayoutStatus.PENDING
-        && !occurrence.isPayoutHeldForRefund()) {
+        && occurrence.getPayoutStatus()
+            == ServiceRequestOccurrence.OccurrencePayoutStatus.PENDING) {
       occurrence.markPayoutEligible();
     }
   }
@@ -4244,12 +4238,6 @@ public class ContractWorkflowService
       throw failure(
           HttpStatus.CONFLICT, "INSPECTOR_PAYOUT_UNAVAILABLE", "Inspector payout is not available");
     }
-    if (occurrence.isPayoutHeldForRefund()) {
-      throw failure(
-          HttpStatus.CONFLICT,
-          "PAYOUT_HELD_FOR_REFUND",
-          "Inspector payout is held while a customer refund is recorded and reconciled");
-    }
     if (occurrence.getPayoutStatus() == ServiceRequestOccurrence.OccurrencePayoutStatus.PAID
         && occurrence.getPayoutAdvanceAmount().signum() > 0) {
       throw failure(
@@ -4370,12 +4358,6 @@ public class ContractWorkflowService
           HttpStatus.CONFLICT,
           "PAYOUT_ALREADY_SETTLED",
           "Inspector payout was already completed; reconcile the incoming transfer record");
-    }
-    if (occurrence.isPayoutHeldForRefund()) {
-      throw failure(
-          HttpStatus.CONFLICT,
-          "PAYOUT_HELD_FOR_REFUND",
-          "Inspector payout is held while a customer refund is recorded and reconciled");
     }
     boolean overdueAdvance = occurrence.isOverduePayoutAdvanceEligible(DemoClock.now());
     if (occurrence.getPaymentStatus() != OccurrencePaymentStatus.PAID && !overdueAdvance) {

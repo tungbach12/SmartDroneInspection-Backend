@@ -236,9 +236,6 @@ public class ServiceRequestOccurrence {
   }
 
   public void markPayoutEligible() {
-    if (payout.isHeldForRefund()) {
-      return;
-    }
     payout.markEligible();
     updatedAt = DemoClock.now();
   }
@@ -247,7 +244,7 @@ public class ServiceRequestOccurrence {
     validatePayment(reference, amount);
     payment.confirm(
         reference, payment.getPaymentMethod() != null ? payment.getPaymentMethod() : "MANUAL_WIRE");
-    if (payout != null && !payout.isHeldForRefund()) {
+    if (payout != null) {
       payout.markEligible();
     }
     updatedAt = payment.getPaymentConfirmedAt();
@@ -270,7 +267,7 @@ public class ServiceRequestOccurrence {
   public void confirmOnlinePayment(String reference, BigDecimal amount, String method) {
     validatePayment(reference, amount);
     payment.confirm(reference, method);
-    if (payout != null && !payout.isHeldForRefund()) {
+    if (payout != null) {
       payout.markEligible();
     }
     updatedAt = payment.getPaymentConfirmedAt();
@@ -325,11 +322,7 @@ public class ServiceRequestOccurrence {
             absorbed,
             managerId,
             payoutAlreadyDisbursed);
-    if (!payoutAlreadyDisbursed) {
-      if (!payout.isHeldForRefund()) {
-        payout.holdForRefund();
-      }
-    } else if (inspectorId == null) {
+    if (payoutAlreadyDisbursed && inspectorId == null) {
       throw new IllegalStateException(
           "A paid Inspector payout must retain its recipient before a refund");
     }
@@ -372,12 +365,35 @@ public class ServiceRequestOccurrence {
     }
     BigDecimal intendedReceivable =
         requireNonNegative(refund.getInspectorReceivableAmount(), "Inspector receivable");
-    if (payout.getPayoutStatus() == OccurrencePayoutStatus.PAID
-        && (normalizedInspectorReduction.compareTo(intendedReceivable) != 0
-            || normalizedAllocationAbsorbed.compareTo(refund.getPlatformAbsorbedPlanAmount())
-                != 0)) {
-      throw new IllegalArgumentException(
-          "Completed allocation differs from the initiated receivable/platform plan");
+    BigDecimal intendedAbsorbed =
+        requireNonNegative(refund.getPlatformAbsorbedPlanAmount(), "Platform absorbed plan");
+    boolean hasPostPayoutPlan = intendedReceivable.signum() > 0 || intendedAbsorbed.signum() > 0;
+    if (payout.getPayoutStatus() == OccurrencePayoutStatus.PAID) {
+      if (hasPostPayoutPlan
+          && (normalizedInspectorReduction.compareTo(intendedReceivable) != 0
+              || normalizedAllocationAbsorbed.compareTo(intendedAbsorbed) != 0)) {
+        throw new IllegalArgumentException(
+            "Completed allocation differs from the initiated receivable/platform plan");
+      }
+      if (!hasPostPayoutPlan) {
+        BigDecimal existingReceivablePlans =
+            payment.getRefunds().stream()
+                .filter(existing -> !existing.getId().equals(refundId))
+                .filter(existing -> existing.getStatus() == ServiceRefund.RefundStatus.COMPLETED)
+                .map(ServiceRefund::getInspectorReceivableAmount)
+                .filter(java.util.Objects::nonNull)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        if (normalizedInspectorReduction.signum() > 0
+            && (payout.getFinalPayoutAmount() == null
+                || existingReceivablePlans
+                        .add(normalizedInspectorReduction)
+                        .compareTo(payout.getFinalPayoutAmount())
+                    > 0)) {
+          throw new IllegalArgumentException("Post-payout recovery cannot exceed the paid payout");
+        }
+        refund.syncPostPayoutRecoveryPlan(
+            normalizedInspectorReduction, normalizedAllocationAbsorbed);
+      }
     }
     if (payout.getPayoutStatus() != OccurrencePayoutStatus.PAID
         && getInspectorPayoutTransferDue() != null
@@ -694,7 +710,6 @@ public class ServiceRequestOccurrence {
         && getPaymentStatus() == OccurrencePaymentStatus.PAYMENT_DUE
         && inspectorId != null
         && payout != null
-        && !payout.isHeldForRefund()
         && payout.getPayoutStatus() != OccurrencePayoutStatus.PAID
         && payout.getAdvanceAmount() == null
         && isPaymentOverdue(now);
@@ -757,9 +772,6 @@ public class ServiceRequestOccurrence {
     if (reference == null || reference.isBlank()) {
       throw new IllegalArgumentException("Payout reference is required");
     }
-    if (payout.isHeldForRefund()) {
-      throw new IllegalStateException("Inspector payout is held pending refund reconciliation");
-    }
     if (getPayoutStatus() == OccurrencePayoutStatus.PENDING) {
       throw new IllegalStateException("Inspector payout requires an approved inspection report");
     }
@@ -788,9 +800,6 @@ public class ServiceRequestOccurrence {
       String reference, UUID attributedManagerId, BigDecimal transferAmount) {
     if (reference == null || reference.isBlank()) {
       throw new IllegalArgumentException("Payout reference is required");
-    }
-    if (payout.isHeldForRefund()) {
-      throw new IllegalStateException("Inspector payout is held pending refund reconciliation");
     }
     if (getPayoutStatus() == OccurrencePayoutStatus.PENDING) {
       throw new IllegalStateException("Inspector payout requires an approved inspection report");
