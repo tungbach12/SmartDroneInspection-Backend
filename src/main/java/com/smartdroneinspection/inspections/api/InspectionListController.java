@@ -65,9 +65,10 @@ public class InspectionListController {
       @AuthenticationPrincipal Jwt jwt,
       @RequestParam(defaultValue = "1") int page,
       @RequestParam(defaultValue = "20") int pageSize,
-      @RequestParam(required = false) String status) {
+      @RequestParam(required = false) String status,
+      @RequestParam(required = false) String sort) {
     return ApiResponse.success(
-        inspectionList.list(UUID.fromString(jwt.getSubject()), page, pageSize, status));
+        inspectionList.list(UUID.fromString(jwt.getSubject()), page, pageSize, status, sort));
   }
 
   /**
@@ -79,8 +80,9 @@ public class InspectionListController {
   public ApiResponse<InspectionPageResponse> listWithReports(
       @AuthenticationPrincipal Jwt jwt,
       @RequestParam(defaultValue = "1") int page,
-      @RequestParam(defaultValue = "20") int pageSize) {
+      @RequestParam(defaultValue = "20") int pageSize,
+      @RequestParam(required = false) String sort) {
     return ApiResponse.success(
-        inspectionList.listWithReports(UUID.fromString(jwt.getSubject()), page, pageSize));
+        inspectionList.listWithReports(UUID.fromString(jwt.getSubject()), page, pageSize, sort));
   }
 }

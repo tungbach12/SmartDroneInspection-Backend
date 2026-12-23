@@ -1,9 +1,14 @@
 package com.smartdroneinspection.inspections.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.smartdroneinspection.assets.domain.Asset;
@@ -16,6 +21,7 @@ import com.smartdroneinspection.inspections.repository.FieldSessionRepository;
 import com.smartdroneinspection.inspections.repository.InspectionReportRepository;
 import com.smartdroneinspection.inspections.repository.InspectionRepository;
 import com.smartdroneinspection.shared.auth.Roles;
+import com.smartdroneinspection.shared.exception.BusinessException;
 import com.smartdroneinspection.users.UserAccess;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -27,6 +33,8 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.http.HttpStatus;
 import org.springframework.test.util.ReflectionTestUtils;
 
 class InspectionListServiceTest {
@@ -126,7 +134,15 @@ class InspectionListServiceTest {
     Inspection insp2 = buildInspection(customerId, assetWithGenericImgId, inspectorId);
     Inspection insp3 = buildInspection(customerId, assetWithoutImgId, inspectorId);
 
-    when(inspections.findAll(any(Pageable.class)))
+    when(inspections.findPageFiltered(
+            isNull(),
+            isNull(),
+            eq(false),
+            eq("ALL"),
+            eq("CREATED_DESC"),
+            eq("MANAGER"),
+            any(Instant.class),
+            any(Pageable.class)))
         .thenReturn(new PageImpl<>(List.of(insp1, insp2, insp3)));
     when(assets.findDetailedByIdIn(anyCollection()))
         .thenReturn(List.of(assetWithPhoto, assetWithGenericImg, assetWithoutImg));
@@ -141,6 +157,62 @@ class InspectionListServiceTest {
     assertThat(page.items().get(0).assetPhotoDocumentId()).isEqualTo(primaryPhotoId);
     assertThat(page.items().get(1).assetPhotoDocumentId()).isEqualTo(fallbackImgId);
     assertThat(page.items().get(2).assetPhotoDocumentId()).isNull();
+  }
+
+  @Test
+  void listDefaultsToPriorityAndForwardsRequestedSortWithUnsortedPageable() {
+    InspectionRepository inspections = mock(InspectionRepository.class);
+    InspectionReportRepository reports = mock(InspectionReportRepository.class);
+    UserAccess userAccess = mock(UserAccess.class);
+    UUID managerId = UUID.randomUUID();
+    when(userAccess.findActiveUser(managerId))
+        .thenReturn(
+            Optional.of(new UserAccess.ActiveUser(managerId, Set.of(Roles.MANAGER), "Manager")));
+    when(inspections.findPageFiltered(
+            any(),
+            any(),
+            anyBoolean(),
+            any(),
+            any(),
+            any(),
+            any(Instant.class),
+            any(Pageable.class)))
+        .thenReturn(new PageImpl<>(List.of()));
+
+    InspectionListService service = new InspectionListService(inspections, reports, userAccess);
+
+    service.list(managerId, 2, 10, "needs_action", "amount_desc");
+    verify(inspections)
+        .findPageFiltered(
+            isNull(),
+            isNull(),
+            eq(false),
+            eq("NEEDS_ACTION"),
+            eq("AMOUNT_DESC"),
+            eq("MANAGER"),
+            any(Instant.class),
+            eq(org.springframework.data.domain.PageRequest.of(1, 10, Sort.unsorted())));
+
+    service.listWithReports(managerId, 1, 10, "schedule_asc");
+    verify(inspections)
+        .findPageFiltered(
+            isNull(),
+            isNull(),
+            eq(true),
+            eq("ALL"),
+            eq("SCHEDULE_ASC"),
+            eq("MANAGER"),
+            any(Instant.class),
+            eq(org.springframework.data.domain.PageRequest.of(0, 10, Sort.unsorted())));
+
+    assertThatThrownBy(() -> service.list(managerId, 1, 10, null, "BOGUS"))
+        .isInstanceOf(BusinessException.class)
+        .satisfies(
+            ex -> {
+              BusinessException be = (BusinessException) ex;
+              assertThat(be.status()).isEqualTo(HttpStatus.BAD_REQUEST);
+              assertThat(be.code()).isEqualTo("INVALID_SORT_ORDER");
+            });
   }
 
   private static Asset buildAsset(UUID id, UUID ownerCustomerId, String code, String name) {
