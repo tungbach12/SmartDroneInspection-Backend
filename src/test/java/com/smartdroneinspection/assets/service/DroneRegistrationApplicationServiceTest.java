@@ -300,8 +300,7 @@ class DroneRegistrationApplicationServiceTest {
   @Test
   void mineAndInspectorDronesReturnMappedData() {
     DroneRegistrationApplication app = sampleApplication();
-    when(applications.findAllByInspectorUserIdOrderByCreatedAtDesc(inspectorId))
-        .thenReturn(List.of(app));
+    when(applications.findAllByInspectorUserId(inspectorId)).thenReturn(List.of(app));
     assertThat(service.mine(inspectorId)).hasSize(1);
 
     Drone drone =
@@ -310,6 +309,48 @@ class DroneRegistrationApplicationServiceTest {
     ReflectionTestUtils.setField(drone, "id", droneId);
     when(drones.findAllByInspectorOwnerId(inspectorId)).thenReturn(List.of(drone));
     assertThat(service.inspectorDrones(inspectorId)).hasSize(1);
+  }
+
+  @Test
+  void ordersBothListsByLatestSubmissionBeforePagingAndIgnoresReviewTime() {
+    var renewed = sampleApplication();
+    var approved = sampleApplication();
+    UUID approvedId = UUID.randomUUID();
+    ReflectionTestUtils.setField(approved, "id", approvedId);
+    Instant first = Instant.parse("2026-12-23T01:00:00Z");
+    ReflectionTestUtils.setField(renewed, "createdAt", first);
+    ReflectionTestUtils.setField(approved, "createdAt", first.plusSeconds(1));
+    approved.approve(managerId, droneId);
+    ReflectionTestUtils.setField(approved, "reviewedAt", first.plusSeconds(3));
+    var rows = List.of(approved, renewed);
+    when(applications.findAllByInspectorUserId(inspectorId)).thenReturn(rows);
+    when(applications.findAll()).thenReturn(rows);
+
+    assertThat(service.mine(inspectorId).getFirst().id()).isEqualTo(approvedId);
+    when(applications.latestResubmissions(any()))
+        .thenReturn(
+            List.of(
+                new DroneRegistrationApplicationRepository.Resubmission(
+                    applicationId, first.plusSeconds(2))));
+
+    var latest = service.mine(inspectorId).getFirst();
+    assertThat(latest.id()).isEqualTo(applicationId);
+    assertThat(latest.createdAt()).isEqualTo(first);
+    assertThat(latest.submittedAt()).isEqualTo(first.plusSeconds(2));
+    assertThat(
+            service
+                .listForReview(managerId, 1, 1, "ALL", "ALL", null, "NEWEST")
+                .items()
+                .getFirst()
+                .id())
+        .isEqualTo(applicationId);
+    assertThat(
+            service
+                .listForReview(managerId, 1, 1, "ALL", "ALL", null, "OLDEST")
+                .items()
+                .getFirst()
+                .id())
+        .isEqualTo(approvedId);
   }
 
   @Test

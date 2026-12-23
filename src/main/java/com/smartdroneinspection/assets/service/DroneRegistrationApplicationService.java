@@ -36,6 +36,10 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class DroneRegistrationApplicationService {
+  private static final Comparator<DroneRegistrationApplicationResponse> SUBMISSION_ORDER =
+      Comparator.comparing(DroneRegistrationApplicationResponse::submittedAt)
+          .thenComparing(DroneRegistrationApplicationResponse::id);
+
   private final DroneRegistrationApplicationRepository applications;
   private final DroneRepository drones;
   private final UserAccess userAccess;
@@ -322,7 +326,7 @@ public class DroneRegistrationApplicationService {
               Instant.now()));
     }
     var inspector = userAccess.findActiveUser(inspectorId).orElse(null);
-    return DroneRegistrationApplicationResponse.from(application, inspector);
+    return reviewedOrResubmitted(application, inspector, null);
   }
 
   @Transactional(readOnly = true)
@@ -418,8 +422,14 @@ public class DroneRegistrationApplicationService {
   public List<DroneRegistrationApplicationResponse> mine(UUID inspectorId) {
     requireInspector(inspectorId);
     var inspector = userAccess.findUser(inspectorId).orElse(null);
-    return applications.findAllByInspectorUserIdOrderByCreatedAtDesc(inspectorId).stream()
-        .map(app -> DroneRegistrationApplicationResponse.from(app, inspector))
+    var mine = applications.findAllByInspectorUserId(inspectorId);
+    var submissions = submissionTimes(mine);
+    return mine.stream()
+        .map(
+            app ->
+                DroneRegistrationApplicationResponse.from(
+                    app, inspector, null, submissions.get(app.getId())))
+        .sorted(SUBMISSION_ORDER.reversed())
         .toList();
   }
 
@@ -489,31 +499,16 @@ public class DroneRegistrationApplicationService {
   @Transactional(readOnly = true)
   public List<DroneRegistrationApplicationResponse> pending(UUID reviewerId) {
     requireViewer(reviewerId);
-    return applications.findAllByStatusOrderByCreatedAtAsc("PENDING").stream()
-        .map(
-            app -> {
-              var inspector = userAccess.findUser(app.getInspectorUserId()).orElse(null);
-              return DroneRegistrationApplicationResponse.from(app, inspector);
-            })
+    return reviewResponses(applications.findAllByStatusOrderByCreatedAtAsc("PENDING")).stream()
+        .sorted(SUBMISSION_ORDER.reversed())
         .toList();
   }
 
   @Transactional(readOnly = true)
   public List<DroneRegistrationApplicationResponse> history(UUID reviewerId) {
     requireViewer(reviewerId);
-    return applications
-        .findAllByStatusInOrderByReviewedAtDesc(List.of("APPROVED", "REJECTED"))
-        .stream()
-        .map(
-            app -> {
-              var inspector = userAccess.findUser(app.getInspectorUserId()).orElse(null);
-              var reviewer =
-                  app.getReviewedByUserId() != null
-                      ? userAccess.findUser(app.getReviewedByUserId()).orElse(null)
-                      : null;
-              return DroneRegistrationApplicationResponse.from(app, inspector, reviewer);
-            })
-        .toList();
+    return reviewResponses(
+        applications.findAllByStatusInOrderByReviewedAtDesc(List.of("APPROVED", "REJECTED")));
   }
 
   @Transactional(readOnly = true)
@@ -534,25 +529,8 @@ public class DroneRegistrationApplicationService {
     String query =
         search != null && !search.isBlank() ? search.trim().toLowerCase(Locale.ROOT) : null;
 
-    Map<UUID, UserAccess.ActiveUser> userCache = new HashMap<>();
     List<DroneRegistrationApplicationResponse> allResponses =
-        applications.findAll().stream()
-            .map(
-                app -> {
-                  var inspector =
-                      app.getInspectorUserId() == null
-                          ? null
-                          : userCache.computeIfAbsent(
-                              app.getInspectorUserId(), id -> userAccess.findUser(id).orElse(null));
-                  var reviewer =
-                      app.getReviewedByUserId() == null
-                          ? null
-                          : userCache.computeIfAbsent(
-                              app.getReviewedByUserId(),
-                              id -> userAccess.findUser(id).orElse(null));
-                  return DroneRegistrationApplicationResponse.from(app, inspector, reviewer);
-                })
-            .toList();
+        reviewResponses(applications.findAll());
 
     long pendingCount =
         allResponses.stream().filter(item -> "PENDING".equalsIgnoreCase(item.status())).count();
@@ -563,20 +541,13 @@ public class DroneRegistrationApplicationService {
 
     Comparator<DroneRegistrationApplicationResponse> comparator =
         switch (sortMode) {
-          case "OLDEST" ->
-              Comparator.comparing(
-                  DroneRegistrationApplicationResponse::createdAt,
-                  Comparator.nullsLast(Comparator.naturalOrder()));
+          case "OLDEST" -> SUBMISSION_ORDER;
           case "NAME_ASC" ->
               Comparator.comparing(
                   (DroneRegistrationApplicationResponse item) ->
                       item.model() != null ? item.model() : "",
                   String.CASE_INSENSITIVE_ORDER);
-          default ->
-              Comparator.comparing(
-                      DroneRegistrationApplicationResponse::createdAt,
-                      Comparator.nullsFirst(Comparator.naturalOrder()))
-                  .reversed();
+          default -> SUBMISSION_ORDER.reversed();
         };
 
     List<DroneRegistrationApplicationResponse> filtered =
@@ -781,7 +752,7 @@ public class DroneRegistrationApplicationService {
     }
     var inspector = userAccess.findUser(application.getInspectorUserId()).orElse(null);
     var reviewer = userAccess.findUser(reviewerId).orElse(null);
-    return DroneRegistrationApplicationResponse.from(application, inspector, reviewer);
+    return reviewedOrResubmitted(application, inspector, reviewer);
   }
 
   @Transactional
@@ -819,7 +790,50 @@ public class DroneRegistrationApplicationService {
     }
     var inspector = userAccess.findUser(application.getInspectorUserId()).orElse(null);
     var reviewer = userAccess.findUser(reviewerId).orElse(null);
-    return DroneRegistrationApplicationResponse.from(application, inspector, reviewer);
+    return reviewedOrResubmitted(application, inspector, reviewer);
+  }
+
+  private Map<UUID, Instant> submissionTimes(List<DroneRegistrationApplication> rows) {
+    // Renewals and corrections reuse the original application and its immutable creation time.
+    Map<UUID, Instant> times = new HashMap<>();
+    for (var app : rows) {
+      times.put(app.getId(), app.getCreatedAt());
+    }
+    if (!times.isEmpty()) {
+      for (var entry : applications.latestResubmissions(List.copyOf(times.keySet()))) {
+        times.put(entry.applicationId(), entry.submittedAt());
+      }
+    }
+    return times;
+  }
+
+  private DroneRegistrationApplicationResponse reviewedOrResubmitted(
+      DroneRegistrationApplication app,
+      UserAccess.ActiveUser inspector,
+      UserAccess.ActiveUser reviewer) {
+    return DroneRegistrationApplicationResponse.from(
+        app, inspector, reviewer, submissionTimes(List.of(app)).get(app.getId()));
+  }
+
+  private List<DroneRegistrationApplicationResponse> reviewResponses(
+      List<DroneRegistrationApplication> rows) {
+    var submissions = submissionTimes(rows);
+    Map<UUID, UserAccess.ActiveUser> userCache = new HashMap<>();
+    return rows.stream()
+        .map(
+            app -> {
+              var inspector =
+                  userCache.computeIfAbsent(
+                      app.getInspectorUserId(), id -> userAccess.findUser(id).orElse(null));
+              var reviewer =
+                  app.getReviewedByUserId() == null
+                      ? null
+                      : userCache.computeIfAbsent(
+                          app.getReviewedByUserId(), id -> userAccess.findUser(id).orElse(null));
+              return DroneRegistrationApplicationResponse.from(
+                  app, inspector, reviewer, submissions.get(app.getId()));
+            })
+        .toList();
   }
 
   private void requireInspector(UUID inspectorId) {
