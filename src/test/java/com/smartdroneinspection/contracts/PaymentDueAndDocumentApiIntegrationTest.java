@@ -447,9 +447,9 @@ class PaymentDueAndDocumentApiIntegrationTest {
             .getResponse()
             .getContentAsByteArray();
     assertThat(pdfText(notice))
-        .contains("Payment notice", "Amount due", "7.700.000 VND", "Payment due by")
-        .contains("11.000.000 VND", "3.300.000 VND", "Tòa tháp văn phòng Sunrise Tower")
-        .doesNotContain("9.000.000 VND", "VAT rate", "VAT amount");
+        .contains("Thông báo thanh toán", "Số tiền cần thanh toán", "7.700.000 đ", "Hạn thanh toán")
+        .contains("11.000.000 đ", "3.300.000 đ", "Tòa tháp văn phòng Sunrise Tower")
+        .doesNotContain("9.000.000 đ", "VAT rate", "VAT amount");
 
     // A customer from another organization is scoped out.
     mockMvc
@@ -531,9 +531,14 @@ class PaymentDueAndDocumentApiIntegrationTest {
             .getResponse()
             .getContentAsByteArray();
     assertThat(pdfText(receipt))
-        .contains("Payment receipt", "Total paid", "11.000.000 VND", "PAID", "Paid at (ICT)")
-        .contains("Deposit paid", "3.300.000 VND", "Final payment", "7.700.000 VND")
-        .doesNotContain("9.000.000 VND", "Payment due by", "VAT rate", "VAT amount");
+        .contains(
+            "Biên lai thanh toán",
+            "Tổng đã thanh toán",
+            "11.000.000 đ",
+            "Lịch sử giao dịch",
+            "Thời gian")
+        .contains("Đặt cọc", "3.300.000 đ", "Còn lại", "7.700.000 đ")
+        .doesNotContain("9.000.000 đ", "Hạn thanh toán", "VAT rate", "VAT amount");
   }
 
   @Test
@@ -558,7 +563,7 @@ class PaymentDueAndDocumentApiIntegrationTest {
         .andExpect(jsonPath("$.data.inspectorNetPayout").doesNotExist())
         .andExpect(jsonPath("$.data.inspectorBankAccountNumber").doesNotExist());
     assertThat(readPaymentDocument(inspectionId, customerUserId, "CUSTOMER"))
-        .contains("Payment notice", "8.000.000 VND", "2.000.000 VND", "6.000.000 VND");
+        .contains("Thông báo thanh toán", "8.000.000 đ", "2.000.000 đ", "6.000.000 đ");
 
     recordPayout(requestId, occurrenceId)
         .andExpect(status().isConflict())
@@ -587,7 +592,11 @@ class PaymentDueAndDocumentApiIntegrationTest {
         .andExpect(jsonPath("$.data.inspectorNetPayout").value(6_800_000));
     assertThat(readPaymentDocument(inspectionId, customerUserId, "CUSTOMER"))
         .contains(
-            "Payment receipt", "Total paid", "8.000.000 VND", "2.000.000 VND", "6.000.000 VND");
+            "Biên lai thanh toán",
+            "Tổng đã thanh toán",
+            "8.000.000 đ",
+            "2.000.000 đ",
+            "6.000.000 đ");
   }
 
   @Autowired com.smartdroneinspection.contracts.service.RefundReviewService reviews;
@@ -649,7 +658,7 @@ class PaymentDueAndDocumentApiIntegrationTest {
         new com.smartdroneinspection.contracts.service.RefundReviewService.Decision(
             "COMPLETE", 0, 0, 0, null, null, "MF4-test", Instant.now(), receipt));
     assertThat(readPaymentDocument(inspection, customerUserId, "CUSTOMER"))
-        .contains("Refunded", "3.000.000 VND", "Net paid", "8.000.000 VND");
+        .contains("Số tiền đã hoàn", "3.000.000 đ", "Thực trả sau hoàn tiền", "8.000.000 đ");
     mockMvc
         .perform(get("/api/v1/refund-requests/" + id).with(principal(inspectorUserId, "INSPECTOR")))
         .andExpect(status().isForbidden());
@@ -905,6 +914,15 @@ class PaymentDueAndDocumentApiIntegrationTest {
         new com.smartdroneinspection.contracts.service.RefundReviewService.Decision(
             "COMPLETE", 0, 0, 0, null, null, "MF4-deposit-test", Instant.now(), receipt));
     assertThat(reviews.summary(customerUserId).net()).isEqualTo(2300000);
+    mockMvc
+        .perform(
+            get("/api/v1/contracts/requests/finance-history/manager")
+                .param("scope", "REVENUE")
+                .with(principal(managerUserId, "MANAGER")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.contractDeposits[0].standaloneRefundedAmount").value(1000000))
+        .andExpect(jsonPath("$.data.summary.totalRefunded").value(1000000))
+        .andExpect(jsonPath("$.data.summary.netPlatformInflow").value(2300000));
     assertThat(reviews.eligibility(customerUserId, r).getFirst().available()).isEqualTo(2300000);
   }
 

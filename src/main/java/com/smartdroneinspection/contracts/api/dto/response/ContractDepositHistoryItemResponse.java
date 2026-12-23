@@ -21,11 +21,12 @@ public record ContractDepositHistoryItemResponse(
     String depositMethod,
     String reference,
     String receiptFileName,
-    Instant confirmedAt) {
+    Instant confirmedAt,
+    BigDecimal standaloneRefundedAmount) {
 
   public static ContractDepositHistoryItemResponse from(
       ServiceRequest request, String assetName, String customerName) {
-    return from(request, assetName, customerName, null, 1);
+    return from(request, assetName, customerName, null, 1, BigDecimal.ZERO);
   }
 
   public static ContractDepositHistoryItemResponse from(
@@ -33,7 +34,8 @@ public record ContractDepositHistoryItemResponse(
       String assetName,
       String customerName,
       BigDecimal contractTotalAmount,
-      int occurrenceCount) {
+      int occurrenceCount,
+      BigDecimal standaloneRefundedAmount) {
     return new ContractDepositHistoryItemResponse(
         request.getId(),
         request.getDescription(),
@@ -49,7 +51,8 @@ public record ContractDepositHistoryItemResponse(
         request.getDepositMethod(),
         request.getDepositReference(),
         resolveReceiptFileName(request),
-        request.getDepositConfirmedAt());
+        request.getDepositConfirmedAt(),
+        standaloneRefundedAmount);
   }
 
   private static String resolveReceiptFileName(ServiceRequest request) {

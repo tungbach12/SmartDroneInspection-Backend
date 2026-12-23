@@ -18,12 +18,14 @@ class PaymentDocumentRendererTest {
         renderer.toHtml(
             details(PaymentDocumentRenderer.Kind.NOTICE, "PAYMENT_DUE", null, DUE, false));
 
-    assertThat(html).contains("Payment notice");
+    assertThat(html).contains("Thông báo thanh toán");
     assertThat(html).contains("SDI-PAY-ABCD1234");
     assertThat(html).contains("25/11/2026");
-    assertThat(html).contains("Amount due", "Remaining balance", "693.000 VND");
-    assertThat(html).contains("not a tax invoice").doesNotContain("VAT rate", "VAT amount");
-    assertThat(html).doesNotContain("Transaction reference");
+    assertThat(html).contains("Số tiền cần thanh toán", "693.000 đ");
+    assertThat(html)
+        .contains("không thay thế hóa đơn giá trị gia tăng")
+        .doesNotContain("VAT rate", "VAT amount");
+    assertThat(html).doesNotContain("Mã giao dịch");
   }
 
   @Test
@@ -34,7 +36,7 @@ class PaymentDocumentRendererTest {
         renderer.toHtml(
             details(PaymentDocumentRenderer.Kind.NOTICE, "PAYMENT_DUE", null, DUE, true));
 
-    assertThat(html).contains("The payment deadline has passed");
+    assertThat(html).contains("Đã quá hạn thanh toán");
   }
 
   @Test
@@ -45,12 +47,13 @@ class PaymentDocumentRendererTest {
         renderer.toHtml(
             details(PaymentDocumentRenderer.Kind.RECEIPT, "PAID", "SEPAY #998877", DUE, false));
 
-    assertThat(html).contains("Payment receipt", "Total paid (2 payments)", "Payment transactions");
     assertThat(html)
-        .contains("SEPAY #112233", "297.000 VND", "10/11/2026 09:00")
-        .contains("SEPAY #998877", "693.000 VND", "12/11/2026 09:00")
-        .contains("990.000 VND");
-    assertThat(html).doesNotContain("VAT rate", "VAT amount", "Payment due by");
+        .contains("Biên lai thanh toán", "Tổng đã thanh toán (2 lần)", "Lịch sử giao dịch");
+    assertThat(html)
+        .contains("SEPAY #112233", "297.000 đ", "10/11/2026 09:00")
+        .contains("SEPAY #998877", "693.000 đ", "12/11/2026 09:00")
+        .contains("990.000 đ");
+    assertThat(html).doesNotContain("VAT rate", "VAT amount", "Hạn thanh toán");
   }
 
   @Test
@@ -78,8 +81,8 @@ class PaymentDocumentRendererTest {
                 null,
                 null));
 
-    assertThat(html).contains("Settlement details", "VNPAY #998877", "990.000 VND");
-    assertThat(html).doesNotContain("Total paid (2 payments)", "Payment transactions");
+    assertThat(html).contains("Thông tin thanh toán", "VNPAY #998877", "990.000 đ");
+    assertThat(html).doesNotContain("Tổng đã thanh toán (2 lần)", "Lịch sử giao dịch");
   }
 
   @Test
@@ -96,12 +99,12 @@ class PaymentDocumentRendererTest {
       assertThat(text)
           .contains(
               "Tòa tháp văn phòng Sunrise Tower",
-              "Total paid",
-              "990.000 VND",
-              "Deposit paid",
-              "297.000 VND",
-              "Final payment",
-              "693.000 VND")
+              "Tổng đã thanh toán",
+              "990.000 đ",
+              "Đặt cọc",
+              "297.000 đ",
+              "Còn lại",
+              "693.000 đ")
           .doesNotContain("VAT rate", "VAT amount");
     }
   }

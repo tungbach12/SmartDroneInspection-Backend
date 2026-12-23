@@ -117,7 +117,8 @@ public class PaymentDocumentService {
             kind == PaymentDocumentRenderer.Kind.RECEIPT && paidDeposit != null
                 ? depositReference(status)
                 : null,
-            status.refunded());
+            status.refunded(),
+            status.documentOrderId());
 
     try {
       byte[] content = renderer.render(details);
@@ -193,7 +194,7 @@ public class PaymentDocumentService {
   private static String paymentReference(
       InspectionReportAcceptancePort.PaymentStatusDetails status) {
     if (status.orderCode() == null || status.orderCode() <= 0) {
-      return null;
+      return status.documentPaymentReference();
     }
     return status.paymentMethod() == null
         ? status.orderCode().toString()

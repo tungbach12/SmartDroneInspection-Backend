@@ -1033,13 +1033,13 @@ class ContractWorkflowMultiBuildingAndQuoteItemsTest {
       String text = new PDFTextStripper().getText(pdf);
       assertThat(text)
           .contains(
-              "Assets (3)",
+              "Công trình (3)",
               "Block A (BLD-A)",
               "Block B (BLD-B)",
               "Block C (BLD-C)",
               "Công ty TNHH Hạ Tầng Demo",
-              "One-time (3 flights across 3 assets)")
-          .doesNotContain("Recurring", "H# T#ng");
+              "Một lần (3 đợt bay tại 3 công trình)")
+          .doesNotContain("Định kỳ", "H# T#ng");
     }
 
     when(occurrences.pagePaidByCustomer(eq(customerId), any())).thenReturn(Page.empty());

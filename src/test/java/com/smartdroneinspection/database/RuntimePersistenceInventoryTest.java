@@ -122,6 +122,11 @@ class RuntimePersistenceInventoryTest {
           "airspace_zones",
           "flight_airspace_violations",
           "inspector_payouts",
+          "refund_requests",
+          "refund_policy_versions",
+          "refund_allocations",
+          "refund_documents",
+          "deposit_refunds",
           "service_refunds",
           "inspector_receivables",
           "inspector_receivable_recoveries",
@@ -169,7 +174,7 @@ class RuntimePersistenceInventoryTest {
             .stream()
             .collect(Collectors.toSet());
 
-    assertThat(TARGET_APPLICATION_TABLES).hasSize(59);
+    assertThat(TARGET_APPLICATION_TABLES).hasSize(64);
     assertThat(RUNTIME_ENTITY_TABLES).hasSize(56);
     assertThat(actualApplicationTables)
         .containsExactlyInAnyOrderElementsOf(TARGET_APPLICATION_TABLES);

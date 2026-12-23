@@ -43,15 +43,15 @@ class ContractDepositReceiptRendererTest {
       String text = new PDFTextStripper().getText(document);
       assertThat(text)
           .contains(
-              "Assets (3)",
+              "Công trình (3)",
               "Commercial Mall B (MALL-B)",
               "High-Rise Office A (TOWER-A)",
               "Logistics Hub C (WAREHOUSE-C)",
               "Công ty TNHH Hạ Tầng Demo",
-              "One-time (3 flights across 3 assets)",
-              "52.500.000 VND",
-              "15.750.000 VND")
-          .doesNotContain("Recurring", "H# T#ng");
+              "Một lần (3 đợt bay tại 3 công trình)",
+              "52.500.000 đ",
+              "15.750.000 đ")
+          .doesNotContain("Định kỳ", "H# T#ng");
     }
   }
 
@@ -77,8 +77,8 @@ class ContractDepositReceiptRendererTest {
       String text = new PDFTextStripper().getText(document);
       assertThat(text)
           .contains(
-              "Asset", "East Bridge (BRG-01)", "Công ty Cầu Đường Việt", "Recurring (3 flights)")
-          .doesNotContain("Assets (");
+              "Công trình", "East Bridge (BRG-01)", "Công ty Cầu Đường Việt", "Định kỳ (3 đợt bay)")
+          .doesNotContain("Công trình (");
     }
   }
 
