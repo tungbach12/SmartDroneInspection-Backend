@@ -329,6 +329,7 @@ public interface InspectionRepository
               ))
             )
           ORDER BY
+            CASE WHEN CAST(:sortOrder AS varchar) = 'CREATED_DESC' THEN i.created_at END DESC NULLS LAST,
             CASE WHEN CAST(:sortOrder AS varchar) = 'PRIORITY' THEN tier.priority_tier END ASC,
             CASE WHEN CAST(:sortOrder AS varchar) = 'PRIORITY' AND tier.sort_group = 'START_ASC' THEN i.planned_start_at END ASC NULLS LAST,
             CASE WHEN CAST(:sortOrder AS varchar) = 'PRIORITY' AND tier.sort_group = 'START_DESC' THEN i.planned_start_at END DESC NULLS LAST,
@@ -336,7 +337,7 @@ public interface InspectionRepository
             CASE WHEN CAST(:sortOrder AS varchar) = 'SCHEDULE_ASC' THEN i.planned_start_at END ASC NULLS LAST,
             CASE WHEN CAST(:sortOrder AS varchar) = 'SCHEDULE_DESC' THEN i.planned_start_at END DESC NULLS LAST,
             CASE WHEN CAST(:sortOrder AS varchar) = 'AMOUNT_DESC' THEN si.total_price END DESC NULLS LAST,
-            i.updated_at DESC,
+            CASE WHEN CAST(:sortOrder AS varchar) <> 'CREATED_DESC' THEN i.updated_at END DESC,
             i.id DESC
           """,
       countQuery =

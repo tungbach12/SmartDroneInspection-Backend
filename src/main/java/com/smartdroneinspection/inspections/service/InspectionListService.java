@@ -461,6 +461,7 @@ public class InspectionListService {
   }
 
   private enum SortOrder {
+    CREATED_DESC,
     PRIORITY,
     SCHEDULE_ASC,
     SCHEDULE_DESC,
@@ -468,7 +469,7 @@ public class InspectionListService {
 
     static SortOrder parse(String raw) {
       if (raw == null || raw.isBlank()) {
-        return PRIORITY;
+        return CREATED_DESC;
       }
       try {
         return SortOrder.valueOf(raw.trim().toUpperCase(Locale.ROOT));

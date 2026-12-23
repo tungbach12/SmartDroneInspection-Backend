@@ -522,6 +522,29 @@ class InspectionListApiIntegrationTest {
         "PAID",
         true);
 
+    // Default (omitted sort) == CREATED_DESC (created_at DESC, id DESC)
+    jdbcTemplate.update(
+        "UPDATE inspections SET created_at = ? WHERE id = ?",
+        java.sql.Timestamp.from(now.plus(1, ChronoUnit.HOURS)),
+        cancelledRow.getId());
+    jdbcTemplate.update(
+        "UPDATE inspections SET created_at = ? WHERE id = ?",
+        java.sql.Timestamp.from(now.plus(2, ChronoUnit.HOURS)),
+        scheduledLater.getId());
+    var defaultCreatedResult =
+        mockMvc
+            .perform(
+                get("/api/v1/inspections")
+                    .param("pageSize", "2")
+                    .with(principal(isolatedCustomer, "CUSTOMER")))
+            .andExpect(status().isOk())
+            .andReturn();
+    java.util.List<String> createdIds =
+        com.jayway.jsonpath.JsonPath.read(
+            defaultCreatedResult.getResponse().getContentAsString(), "$.data.items[*].id");
+    assertThat(createdIds)
+        .containsExactly(scheduledLater.getId().toString(), cancelledRow.getId().toString());
+
     // CUSTOMER Option B PRIORITY order:
     // 1. Report ready / Payment due -> 2. Urgent -> 3. IN_PROGRESS -> 4. UNDER_REVIEW
     // 5. FIELD_COMPLETED -> 6. SCHEDULED -> 7. Settled -> 8. CANCELLED
@@ -529,6 +552,7 @@ class InspectionListApiIntegrationTest {
         mockMvc
             .perform(
                 get("/api/v1/inspections")
+                    .param("sort", "PRIORITY")
                     .param("pageSize", "20")
                     .with(principal(isolatedCustomer, "CUSTOMER")))
             .andExpect(status().isOk())
@@ -578,6 +602,7 @@ class InspectionListApiIntegrationTest {
         mockMvc
             .perform(
                 get("/api/v1/inspections")
+                    .param("sort", "PRIORITY")
                     .param("pageSize", "20")
                     .with(principal(isolatedInspector, "INSPECTOR")))
             .andExpect(status().isOk())
@@ -607,6 +632,7 @@ class InspectionListApiIntegrationTest {
             .perform(
                 get("/api/v1/inspections")
                     .param("status", "NEEDS_ACTION")
+                    .param("sort", "PRIORITY")
                     .with(principal(isolatedInspector, "INSPECTOR")))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.data.totalCount").value(4))
@@ -703,6 +729,7 @@ class InspectionListApiIntegrationTest {
         mockMvc
             .perform(
                 get("/api/v1/inspections")
+                    .param("sort", "PRIORITY")
                     .param("pageSize", "100")
                     .with(principal(managerId, "MANAGER")))
             .andExpect(status().isOk())

@@ -139,7 +139,7 @@ class InspectionListServiceTest {
             isNull(),
             eq(false),
             eq("ALL"),
-            eq("PRIORITY"),
+            eq("CREATED_DESC"),
             eq("MANAGER"),
             any(Instant.class),
             any(Pageable.class)))
