@@ -145,10 +145,14 @@ class PaymentDocumentServiceTest {
     stubOwningCustomer();
     when(acceptancePort.getPaymentStatus(OWNER_CUSTOMER_ID, INSPECTION_ID))
         .thenReturn(status(true, true, "PAID", null, "MANUAL_WIRE", null));
-    when(acceptancePort.paymentDocumentReference(OWNER_CUSTOMER_ID, INSPECTION_ID))
-        .thenReturn("MF4-PAY-10");
+    when(acceptancePort.paymentDocumentInfo(OWNER_CUSTOMER_ID, INSPECTION_ID))
+        .thenReturn(
+            new InspectionReportAcceptancePort.PaymentDocumentInfo(
+                "MF4-PAY-10", new java.math.BigDecimal("11000000"), "REFUND-10"));
     service.render(OWNER_CUSTOMER_ID, INSPECTION_ID);
-    assertThat(captureDetails().paymentReference()).isEqualTo("MF4-PAY-10");
+    var details = captureDetails();
+    assertThat(details.paymentReference()).isEqualTo("MF4-PAY-10");
+    assertThat(details.info().refundReferences()).isEqualTo("REFUND-10");
   }
 
   @Test

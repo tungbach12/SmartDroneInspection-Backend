@@ -68,7 +68,7 @@ public class PaymentDocumentService {
           "PAYMENT_SERVICE_UNAVAILABLE",
           "Payment documents are unavailable because the payment service is not configured");
     }
-    String recordedReference = acceptancePort.get().paymentDocumentReference(actorId, inspectionId);
+    var info = acceptancePort.get().paymentDocumentInfo(actorId, inspectionId);
     InspectionReportAcceptancePort.PaymentStatusDetails status =
         acceptancePort.get().getPaymentStatus(actorId, inspectionId);
 
@@ -106,7 +106,7 @@ public class PaymentDocumentService {
             status.paymentStatus(),
             status.paymentMethod(),
             kind == PaymentDocumentRenderer.Kind.RECEIPT
-                ? paymentReference(status, recordedReference)
+                ? paymentReference(status, info == null ? null : info.reference())
                 : null,
             kind == PaymentDocumentRenderer.Kind.RECEIPT ? status.paymentConfirmedAt() : null,
             status.paymentDueAt(),
@@ -119,7 +119,8 @@ public class PaymentDocumentService {
                 : null,
             kind == PaymentDocumentRenderer.Kind.RECEIPT && paidDeposit != null
                 ? depositReference(status)
-                : null);
+                : null,
+            info);
 
     try {
       byte[] content = renderer.render(details);

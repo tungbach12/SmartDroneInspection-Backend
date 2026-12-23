@@ -4870,14 +4870,22 @@ public class ContractWorkflowService
 
   @Override
   @Transactional(readOnly = true)
-  public String paymentDocumentReference(UUID actorId, UUID inspectionId) {
+  public InspectionReportAcceptancePort.PaymentDocumentInfo paymentDocumentInfo(
+      UUID actorId, UUID inspectionId) {
     var occurrence =
         occurrences
             .findByInspectionId(inspectionId)
             .orElseThrow(
                 () -> failure(HttpStatus.NOT_FOUND, "PAYMENT_NOT_FOUND", "Payment not found"));
     requireScopedFinancialRequest(actorId, occurrence.getRequestId());
-    return occurrence.getPaymentReference();
+    String refundReferences =
+        occurrence.getRefunds().stream()
+            .filter(r -> r.getStatus() == ServiceRefund.RefundStatus.COMPLETED)
+            .map(ServiceRefund::getReference)
+            .filter(java.util.Objects::nonNull)
+            .collect(java.util.stream.Collectors.joining(", "));
+    return new InspectionReportAcceptancePort.PaymentDocumentInfo(
+        occurrence.getPaymentReference(), occurrence.getRefundedAmount(), refundReferences);
   }
 
   @Override

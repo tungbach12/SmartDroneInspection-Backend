@@ -76,6 +76,7 @@ class PaymentDocumentRendererTest {
                 false,
                 null,
                 null,
+                null,
                 null));
 
     assertThat(html).contains("Settlement details", "VNPAY #998877", "990.000 VND");
@@ -129,6 +130,7 @@ class PaymentDocumentRendererTest {
                 false,
                 null,
                 null,
+                null,
                 null));
 
     assertThat(html).contains("Asset &lt;script&gt;");
@@ -142,6 +144,47 @@ class PaymentDocumentRendererTest {
       String reference,
       Instant dueAt,
       boolean overdue) {
+    return details(kind, status, reference, dueAt, overdue, null);
+  }
+
+  @Test
+  void vietnameseRefundKeepsBothOriginalPaymentsAndShowsNetOnOnePage() throws Exception {
+    var previous = org.springframework.context.i18n.LocaleContextHolder.getLocaleContext();
+    try {
+      org.springframework.context.i18n.LocaleContextHolder.setLocale(
+          java.util.Locale.forLanguageTag("vi-VN"));
+      var info =
+          new com.smartdroneinspection.shared.api.InspectionReportAcceptancePort
+              .PaymentDocumentInfo("PAY-7", new BigDecimal("990000"), "RETURN-7");
+      byte[] pdf =
+          new PaymentDocumentRenderer()
+              .render(
+                  details(PaymentDocumentRenderer.Kind.RECEIPT, "PAID", "PAY-7", DUE, false, info));
+      try (var doc = org.apache.pdfbox.pdmodel.PDDocument.load(pdf)) {
+        assertThat(doc.getNumberOfPages()).isEqualTo(1);
+        assertThat(new org.apache.pdfbox.text.PDFTextStripper().getText(doc))
+            .contains(
+                "Biên lai thanh toán",
+                "Đã hoàn tiền toàn bộ",
+                "297.000 VND",
+                "693.000 VND",
+                "PAY-7",
+                "RETURN-7",
+                "Thực trả sau hoàn 0 VND")
+            .doesNotContain("PAID");
+      }
+    } finally {
+      org.springframework.context.i18n.LocaleContextHolder.setLocaleContext(previous);
+    }
+  }
+
+  private static PaymentDocumentRenderer.Details details(
+      PaymentDocumentRenderer.Kind kind,
+      String status,
+      String reference,
+      Instant dueAt,
+      boolean overdue,
+      com.smartdroneinspection.shared.api.InspectionReportAcceptancePort.PaymentDocumentInfo info) {
     return new PaymentDocumentRenderer.Details(
         kind,
         "SDI-PAY-ABCD1234",
@@ -159,6 +202,7 @@ class PaymentDocumentRendererTest {
         overdue,
         kind == PaymentDocumentRenderer.Kind.RECEIPT ? Instant.parse("2026-11-10T02:00:00Z") : null,
         kind == PaymentDocumentRenderer.Kind.RECEIPT ? "SEPAY" : null,
-        kind == PaymentDocumentRenderer.Kind.RECEIPT ? "SEPAY #112233" : null);
+        kind == PaymentDocumentRenderer.Kind.RECEIPT ? "SEPAY #112233" : null,
+        info);
   }
 }
