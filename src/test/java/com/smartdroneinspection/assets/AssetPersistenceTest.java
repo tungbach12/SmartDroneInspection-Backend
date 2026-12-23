@@ -6,7 +6,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.smartdroneinspection.TestcontainersConfiguration;
 import com.smartdroneinspection.assets.domain.Asset;
 import com.smartdroneinspection.assets.repository.AssetRepository;
+import com.smartdroneinspection.assets.repository.DroneRegistrationApplicationRepository;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -23,7 +26,32 @@ class AssetPersistenceTest {
   private static final String CHECKSUM = "a".repeat(64);
 
   @Autowired AssetRepository assetRepository;
+  @Autowired DroneRegistrationApplicationRepository applications;
   @Autowired JdbcTemplate jdbcTemplate;
+
+  @Test
+  void returnsOnlyLatestSuccessfulResubmissionForRequestedApplications() {
+    UUID id = UUID.randomUUID();
+    jdbcTemplate.update(
+        """
+        INSERT INTO audit_events (aggregate_id, aggregate_type, action, after_status, created_at)
+        VALUES (?, 'USER', 'DRONE_REGISTRATION_RESUBMITTED', 'SUCCESS', '2026-12-23 01:00:00+00'),
+               (?, 'USER', 'DRONE_REGISTRATION_RESUBMITTED', 'SUCCESS', '2026-12-23 02:00:00+00'),
+               (?, 'USER', 'DRONE_REGISTRATION_RESUBMITTED', 'FAILED', '2026-12-23 03:00:00+00'),
+               (?, 'USER', 'DRONE_REGISTRATION_APPROVED', 'SUCCESS', '2026-12-23 04:00:00+00'),
+               (?, 'USER', 'DRONE_REGISTRATION_RESUBMITTED', 'SUCCESS', '2026-12-23 05:00:00+00')
+        """,
+        id,
+        id,
+        id,
+        id,
+        UUID.randomUUID());
+
+    assertThat(applications.latestResubmissions(List.of(id, UUID.randomUUID())))
+        .containsExactly(
+            new DroneRegistrationApplicationRepository.Resubmission(
+                id, Instant.parse("2026-12-23T02:00:00Z")));
+  }
 
   @Test
   void returnsAssetOnlyForItsOwner() {

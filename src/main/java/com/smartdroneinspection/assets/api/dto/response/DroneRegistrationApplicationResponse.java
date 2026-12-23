@@ -41,7 +41,8 @@ public record DroneRegistrationApplicationResponse(
     String reviewerFullName,
     Instant reviewedAt,
     UUID droneId,
-    Instant createdAt) {
+    Instant createdAt,
+    Instant submittedAt) {
 
   public static DroneRegistrationApplicationResponse from(
       DroneRegistrationApplication application) {
@@ -57,6 +58,14 @@ public record DroneRegistrationApplicationResponse(
       DroneRegistrationApplication application,
       UserAccess.ActiveUser inspector,
       UserAccess.ActiveUser reviewer) {
+    return from(application, inspector, reviewer, application.getCreatedAt());
+  }
+
+  public static DroneRegistrationApplicationResponse from(
+      DroneRegistrationApplication application,
+      UserAccess.ActiveUser inspector,
+      UserAccess.ActiveUser reviewer,
+      Instant submittedAt) {
     return new DroneRegistrationApplicationResponse(
         application.getId(),
         application.getInspectorUserId(),
@@ -90,6 +99,7 @@ public record DroneRegistrationApplicationResponse(
         reviewer != null ? reviewer.fullName() : null,
         application.getReviewedAt(),
         application.getDroneId(),
-        application.getCreatedAt());
+        application.getCreatedAt(),
+        submittedAt);
   }
 }
