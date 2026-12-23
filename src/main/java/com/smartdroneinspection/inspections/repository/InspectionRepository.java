@@ -138,6 +138,152 @@ public interface InspectionRepository
               + "exists (select v.id from InspectionReport v where v.inspectionId = i.id)")
   Page<Inspection> findWithReport(Pageable pageable);
 
+  @Query(
+      value =
+          """
+          SELECT i.*
+          FROM inspections i
+          LEFT JOIN service_request_occurrences sro ON sro.inspection_id = i.id
+          LEFT JOIN service_invoices si ON si.occurrence_id = sro.id
+          CROSS JOIN LATERAL (
+            SELECT
+              EXISTS (
+                SELECT 1
+                FROM field_sessions fs
+                WHERE fs.inspection_id = i.id
+                  AND fs.status = 'ABORTED'
+                  AND fs.created_at = (
+                    SELECT MAX(fs2.created_at)
+                    FROM field_sessions fs2
+                    WHERE fs2.inspection_id = i.id
+                  )
+              ) AS latest_aborted,
+              (i.status IN ('SCHEDULED', 'FIELD_COMPLETED')
+                AND i.assignment_status = 'DECLINED') AS is_declined
+          ) flags
+          CROSS JOIN LATERAL (
+            SELECT
+              (i.status = 'SCHEDULED'
+                AND i.assignment_status <> 'DECLINED'
+                AND (i.overdue_notified_at IS NOT NULL
+                  OR (i.planned_end_at IS NOT NULL AND i.planned_end_at < :now))
+                AND NOT flags.latest_aborted) AS is_overdue,
+              (i.status IN ('SCHEDULED', 'FIELD_COMPLETED')
+                AND flags.latest_aborted) AS is_session_aborted
+          ) urgency
+          CROSS JOIN LATERAL (
+            SELECT CASE
+              WHEN urgency.is_overdue OR flags.is_declined OR urgency.is_session_aborted THEN 1
+              WHEN i.status = 'IN_PROGRESS' THEN 2
+              WHEN i.status = 'SCHEDULED' THEN 3
+              WHEN i.status IN ('FIELD_COMPLETED', 'UNDER_REVIEW') THEN 4
+              WHEN i.status = 'COMPLETED' THEN 5
+              WHEN i.status = 'CANCELLED' THEN 6
+              ELSE 7
+            END AS priority_tier
+          ) tier
+          WHERE (CAST(:ownerCustomerId AS uuid) IS NULL OR i.owner_customer_id = CAST(:ownerCustomerId AS uuid))
+            AND (CAST(:inspectorId AS uuid) IS NULL OR i.inspector_id = CAST(:inspectorId AS uuid))
+            AND (:withReport = FALSE
+              OR EXISTS (SELECT 1 FROM inspection_reports r WHERE r.inspection_id = i.id))
+            AND (
+              CAST(:statusFilter AS varchar) = 'ALL'
+              OR (CAST(:statusFilter AS varchar) = 'SCHEDULED' AND i.status = 'SCHEDULED')
+              OR (CAST(:statusFilter AS varchar) = 'IN_PROGRESS' AND i.status = 'IN_PROGRESS')
+              OR (CAST(:statusFilter AS varchar) = 'FIELD_COMPLETED' AND i.status = 'FIELD_COMPLETED')
+              OR (CAST(:statusFilter AS varchar) = 'COMPLETED' AND i.status = 'COMPLETED')
+              OR (CAST(:statusFilter AS varchar) = 'CANCELLED' AND i.status = 'CANCELLED')
+              OR (CAST(:statusFilter AS varchar) = 'UNDER_REVIEW' AND (
+                i.status = 'UNDER_REVIEW'
+                OR EXISTS (
+                  SELECT 1 FROM inspection_reports r
+                  WHERE r.inspection_id = i.id AND r.status = 'SUBMITTED'
+                )
+              ))
+              OR (CAST(:statusFilter AS varchar) = 'REASSIGNMENT_REQUIRED' AND flags.is_declined)
+              OR (CAST(:statusFilter AS varchar) = 'PENDING_ACCEPTANCE'
+                AND i.status IN ('SCHEDULED', 'FIELD_COMPLETED')
+                AND i.assignment_status = 'PENDING_ACCEPTANCE')
+              OR (CAST(:statusFilter AS varchar) = 'SESSION_ABORTED' AND urgency.is_session_aborted)
+              OR (CAST(:statusFilter AS varchar) = 'OVERDUE' AND urgency.is_overdue)
+            )
+          ORDER BY
+            CASE WHEN CAST(:sortOrder AS varchar) = 'PRIORITY' THEN tier.priority_tier END ASC,
+            CASE WHEN CAST(:sortOrder AS varchar) = 'PRIORITY' AND tier.priority_tier IN (1, 2, 3) THEN i.planned_start_at END ASC NULLS LAST,
+            CASE WHEN CAST(:sortOrder AS varchar) = 'PRIORITY' AND tier.priority_tier IN (4, 6) THEN i.updated_at END DESC NULLS LAST,
+            CASE WHEN CAST(:sortOrder AS varchar) = 'PRIORITY' AND tier.priority_tier = 5 THEN i.planned_start_at END DESC NULLS LAST,
+            CASE WHEN CAST(:sortOrder AS varchar) = 'SCHEDULE_ASC' THEN i.planned_start_at END ASC NULLS LAST,
+            CASE WHEN CAST(:sortOrder AS varchar) = 'SCHEDULE_DESC' THEN i.planned_start_at END DESC NULLS LAST,
+            CASE WHEN CAST(:sortOrder AS varchar) = 'AMOUNT_DESC' THEN si.total_price END DESC NULLS LAST,
+            i.updated_at DESC,
+            i.id DESC
+          """,
+      countQuery =
+          """
+          SELECT COUNT(*)
+          FROM inspections i
+          CROSS JOIN LATERAL (
+            SELECT
+              EXISTS (
+                SELECT 1
+                FROM field_sessions fs
+                WHERE fs.inspection_id = i.id
+                  AND fs.status = 'ABORTED'
+                  AND fs.created_at = (
+                    SELECT MAX(fs2.created_at)
+                    FROM field_sessions fs2
+                    WHERE fs2.inspection_id = i.id
+                  )
+              ) AS latest_aborted,
+              (i.status IN ('SCHEDULED', 'FIELD_COMPLETED')
+                AND i.assignment_status = 'DECLINED') AS is_declined
+          ) flags
+          CROSS JOIN LATERAL (
+            SELECT
+              (i.status = 'SCHEDULED'
+                AND i.assignment_status <> 'DECLINED'
+                AND (i.overdue_notified_at IS NOT NULL
+                  OR (i.planned_end_at IS NOT NULL AND i.planned_end_at < :now))
+                AND NOT flags.latest_aborted) AS is_overdue,
+              (i.status IN ('SCHEDULED', 'FIELD_COMPLETED')
+                AND flags.latest_aborted) AS is_session_aborted
+          ) urgency
+          WHERE (CAST(:ownerCustomerId AS uuid) IS NULL OR i.owner_customer_id = CAST(:ownerCustomerId AS uuid))
+            AND (CAST(:inspectorId AS uuid) IS NULL OR i.inspector_id = CAST(:inspectorId AS uuid))
+            AND (:withReport = FALSE
+              OR EXISTS (SELECT 1 FROM inspection_reports r WHERE r.inspection_id = i.id))
+            AND (
+              CAST(:statusFilter AS varchar) = 'ALL'
+              OR (CAST(:statusFilter AS varchar) = 'SCHEDULED' AND i.status = 'SCHEDULED')
+              OR (CAST(:statusFilter AS varchar) = 'IN_PROGRESS' AND i.status = 'IN_PROGRESS')
+              OR (CAST(:statusFilter AS varchar) = 'FIELD_COMPLETED' AND i.status = 'FIELD_COMPLETED')
+              OR (CAST(:statusFilter AS varchar) = 'COMPLETED' AND i.status = 'COMPLETED')
+              OR (CAST(:statusFilter AS varchar) = 'CANCELLED' AND i.status = 'CANCELLED')
+              OR (CAST(:statusFilter AS varchar) = 'UNDER_REVIEW' AND (
+                i.status = 'UNDER_REVIEW'
+                OR EXISTS (
+                  SELECT 1 FROM inspection_reports r
+                  WHERE r.inspection_id = i.id AND r.status = 'SUBMITTED'
+                )
+              ))
+              OR (CAST(:statusFilter AS varchar) = 'REASSIGNMENT_REQUIRED' AND flags.is_declined)
+              OR (CAST(:statusFilter AS varchar) = 'PENDING_ACCEPTANCE'
+                AND i.status IN ('SCHEDULED', 'FIELD_COMPLETED')
+                AND i.assignment_status = 'PENDING_ACCEPTANCE')
+              OR (CAST(:statusFilter AS varchar) = 'SESSION_ABORTED' AND urgency.is_session_aborted)
+              OR (CAST(:statusFilter AS varchar) = 'OVERDUE' AND urgency.is_overdue)
+            )
+          """,
+      nativeQuery = true)
+  Page<Inspection> findPageFiltered(
+      @Param("ownerCustomerId") UUID ownerCustomerId,
+      @Param("inspectorId") UUID inspectorId,
+      @Param("withReport") boolean withReport,
+      @Param("statusFilter") String statusFilter,
+      @Param("sortOrder") String sortOrder,
+      @Param("now") java.time.Instant now,
+      Pageable pageable);
+
   @Lock(LockModeType.PESSIMISTIC_WRITE)
   @QueryHints(
       value = {

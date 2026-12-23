@@ -10,7 +10,6 @@ import com.smartdroneinspection.inspections.api.dto.response.InspectionPageRespo
 import com.smartdroneinspection.inspections.domain.FieldSession;
 import com.smartdroneinspection.inspections.domain.Inspection;
 import com.smartdroneinspection.inspections.domain.InspectionReport;
-import com.smartdroneinspection.inspections.domain.enums.AssignmentStatus;
 import com.smartdroneinspection.inspections.domain.enums.InspectionStatus;
 import com.smartdroneinspection.inspections.domain.enums.ReportStatus;
 import com.smartdroneinspection.inspections.repository.FieldSessionRepository;
@@ -21,11 +20,6 @@ import com.smartdroneinspection.shared.api.InspectionReportAcceptancePort;
 import com.smartdroneinspection.shared.auth.Roles;
 import com.smartdroneinspection.shared.exception.BusinessException;
 import com.smartdroneinspection.users.UserAccess;
-import jakarta.persistence.criteria.CriteriaBuilder;
-import jakarta.persistence.criteria.CriteriaQuery;
-import jakarta.persistence.criteria.Predicate;
-import jakarta.persistence.criteria.Root;
-import jakarta.persistence.criteria.Subquery;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
@@ -41,7 +35,6 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
-import org.springframework.data.jpa.domain.Specification;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -60,10 +53,6 @@ public class InspectionListService {
   private static final Logger log = LoggerFactory.getLogger(InspectionListService.class);
 
   private static final int MAX_PAGE_SIZE = 100;
-
-  /** createdAt is not unique, so id breaks ties and stops a row appearing on two pages. */
-  private static final Sort NEWEST_FIRST =
-      Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("id"));
 
   private final InspectionRepository inspections;
   private final InspectionReportRepository reports;
@@ -118,21 +107,29 @@ public class InspectionListService {
 
   @Transactional(readOnly = true)
   public InspectionPageResponse list(UUID actorId, int page, int pageSize) {
-    return list(actorId, page, pageSize, null);
+    return list(actorId, page, pageSize, null, null);
   }
 
   @Transactional(readOnly = true)
   public InspectionPageResponse list(UUID actorId, int page, int pageSize, String statusFilter) {
+    return list(actorId, page, pageSize, statusFilter, null);
+  }
+
+  @Transactional(readOnly = true)
+  public InspectionPageResponse list(
+      UUID actorId, int page, int pageSize, String statusFilter, String sortOrder) {
     Scope scope = requireScope(actorId);
     StatusFilter filter = StatusFilter.parse(statusFilter);
-    Pageable pageable = pageRequest(page, pageSize);
+    SortOrder sort = SortOrder.parse(sortOrder);
     Page<Inspection> result =
-        filter == StatusFilter.ALL
-            ? scope.query(pageable)
-            : inspections.findAll(
-                Specification.where(scope.toSpecification())
-                    .and(statusSpecification(filter, DemoClock.now())),
-                pageable);
+        inspections.findPageFiltered(
+            scope.ownerCustomerIdFilter(),
+            scope.inspectorIdFilter(),
+            false,
+            filter.name(),
+            sort.name(),
+            DemoClock.now(),
+            pageRequest(page, pageSize));
     logCrossTenantRead(scope, actorId, result, "inspection");
     return toPage(result, page, pageSize, scope);
   }
@@ -143,8 +140,23 @@ public class InspectionListService {
    */
   @Transactional(readOnly = true)
   public InspectionPageResponse listWithReports(UUID actorId, int page, int pageSize) {
+    return listWithReports(actorId, page, pageSize, null);
+  }
+
+  @Transactional(readOnly = true)
+  public InspectionPageResponse listWithReports(
+      UUID actorId, int page, int pageSize, String sortOrder) {
     Scope scope = requireScope(actorId);
-    Page<Inspection> result = scope.queryWithReport(pageRequest(page, pageSize));
+    SortOrder sort = SortOrder.parse(sortOrder);
+    Page<Inspection> result =
+        inspections.findPageFiltered(
+            scope.ownerCustomerIdFilter(),
+            scope.inspectorIdFilter(),
+            true,
+            StatusFilter.ALL.name(),
+            sort.name(),
+            DemoClock.now(),
+            pageRequest(page, pageSize));
     logCrossTenantRead(scope, actorId, result, "report");
     return toPage(result, page, pageSize, scope);
   }
@@ -405,7 +417,7 @@ public class InspectionListService {
                         "Authentication is required."));
 
     if (actor.hasRole(Roles.ADMIN) || actor.hasRole(Roles.MANAGER)) {
-      return new Scope.PlatformAdmin(inspections);
+      return new Scope.PlatformAdmin();
     }
     UUID ownerCustomerId = actor.ownerCustomerId();
     if (actor.hasRole("CUSTOMER")) {
@@ -413,10 +425,10 @@ public class InspectionListService {
         throw new BusinessException(
             HttpStatus.FORBIDDEN, "FORBIDDEN", "The user has no customer ownership scope.");
       }
-      return new Scope.CustomerScope(ownerCustomerId, inspections);
+      return new Scope.CustomerScope(ownerCustomerId);
     }
     if (actor.hasRole("INSPECTOR")) {
-      return new Scope.Inspector(ownerCustomerId, actor.id(), inspections);
+      return new Scope.Inspector(actor.id());
     }
     throw new BusinessException(
         HttpStatus.FORBIDDEN, "FORBIDDEN", "The user has no permission to view inspections.");
@@ -424,7 +436,7 @@ public class InspectionListService {
 
   private static Pageable pageRequest(int page, int pageSize) {
     int safePage = Math.max(page, 1);
-    return PageRequest.of(safePage - 1, clampPageSize(pageSize), NEWEST_FIRST);
+    return PageRequest.of(safePage - 1, clampPageSize(pageSize), Sort.unsorted());
   }
 
   private static int clampPageSize(int pageSize) {
@@ -443,71 +455,25 @@ public class InspectionListService {
     }
   }
 
-  private static Specification<Inspection> statusSpecification(StatusFilter filter, Instant now) {
-    return (root, query, builder) -> {
-      return switch (filter) {
-        case ALL -> builder.conjunction();
-        case SCHEDULED -> builder.equal(root.get("status"), InspectionStatus.SCHEDULED);
-        case IN_PROGRESS -> builder.equal(root.get("status"), InspectionStatus.IN_PROGRESS);
-        case FIELD_COMPLETED -> builder.equal(root.get("status"), InspectionStatus.FIELD_COMPLETED);
-        case COMPLETED -> builder.equal(root.get("status"), InspectionStatus.COMPLETED);
-        case CANCELLED -> builder.equal(root.get("status"), InspectionStatus.CANCELLED);
-        case UNDER_REVIEW -> {
-          Subquery<UUID> submittedReport = query.subquery(UUID.class);
-          Root<InspectionReport> reportRoot = submittedReport.from(InspectionReport.class);
-          submittedReport
-              .select(reportRoot.get("id"))
-              .where(
-                  builder.equal(reportRoot.get("inspectionId"), root.get("id")),
-                  builder.equal(reportRoot.get("status"), ReportStatus.SUBMITTED));
-          yield builder.or(
-              builder.equal(root.get("status"), InspectionStatus.UNDER_REVIEW),
-              builder.exists(submittedReport));
-        }
-        case REASSIGNMENT_REQUIRED ->
-            builder.and(
-                root.get("status").in(InspectionStatus.SCHEDULED, InspectionStatus.FIELD_COMPLETED),
-                builder.equal(root.get("assignmentStatus"), AssignmentStatus.DECLINED));
-        case PENDING_ACCEPTANCE ->
-            builder.and(
-                root.get("status").in(InspectionStatus.SCHEDULED, InspectionStatus.FIELD_COMPLETED),
-                builder.equal(root.get("assignmentStatus"), AssignmentStatus.PENDING_ACCEPTANCE));
-        case SESSION_ABORTED ->
-            builder.and(
-                root.get("status").in(InspectionStatus.SCHEDULED, InspectionStatus.FIELD_COMPLETED),
-                latestSessionIsAborted(root, query, builder));
-        case OVERDUE -> {
-          Predicate pastWindow =
-              builder.and(
-                  builder.isNotNull(root.get("plannedEndAt")),
-                  builder.lessThan(root.get("plannedEndAt"), now));
-          yield builder.and(
-              builder.equal(root.get("status"), InspectionStatus.SCHEDULED),
-              builder.notEqual(root.get("assignmentStatus"), AssignmentStatus.DECLINED),
-              builder.or(builder.isNotNull(root.get("overdueNotifiedAt")), pastWindow),
-              builder.not(latestSessionIsAborted(root, query, builder)));
-        }
-      };
-    };
-  }
+  private enum SortOrder {
+    PRIORITY,
+    SCHEDULE_ASC,
+    SCHEDULE_DESC,
+    AMOUNT_DESC;
 
-  private static Predicate latestSessionIsAborted(
-      Root<Inspection> root, CriteriaQuery<?> query, CriteriaBuilder builder) {
-    Subquery<Instant> maxCreatedAt = query.subquery(Instant.class);
-    Root<FieldSession> latest = maxCreatedAt.from(FieldSession.class);
-    maxCreatedAt
-        .select(builder.greatest(latest.<Instant>get("createdAt")))
-        .where(builder.equal(latest.get("inspectionId"), root.get("id")));
-
-    Subquery<UUID> abortedLatest = query.subquery(UUID.class);
-    Root<FieldSession> fs = abortedLatest.from(FieldSession.class);
-    abortedLatest
-        .select(fs.get("id"))
-        .where(
-            builder.equal(fs.get("inspectionId"), root.get("id")),
-            builder.equal(fs.get("status"), FieldSession.ABORTED),
-            builder.equal(fs.get("createdAt"), maxCreatedAt));
-    return builder.exists(abortedLatest);
+    static SortOrder parse(String raw) {
+      if (raw == null || raw.isBlank()) {
+        return PRIORITY;
+      }
+      try {
+        return SortOrder.valueOf(raw.trim().toUpperCase(Locale.ROOT));
+      } catch (IllegalArgumentException ex) {
+        throw new BusinessException(
+            HttpStatus.BAD_REQUEST,
+            "INVALID_SORT_ORDER",
+            "Unsupported inspection sort order: " + raw);
+      }
+    }
   }
 
   private enum StatusFilter {
@@ -540,62 +506,43 @@ public class InspectionListService {
 
   private sealed interface Scope {
 
-    Page<Inspection> query(Pageable pageable);
+    UUID ownerCustomerIdFilter();
 
-    Page<Inspection> queryWithReport(Pageable pageable);
+    UUID inspectorIdFilter();
 
-    Specification<Inspection> toSpecification();
-
-    record PlatformAdmin(InspectionRepository repository) implements Scope {
+    record PlatformAdmin() implements Scope {
       @Override
-      public Page<Inspection> query(Pageable pageable) {
-        return repository.findAll(pageable);
+      public UUID ownerCustomerIdFilter() {
+        return null;
       }
 
       @Override
-      public Page<Inspection> queryWithReport(Pageable pageable) {
-        return repository.findWithReport(pageable);
-      }
-
-      @Override
-      public Specification<Inspection> toSpecification() {
-        return (root, query, builder) -> builder.conjunction();
+      public UUID inspectorIdFilter() {
+        return null;
       }
     }
 
-    record CustomerScope(UUID ownerCustomerId, InspectionRepository repository) implements Scope {
+    record CustomerScope(UUID ownerCustomerId) implements Scope {
       @Override
-      public Page<Inspection> query(Pageable pageable) {
-        return repository.findByOwnerCustomerId(ownerCustomerId, pageable);
+      public UUID ownerCustomerIdFilter() {
+        return ownerCustomerId;
       }
 
       @Override
-      public Page<Inspection> queryWithReport(Pageable pageable) {
-        return repository.findWithReportByOwnerCustomerId(ownerCustomerId, pageable);
-      }
-
-      @Override
-      public Specification<Inspection> toSpecification() {
-        return (root, query, builder) ->
-            builder.equal(root.get("ownerCustomerId"), ownerCustomerId);
+      public UUID inspectorIdFilter() {
+        return null;
       }
     }
 
-    record Inspector(UUID ownerCustomerId, UUID inspectorId, InspectionRepository repository)
-        implements Scope {
+    record Inspector(UUID inspectorId) implements Scope {
       @Override
-      public Page<Inspection> query(Pageable pageable) {
-        return repository.findByInspectorId(inspectorId, pageable);
+      public UUID ownerCustomerIdFilter() {
+        return null;
       }
 
       @Override
-      public Page<Inspection> queryWithReport(Pageable pageable) {
-        return repository.findWithReportByInspectorId(inspectorId, pageable);
-      }
-
-      @Override
-      public Specification<Inspection> toSpecification() {
-        return (root, query, builder) -> builder.equal(root.get("inspectorId"), inspectorId);
+      public UUID inspectorIdFilter() {
+        return inspectorId;
       }
     }
   }

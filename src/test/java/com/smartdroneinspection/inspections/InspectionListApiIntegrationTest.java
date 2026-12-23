@@ -11,6 +11,7 @@ import com.smartdroneinspection.TestcontainersConfiguration;
 import com.smartdroneinspection.inspections.domain.FieldSession;
 import com.smartdroneinspection.inspections.domain.Inspection;
 import com.smartdroneinspection.inspections.domain.InspectionReport;
+import com.smartdroneinspection.inspections.domain.enums.InspectionStatus;
 import com.smartdroneinspection.inspections.repository.FieldSessionRepository;
 import com.smartdroneinspection.inspections.repository.InspectionReportRepository;
 import com.smartdroneinspection.inspections.repository.InspectionRepository;
@@ -106,7 +107,8 @@ class InspectionListApiIntegrationTest {
     // The suite shares one container, so an absolute total would count other tests' fixtures.
     // What matters is that ADMIN sees both tenants, which an organization-scoped caller cannot.
     mockMvc
-        .perform(get("/api/v1/inspections").with(principal(adminId, "ADMIN")))
+        .perform(
+            get("/api/v1/inspections").param("pageSize", "100").with(principal(adminId, "ADMIN")))
         .andExpect(status().isOk())
         .andExpect(
             jsonPath("$.data.items[?(@.id == '%s')]".formatted(fixture.inspectionId())).exists())
@@ -321,6 +323,359 @@ class InspectionListApiIntegrationTest {
                 .with(principal(managerId, "MANAGER")))
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.code").value("INVALID_STATUS_FILTER"));
+  }
+
+  @Test
+  void defaultPrioritySortOrdersAllSixTiersAndSupportsServerSideScheduleAndAmountSorts()
+      throws Exception {
+    UUID isolatedCustomer = createIsolatedCustomer();
+    UUID isolatedAsset = createAssetIn(isolatedCustomer);
+    UUID isolatedInspector = createInspectorIn(isolatedCustomer);
+    UUID droneId = createDrone(isolatedInspector);
+    Instant now = Instant.now();
+
+    // Tier 1: OVERDUE, REASSIGNMENT_REQUIRED (DECLINED), SESSION_ABORTED (incl. FIELD_COMPLETED)
+    Inspection overdueLate =
+        saveInspectionWithTimes(
+            isolatedCustomer,
+            isolatedAsset,
+            isolatedInspector,
+            InspectionStatus.SCHEDULED,
+            now.minus(5, ChronoUnit.HOURS),
+            now.minus(3, ChronoUnit.HOURS),
+            now.minus(1, ChronoUnit.HOURS));
+    overdueLate.markOverdueNotified(now.minus(2, ChronoUnit.HOURS));
+    overdueLate = inspections.saveAndFlush(overdueLate);
+
+    Inspection declinedEarly =
+        saveInspectionWithTimes(
+            isolatedCustomer,
+            isolatedAsset,
+            isolatedInspector,
+            InspectionStatus.SCHEDULED,
+            now.minus(10, ChronoUnit.HOURS),
+            now.minus(8, ChronoUnit.HOURS),
+            now.minus(1, ChronoUnit.HOURS));
+    declinedEarly.decline(isolatedInspector, "Unavailable");
+    declinedEarly = inspections.saveAndFlush(declinedEarly);
+    updateTimestamps(declinedEarly.getId(), now.minus(1, ChronoUnit.HOURS));
+
+    Inspection fieldAborted =
+        saveInspectionWithTimes(
+            isolatedCustomer,
+            isolatedAsset,
+            isolatedInspector,
+            InspectionStatus.FIELD_COMPLETED,
+            now.minus(7, ChronoUnit.HOURS),
+            now.minus(6, ChronoUnit.HOURS),
+            now.minus(1, ChronoUnit.HOURS));
+    FieldSession abortedFs =
+        new FieldSession(
+            fieldAborted.getId(), FieldSession.IN_PROGRESS, now.minus(7, ChronoUnit.HOURS));
+    abortedFs.abort("Storm", isolatedInspector);
+    sessions.saveAndFlush(abortedFs);
+
+    // Tier 2: IN_PROGRESS -> plannedStartAt ASC
+    Inspection inProgressLate =
+        saveInspectionWithTimes(
+            isolatedCustomer,
+            isolatedAsset,
+            isolatedInspector,
+            InspectionStatus.IN_PROGRESS,
+            now.plus(3, ChronoUnit.HOURS),
+            now.plus(5, ChronoUnit.HOURS),
+            now.minus(1, ChronoUnit.HOURS));
+    Inspection inProgressEarly =
+        saveInspectionWithTimes(
+            isolatedCustomer,
+            isolatedAsset,
+            isolatedInspector,
+            InspectionStatus.IN_PROGRESS,
+            now.plus(1, ChronoUnit.HOURS),
+            now.plus(2, ChronoUnit.HOURS),
+            now.minus(1, ChronoUnit.HOURS));
+
+    // Tier 3: SCHEDULED (incl. PENDING_ACCEPTANCE) -> plannedStartAt ASC, NULL last
+    Inspection scheduledPending =
+        saveInspectionWithTimes(
+            isolatedCustomer,
+            isolatedAsset,
+            isolatedInspector,
+            InspectionStatus.SCHEDULED,
+            now.plus(1, ChronoUnit.DAYS),
+            now.plus(1, ChronoUnit.DAYS).plus(2, ChronoUnit.HOURS),
+            now.minus(1, ChronoUnit.HOURS));
+    scheduledPending.markPendingAcceptance();
+    scheduledPending = inspections.saveAndFlush(scheduledPending);
+
+    Inspection scheduledLater =
+        saveInspectionWithTimes(
+            isolatedCustomer,
+            isolatedAsset,
+            isolatedInspector,
+            InspectionStatus.SCHEDULED,
+            now.plus(4, ChronoUnit.DAYS),
+            now.plus(4, ChronoUnit.DAYS).plus(2, ChronoUnit.HOURS),
+            now.minus(1, ChronoUnit.HOURS));
+
+    // Tier 4: FIELD_COMPLETED & UNDER_REVIEW -> updatedAt DESC
+    Inspection fieldCompletedOlder =
+        saveInspectionWithTimes(
+            isolatedCustomer,
+            isolatedAsset,
+            isolatedInspector,
+            InspectionStatus.FIELD_COMPLETED,
+            now.minus(2, ChronoUnit.DAYS),
+            now.minus(2, ChronoUnit.DAYS).plus(2, ChronoUnit.HOURS),
+            now.minus(3, ChronoUnit.HOURS));
+    Inspection underReviewNewer =
+        saveInspectionWithTimes(
+            isolatedCustomer,
+            isolatedAsset,
+            isolatedInspector,
+            InspectionStatus.UNDER_REVIEW,
+            now.minus(5, ChronoUnit.DAYS),
+            now.minus(5, ChronoUnit.DAYS).plus(2, ChronoUnit.HOURS),
+            now.minus(5, ChronoUnit.MINUTES));
+
+    // Tier 5: COMPLETED -> plannedStartAt DESC
+    Inspection completedOlder =
+        saveInspectionWithTimes(
+            isolatedCustomer,
+            isolatedAsset,
+            isolatedInspector,
+            InspectionStatus.COMPLETED,
+            now.minus(10, ChronoUnit.DAYS),
+            now.minus(10, ChronoUnit.DAYS).plus(2, ChronoUnit.HOURS),
+            now.minus(1, ChronoUnit.MINUTES));
+    Inspection completedNewer =
+        saveInspectionWithTimes(
+            isolatedCustomer,
+            isolatedAsset,
+            isolatedInspector,
+            InspectionStatus.COMPLETED,
+            now.minus(3, ChronoUnit.DAYS),
+            now.minus(3, ChronoUnit.DAYS).plus(2, ChronoUnit.HOURS),
+            now.minus(10, ChronoUnit.DAYS));
+
+    // Tier 6: CANCELLED -> updatedAt DESC
+    Inspection cancelledRow =
+        saveInspectionWithTimes(
+            isolatedCustomer,
+            isolatedAsset,
+            isolatedInspector,
+            InspectionStatus.CANCELLED,
+            now.plus(10, ChronoUnit.DAYS),
+            now.plus(10, ChronoUnit.DAYS).plus(2, ChronoUnit.HOURS),
+            now);
+
+    // Attach invoice prices to verify AMOUNT_DESC across pages (NULL prices last)
+    attachInvoicePrice(
+        isolatedCustomer,
+        isolatedAsset,
+        isolatedInspector,
+        droneId,
+        completedOlder.getId(),
+        9_000_000);
+    attachInvoicePrice(
+        isolatedCustomer,
+        isolatedAsset,
+        isolatedInspector,
+        droneId,
+        scheduledLater.getId(),
+        15_000_000);
+    attachInvoicePrice(
+        isolatedCustomer,
+        isolatedAsset,
+        isolatedInspector,
+        droneId,
+        cancelledRow.getId(),
+        12_000_000);
+
+    // Default (omitted sort) == PRIORITY
+    var defaultResult =
+        mockMvc
+            .perform(
+                get("/api/v1/inspections")
+                    .param("pageSize", "20")
+                    .with(principal(isolatedCustomer, "CUSTOMER")))
+            .andExpect(status().isOk())
+            .andReturn();
+    java.util.List<String> priorityIds =
+        com.jayway.jsonpath.JsonPath.read(
+            defaultResult.getResponse().getContentAsString(), "$.data.items[*].id");
+    assertThat(priorityIds)
+        .containsExactly(
+            declinedEarly.getId().toString(),
+            fieldAborted.getId().toString(),
+            overdueLate.getId().toString(),
+            inProgressEarly.getId().toString(),
+            inProgressLate.getId().toString(),
+            scheduledPending.getId().toString(),
+            scheduledLater.getId().toString(),
+            underReviewNewer.getId().toString(),
+            fieldCompletedOlder.getId().toString(),
+            completedNewer.getId().toString(),
+            completedOlder.getId().toString(),
+            cancelledRow.getId().toString());
+
+    // SCHEDULE_DESC across page boundary
+    mockMvc
+        .perform(
+            get("/api/v1/inspections")
+                .param("sort", "SCHEDULE_DESC")
+                .param("page", "1")
+                .param("pageSize", "2")
+                .with(principal(isolatedCustomer, "CUSTOMER")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.items[0].id").value(cancelledRow.getId().toString()))
+        .andExpect(jsonPath("$.data.items[1].id").value(scheduledLater.getId().toString()));
+
+    // AMOUNT_DESC across page boundary
+    mockMvc
+        .perform(
+            get("/api/v1/inspections")
+                .param("sort", "AMOUNT_DESC")
+                .param("page", "1")
+                .param("pageSize", "2")
+                .with(principal(isolatedCustomer, "CUSTOMER")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.items[0].id").value(scheduledLater.getId().toString()))
+        .andExpect(jsonPath("$.data.items[1].id").value(cancelledRow.getId().toString()));
+    mockMvc
+        .perform(
+            get("/api/v1/inspections")
+                .param("sort", "AMOUNT_DESC")
+                .param("page", "2")
+                .param("pageSize", "2")
+                .with(principal(isolatedCustomer, "CUSTOMER")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.items[0].id").value(completedOlder.getId().toString()));
+
+    // with-reports endpoint honors sort parameter
+    createReport(completedOlder.getId(), isolatedInspector);
+    createReport(completedNewer.getId(), isolatedInspector);
+    mockMvc
+        .perform(
+            get("/api/v1/inspections/with-reports")
+                .param("sort", "SCHEDULE_ASC")
+                .with(principal(isolatedCustomer, "CUSTOMER")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.items[0].id").value(completedOlder.getId().toString()))
+        .andExpect(jsonPath("$.data.items[1].id").value(completedNewer.getId().toString()));
+
+    // Invalid sort parameter returns 400 INVALID_SORT_ORDER
+    mockMvc
+        .perform(
+            get("/api/v1/inspections")
+                .param("sort", "INVALID_SORT")
+                .with(principal(isolatedCustomer, "CUSTOMER")))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.code").value("INVALID_SORT_ORDER"));
+  }
+
+  private UUID createIsolatedCustomer() {
+    User customer =
+        new User(
+            "sort-customer-" + UUID.randomUUID() + "@example.test",
+            "Sort customer",
+            null,
+            UserStatus.ACTIVE);
+    customer.addRole(UserRole.CUSTOMER);
+    return users.saveAndFlush(customer).getId();
+  }
+
+  private UUID createDrone(UUID inspectorId) {
+    UUID droneId = UUID.randomUUID();
+    jdbcTemplate.update(
+        """
+        INSERT INTO drones (id, serial_number, model, serviceability, inspector_owner_id,
+                            created_at, updated_at, row_version)
+        VALUES (?, ?, 'DJI M30T', 'ACTIVE', ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0)
+        """,
+        droneId,
+        "SN-" + UUID.randomUUID(),
+        inspectorId);
+    return droneId;
+  }
+
+  private Inspection saveInspectionWithTimes(
+      UUID ownerCustomerId,
+      UUID assetId,
+      UUID inspectorId,
+      InspectionStatus status,
+      Instant plannedStartAt,
+      Instant plannedEndAt,
+      Instant updatedAt) {
+    Inspection inspection =
+        new Inspection(ownerCustomerId, assetId, inspectorId, null, plannedStartAt, plannedEndAt);
+    if (status != InspectionStatus.SCHEDULED) {
+      inspection.moveTo(status);
+    }
+    Inspection saved = inspections.saveAndFlush(inspection);
+    updateTimestamps(saved.getId(), updatedAt);
+    return saved;
+  }
+
+  private void updateTimestamps(UUID inspectionId, Instant updatedAt) {
+    jdbcTemplate.update(
+        "UPDATE inspections SET updated_at = ? WHERE id = ?",
+        java.sql.Timestamp.from(updatedAt),
+        inspectionId);
+  }
+
+  private void attachInvoicePrice(
+      UUID customerId,
+      UUID assetId,
+      UUID inspectorId,
+      UUID droneId,
+      UUID inspectionId,
+      long totalPrice) {
+    UUID requestId = UUID.randomUUID();
+    UUID occurrenceId = UUID.randomUUID();
+    jdbcTemplate.update(
+        """
+        INSERT INTO service_requests (
+          id, owner_customer_id, asset_id, description,
+          requested_from, requested_until, timezone, request_type, status,
+          created_at, updated_at, row_version
+        )
+        VALUES (?, ?, ?, 'Sort test request', CURRENT_DATE, CURRENT_DATE + 1,
+                'Asia/Ho_Chi_Minh', 'ONE_TIME', 'OPEN', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0)
+        """,
+        requestId,
+        customerId,
+        assetId);
+    jdbcTemplate.update(
+        """
+        INSERT INTO service_request_occurrences (
+          id, request_id, occurrence_index, planned_start_at, planned_end_at,
+          status, inspector_id, drone_id, inspection_id, created_at, updated_at, row_version
+        )
+        VALUES (?, ?, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP + INTERVAL '2 hours',
+                'ASSIGNED', ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0)
+        """,
+        occurrenceId,
+        requestId,
+        inspectorId,
+        droneId,
+        inspectionId);
+    jdbcTemplate.update(
+        """
+        INSERT INTO service_invoices (occurrence_id, total_price, created_at, updated_at, row_version)
+        VALUES (?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0)
+        """,
+        occurrenceId,
+        totalPrice);
+    jdbcTemplate.update(
+        """
+        INSERT INTO service_payments (
+          occurrence_id, payment_status, refunded_amount, refund_status,
+          created_at, updated_at, row_version
+        )
+        VALUES (?, 'PENDING', 0, 'NONE', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0)
+        """,
+        occurrenceId);
   }
 
   /**
