@@ -116,7 +116,8 @@ public class PaymentDocumentService {
                 : null,
             kind == PaymentDocumentRenderer.Kind.RECEIPT && paidDeposit != null
                 ? depositReference(status)
-                : null);
+                : null,
+            status.refunded());
 
     try {
       byte[] content = renderer.render(details);

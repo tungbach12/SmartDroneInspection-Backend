@@ -97,6 +97,13 @@ public class ServiceRequest {
   @Column(nullable = false, length = 24)
   private ServiceRequestStatus status = ServiceRequestStatus.OPEN;
 
+  @Column(name = "refund_cancelled_at")
+  private Instant refundCancelledAt;
+
+  public Instant getRefundCancelledAt() {
+    return refundCancelledAt;
+  }
+
   @Column(name = "accepted_quote_id")
   private UUID acceptedQuoteId;
 
@@ -702,6 +709,7 @@ public class ServiceRequest {
                 occ -> occ.getStatus() == ServiceRequestOccurrence.OccurrenceStatus.CANCELLED);
     if (allCancelled) {
       if (status != ServiceRequestStatus.CANCELLED) {
+        if (status != ServiceRequestStatus.CANCELLED) refundCancelledAt = DemoClock.now();
         status = ServiceRequestStatus.CANCELLED;
         updatedAt = DemoClock.now();
         return true;
@@ -738,6 +746,7 @@ public class ServiceRequest {
       throw new IllegalStateException(
           "Accepted or assigned requests must cancel their scheduled occurrences or inspections");
     }
+    if (status != ServiceRequestStatus.CANCELLED) refundCancelledAt = DemoClock.now();
     status = ServiceRequestStatus.CANCELLED;
     updatedAt = DemoClock.now();
   }
@@ -750,6 +759,7 @@ public class ServiceRequest {
       throw new IllegalStateException(
           "Only signed or assigned requests may transition to cancelled from occurrences");
     }
+    if (status != ServiceRequestStatus.CANCELLED) refundCancelledAt = DemoClock.now();
     status = ServiceRequestStatus.CANCELLED;
     updatedAt = DemoClock.now();
   }

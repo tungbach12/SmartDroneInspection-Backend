@@ -41,7 +41,47 @@ public class PaymentDocumentRenderer {
       boolean overdue,
       Instant depositPaidAt,
       String depositPaymentMethod,
-      String depositPaymentReference) {}
+      String depositPaymentReference,
+      BigDecimal refunded) {
+    public Details(
+        Kind kind,
+        String documentRef,
+        String reportReference,
+        String assetLabel,
+        String organizationLabel,
+        BigDecimal totalAmount,
+        BigDecimal paidDeposit,
+        BigDecimal balanceAmount,
+        String paymentStatus,
+        String paymentMethod,
+        String paymentReference,
+        Instant paidAt,
+        Instant dueAt,
+        boolean overdue,
+        Instant depositPaidAt,
+        String depositPaymentMethod,
+        String depositPaymentReference) {
+      this(
+          kind,
+          documentRef,
+          reportReference,
+          assetLabel,
+          organizationLabel,
+          totalAmount,
+          paidDeposit,
+          balanceAmount,
+          paymentStatus,
+          paymentMethod,
+          paymentReference,
+          paidAt,
+          dueAt,
+          overdue,
+          depositPaidAt,
+          depositPaymentMethod,
+          depositPaymentReference,
+          BigDecimal.ZERO);
+    }
+  }
 
   public byte[] render(Details details) throws IOException {
     try (ByteArrayOutputStream out = new ByteArrayOutputStream()) {
@@ -96,6 +136,10 @@ public class PaymentDocumentRenderer {
 
     body.append("<h2>Payment breakdown</h2><table class=\"meta\">");
     row(body, "Contract total", money(details.totalAmount()));
+    if (receipt && details.refunded() != null && details.refunded().signum() > 0) {
+      row(body, "Refunded", money(details.refunded()));
+      row(body, "Net paid", money(details.totalAmount().subtract(details.refunded())));
+    }
     if (details.paidDeposit() != null) {
       row(body, "Deposit paid", money(details.paidDeposit()));
       row(body, receipt ? "Final payment" : "Remaining balance", money(details.balanceAmount()));

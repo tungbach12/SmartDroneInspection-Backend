@@ -761,6 +761,35 @@ public class ContractNotificationService {
     }
   }
 
+  @Transactional
+  public void review(com.smartdroneinspection.contracts.events.RefundReviewEvent e) {
+    String title =
+        switch (e.status()) {
+          case "APPROVED" -> "Đã duyệt hoàn tiền";
+          case "REJECTED" -> "Đã từ chối hoàn tiền";
+          case "CANCELLED" -> "Đã hủy hoàn tiền";
+          case "COMPLETED" -> "Đã hoàn tiền";
+          case "OVERDUE" -> "Quá hạn phản hồi hoàn tiền";
+          default -> "Yêu cầu hoàn tiền mới";
+        };
+    String prefix =
+        switch (e.role()) {
+          case "CUSTOMER" -> "client";
+          case "ADMIN" -> "admin";
+          case "INSPECTOR" -> "operations";
+          default -> "manager";
+        };
+    save(
+        e.recipient(),
+        "REFUND_" + e.status(),
+        title,
+        formatAmount(java.math.BigDecimal.valueOf(e.amount()), "VND")
+            + " "
+            + NotificationText.safeOrFallback(e.note(), ""),
+        "/" + prefix + "/finance-history?review=" + e.reviewId(),
+        "review:" + e.reviewId() + ":" + e.status() + ":" + e.recipient());
+  }
+
   private void save(
       UUID recipientId,
       String eventType,

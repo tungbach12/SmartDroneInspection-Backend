@@ -1979,12 +1979,29 @@ public class ContractWorkflowService
             occurrence.getPayoutAdvanceRecoveredAmount()));
   }
 
+  @org.springframework.beans.factory.annotation.Autowired
+  private org.springframework.jdbc.core.JdbcTemplate refundDb;
+
+  @org.springframework.beans.factory.annotation.Value("${app.refunds.enabled:false}")
+  private boolean reviewsEnabled;
+
+  private void checkReview(UUID occurrenceId, UUID refundId) {
+    if (refundDb != null
+        && (refundId == null && reviewsEnabled
+            || refundDb.queryForObject(
+                "select exists(select 1 from refund_requests where occurrence_id=? and status in ('SUBMITTED','APPROVED'))",
+                Boolean.class,
+                occurrenceId)))
+      throw failure(HttpStatus.CONFLICT, "USE_REFUND_REVIEW", "Use the customer refund review");
+  }
+
   @Transactional
   public ServiceRequestResponse initiateOccurrenceRefund(
       UUID actorId, UUID requestId, UUID occurrenceId, InitiateOccurrenceRefundRequest input) {
     UserAccess.ActiveUser manager = requireActor(actorId, Mf2ActorPolicy.ActorKind.MANAGER);
     ServiceRequest request = requireRequestForManagerLocked(manager, requestId);
     ServiceRequestOccurrence occurrence = requireOccurrenceLocked(requestId, occurrenceId);
+    checkReview(occurrenceId, null);
     if (refundRepository.isPresent()
         && refundRepository
             .get()
@@ -2044,6 +2061,9 @@ public class ContractWorkflowService
     UserAccess.ActiveUser manager = requireActor(actorId, Mf2ActorPolicy.ActorKind.MANAGER);
     ServiceRequest request = requireRequestForManagerLocked(manager, requestId);
     ServiceRequestOccurrence occurrence = requireOccurrenceLocked(requestId, occurrenceId);
+    checkReview(occurrenceId, refundId);
+    if (refundDb != null)
+      RefundReviewService.guardReference(refundDb, input.externalReference().trim());
     if (refundRepository.isPresent()
         && refundRepository.get().existsByReferenceIgnoreCase(input.externalReference().trim())) {
       throw failure(
@@ -2100,6 +2120,7 @@ public class ContractWorkflowService
     UserAccess.ActiveUser manager = requireActor(actorId, Mf2ActorPolicy.ActorKind.MANAGER);
     ServiceRequest request = requireRequestForManagerLocked(manager, requestId);
     ServiceRequestOccurrence occurrence = requireOccurrenceLocked(requestId, occurrenceId);
+    checkReview(occurrenceId, refundId);
     try {
       occurrence.cancelRefund(refundId, input.reason(), manager.id());
       occurrences.saveAndFlush(occurrence);
@@ -2577,7 +2598,12 @@ public class ContractWorkflowService
       throw failure(
           HttpStatus.BAD_REQUEST, "INVALID_PAGE", "Page must be nonnegative and size 1-100");
     }
-    var pageable = org.springframework.data.domain.PageRequest.of(page, size);
+    boolean filtered =
+        hasAnyFinanceFilter(statusFilter, kindFilter, methodFilter, searchFilter, from, to);
+    org.springframework.data.domain.Pageable pageable =
+        filtered
+            ? org.springframework.data.domain.Pageable.unpaged()
+            : org.springframework.data.domain.PageRequest.of(page, size);
     var result =
         customer
             ? occurrences.pagePaidByCustomer(actor.ownerCustomerId(), pageable)
@@ -2643,7 +2669,12 @@ public class ContractWorkflowService
             ? content.size()
             : result.getTotalElements();
     return FinanceHistoryPageResponse.of(
-        content, effectiveTotal, page, size, contractDeposits, pendingItems);
+        filtered ? content.stream().skip((long) page * size).limit(size).toList() : content,
+        effectiveTotal,
+        page,
+        size,
+        contractDeposits,
+        pendingItems);
   }
 
   private FinanceHistoryItemResponse mapFinanceHistoryItem(
@@ -4669,7 +4700,8 @@ public class ContractWorkflowService
             : occurrence.getDepositPaidAt(),
         request != null ? request.getDepositOrderCode() : occurrence.getDepositOrderCode(),
         request != null ? request.getDepositMethod() : null,
-        request != null ? request.getDepositReference() : null);
+        request != null ? request.getDepositReference() : null,
+        occurrence.getRefundedAmount());
   }
 
   private void materializeOccurrences(ServiceRequest request, ServiceRequestQuote quote) {

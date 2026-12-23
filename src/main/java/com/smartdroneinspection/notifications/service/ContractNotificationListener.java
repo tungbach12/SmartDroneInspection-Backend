@@ -62,6 +62,11 @@ public class ContractNotificationListener {
   }
 
   @ApplicationModuleListener
+  public void onRefundReview(com.smartdroneinspection.contracts.events.RefundReviewEvent event) {
+    contractNotificationService.review(event);
+  }
+
+  @ApplicationModuleListener
   public void onOccurrenceRefund(OccurrenceRefundEvent event) {
     contractNotificationService.recordOccurrenceRefund(event);
   }
