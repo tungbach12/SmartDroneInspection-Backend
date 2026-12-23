@@ -92,21 +92,22 @@ class ContractStatementRendererTest {
             contractTotal,
             1,
             List.of(occ1, occ2),
-            Map.of(occ1.getId(), "Cầu Phú Mỹ", occ2.getId(), "Cầu Phú Mỹ"));
+            Map.of(occ1.getId(), "Cầu Phú Mỹ", occ2.getId(), "Cầu Phú Mỹ"),
+            BigDecimal.ZERO);
 
     try (PDDocument document = PDDocument.load(pdf)) {
       String text = new PDFTextStripper().getText(document);
       assertThat(text)
           .contains(
-              "Contract billing statement",
-              "20.000.000 VND",
-              "6.000.000 VND",
-              "13.000.000 VND",
-              "7.000.000 VND",
+              "Bảng kê hợp đồng",
+              "20.000.000 đ",
+              "6.000.000 đ",
+              "13.000.000 đ",
+              "7.000.000 đ",
               "#1 · Cầu Phú Mỹ",
               "#2 · Cầu Phú Mỹ",
-              "PAID · Sepay (VietQR)",
-              "PAYMENT_DUE");
+              "Đã thanh toán",
+              "Chờ thanh toán");
     }
   }
 }

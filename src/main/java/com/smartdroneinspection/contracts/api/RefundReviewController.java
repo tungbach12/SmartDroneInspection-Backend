@@ -62,6 +62,17 @@ public class RefundReviewController {
     return ApiResponse.success(service.detail(actor(jwt), id));
   }
 
+  @GetMapping(value = "/refund-requests/{id}/confirmation", produces = "application/pdf")
+  public org.springframework.http.ResponseEntity<byte[]> confirmation(
+      @AuthenticationPrincipal Jwt jwt, @PathVariable UUID id) throws java.io.IOException {
+    return org.springframework.http.ResponseEntity.ok()
+        .header(
+            "Content-Disposition",
+            "attachment; filename=\"hoan-tien-" + id.toString().substring(0, 8) + ".pdf\"")
+        .header("Cache-Control", "private, no-store")
+        .body(service.refundConfirmation(actor(jwt), id));
+  }
+
   @GetMapping(
       value = "/refund-requests/{id}/documents/{kind}",
       produces = "application/octet-stream")

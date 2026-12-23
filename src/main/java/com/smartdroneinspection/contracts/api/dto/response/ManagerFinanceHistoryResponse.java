@@ -377,6 +377,7 @@ public record ManagerFinanceHistoryResponse(
         if (deposit != null && deposit.amount() != null && deposit.amount().signum() > 0) {
           depositTransactionCount++;
           totalDeposit = totalDeposit.add(deposit.amount());
+          totalRefunded = totalRefunded.add(nonNullZero(deposit.standaloneRefundedAmount()));
         }
       }
     }

@@ -112,11 +112,16 @@ select *,gross-refunded net,? enabled from totals
     role(actor, "INSPECTOR");
     return db.queryForList(
 """
-select v.id,v.occurrence_id,v.inspector_share,v.status,coalesce(ir.assessed_amount,0)-coalesce((select sum(rc.amount) from inspector_receivable_recoveries rc where rc.receivable_id=ir.id),0) recovery,ir.id is not null assessed
+select v.id,v.occurrence_id,v.inspector_share,v.status,v.decided_at,v.closed_at,
+       a.name project,u.full_name customer,o.occurrence_index,
+       coalesce(ir.assessed_amount,0)-coalesce((select sum(rc.amount) from inspector_receivable_recoveries rc where rc.receivable_id=ir.id),0) recovery,ir.id is not null assessed
 from refund_requests v join service_request_occurrences o on o.id=v.occurrence_id
+join service_requests r on r.id=v.request_id
+left join assets a on a.id=coalesce(o.asset_id,r.asset_id)
+left join users u on u.id=v.customer_id
 join service_refunds f on f.id=v.refund_id left join inspector_receivables ir on ir.refund_id=f.id
 where o.inspector_id=? and v.status in ('APPROVED','COMPLETED','CANCELLED')
-order by v.decided_at desc
+order by coalesce(v.closed_at,v.decided_at) desc,v.id desc
 """,
         actor);
   }
@@ -534,6 +539,36 @@ left join refund_allocations a on a.review_id=v.id
     return visible(actor, id, null, 0).stream()
         .findFirst()
         .orElseThrow(RefundReviewService::forbidden);
+  }
+
+  @Transactional(readOnly = true)
+  public byte[] refundConfirmation(UUID actor, UUID id) throws java.io.IOException {
+    var review = detail(actor, id);
+    if (!"COMPLETED".equals(review.get("status"))) throw error("INVALID_STATE");
+    return db.queryForObject(
+            """
+        select v.request_id, v.approved, v.transfer_reference, v.transferred_at,
+               u.full_name, a.name, f.deposit_amount, f.balance_amount
+        from refund_requests v join service_requests r on r.id=v.request_id
+        join users u on u.id=v.customer_id
+        left join service_request_occurrences o on o.id=v.occurrence_id
+        left join assets a on a.id=coalesce(o.asset_id,r.asset_id)
+        left join refund_allocations f on f.review_id=v.id
+        where v.id=? and v.status='COMPLETED'
+        """,
+            (rs, index) ->
+                new RefundConfirmationRenderer(
+                    id,
+                    rs.getObject("request_id", UUID.class),
+                    rs.getString("full_name"),
+                    rs.getString("name"),
+                    rs.getBigDecimal("approved"),
+                    rs.getBigDecimal("deposit_amount"),
+                    rs.getBigDecimal("balance_amount"),
+                    rs.getTimestamp("transferred_at").toInstant(),
+                    rs.getString("transfer_reference")),
+            id)
+        .render();
   }
 
   public byte[] document(UUID actor, UUID id, String kind) {

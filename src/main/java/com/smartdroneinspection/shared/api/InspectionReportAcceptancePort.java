@@ -108,7 +108,9 @@ public interface InspectionReportAcceptancePort {
       Long depositOrderCode,
       String depositPaymentMethod,
       String depositPaymentReference,
-      BigDecimal refunded) {
+      BigDecimal refunded,
+      @com.fasterxml.jackson.annotation.JsonIgnore UUID documentOrderId,
+      @com.fasterxml.jackson.annotation.JsonIgnore String documentPaymentReference) {
     public PaymentStatusDetails(
         boolean reportAccepted,
         boolean paid,
@@ -167,7 +169,9 @@ public interface InspectionReportAcceptancePort {
           depositOrderCode,
           depositPaymentMethod,
           depositPaymentReference,
-          BigDecimal.ZERO);
+          BigDecimal.ZERO,
+          null,
+          null);
     }
 
     public PaymentStatusDetails(

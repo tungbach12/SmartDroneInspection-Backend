@@ -807,8 +807,7 @@ class ContractWorkflowServiceTest {
     ReflectionTestUtils.setField(
         pending.getPayment(), "paymentDueAt", Instant.parse("2026-12-09T18:30:00Z"));
     when(occurrences.findPendingOrDueByCustomer(orgId)).thenReturn(List.of(pending));
-    when(occurrences.pagePaidByCustomer(
-            orgId, org.springframework.data.domain.PageRequest.of(0, 20)))
+    when(occurrences.pagePaidByCustomer(orgId, org.springframework.data.domain.Pageable.unpaged()))
         .thenReturn(org.springframework.data.domain.Page.empty());
 
     var localDueDate = LocalDate.of(2026, 12, 10);

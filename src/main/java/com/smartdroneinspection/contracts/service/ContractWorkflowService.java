@@ -2403,6 +2403,12 @@ public class ContractWorkflowService
           "External payout reference has already been used for another occurrence");
     }
     java.math.BigDecimal transferAmount = occurrence.getInspectorPayoutTransferDue();
+    if (occurrence.getPayoutStatus() != ServiceRequestOccurrence.OccurrencePayoutStatus.PAID
+        && !overdueAdvance
+        && occurrence.getRefundedAmount() != null
+        && occurrence.getRefundedAmount().signum() > 0) {
+      toPayoutAmountVnd(transferAmount);
+    }
     try {
       if (overdueAdvance) {
         occurrence.confirmOverdueAdvancePayout(
@@ -2753,6 +2759,23 @@ public class ContractWorkflowService
     return matching;
   }
 
+  private Map<UUID, BigDecimal> standaloneRefunds(List<UUID> requestIds) {
+    // Refunds for cancelled contracts have no occurrence to carry them into the ledger.
+    Map<UUID, BigDecimal> standaloneRefunds = new HashMap<>();
+    if (jdbcTemplate != null) {
+      new org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate(jdbcTemplate)
+          .query(
+              "select request_id, sum(approved) as amount from refund_requests where occurrence_id is null and status='COMPLETED' and request_id in (:ids) group by request_id",
+              Map.of("ids", requestIds),
+              (org.springframework.jdbc.core.RowCallbackHandler)
+                  rs -> {
+                    standaloneRefunds.put(
+                        rs.getObject("request_id", UUID.class), rs.getBigDecimal("amount"));
+                  });
+    }
+    return standaloneRefunds;
+  }
+
   private List<ContractDepositHistoryItemResponse> buildContractDepositHistoryItems(
       List<ServiceRequest> depositRequests,
       Map<UUID, String> assetNameCache,
@@ -2760,6 +2783,8 @@ public class ContractWorkflowService
     if (depositRequests == null || depositRequests.isEmpty()) {
       return List.of();
     }
+    Map<UUID, BigDecimal> standaloneRefunds =
+        standaloneRefunds(depositRequests.stream().map(ServiceRequest::getId).toList());
     return depositRequests.stream()
         .filter(req -> req.getDepositAmount() != null && req.getDepositAmount().signum() > 0)
         .map(
@@ -2795,7 +2820,8 @@ public class ContractWorkflowService
                   assetName,
                   customerNameResolver.apply(req),
                   contractTotal != null && contractTotal.signum() > 0 ? contractTotal : null,
-                  occurrenceCount);
+                  occurrenceCount,
+                  standaloneRefunds.getOrDefault(req.getId(), BigDecimal.ZERO));
             })
         .toList();
   }
@@ -3435,7 +3461,8 @@ public class ContractWorkflowService
               ctx.totalContract(),
               Math.max(1, ctx.assetCount()),
               ctx.occurrences(),
-              occurrenceAssetLabels);
+              occurrenceAssetLabels,
+              standaloneRefunds(List.of(requestId)).getOrDefault(requestId, BigDecimal.ZERO));
       String fileName = ContractStatementRenderer.defaultFileName(request);
       return new DownloadedContract(
           fileName, "application/pdf", (long) pdfBytes.length, new ByteArrayInputStream(pdfBytes));
@@ -4701,7 +4728,9 @@ public class ContractWorkflowService
         request != null ? request.getDepositOrderCode() : occurrence.getDepositOrderCode(),
         request != null ? request.getDepositMethod() : null,
         request != null ? request.getDepositReference() : null,
-        occurrence.getRefundedAmount());
+        occurrence.getRefundedAmount(),
+        occurrence.getRequestId(),
+        occurrence.getPaymentReference());
   }
 
   private void materializeOccurrences(ServiceRequest request, ServiceRequestQuote quote) {
