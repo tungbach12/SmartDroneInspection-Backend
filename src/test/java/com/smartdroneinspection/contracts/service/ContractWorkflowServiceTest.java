@@ -46,6 +46,7 @@ import com.smartdroneinspection.contracts.repository.ServiceRequestQuoteReposito
 import com.smartdroneinspection.contracts.repository.ServiceRequestRepository;
 import com.smartdroneinspection.inspections.spi.InspectionReportAccess;
 import com.smartdroneinspection.inspections.spi.Mf2InspectionAssignment;
+import com.smartdroneinspection.shared.DemoClock;
 import com.smartdroneinspection.shared.auth.Roles;
 import com.smartdroneinspection.shared.exception.BusinessException;
 import com.smartdroneinspection.shared.storage.EvidenceObjectStore;
@@ -769,6 +770,31 @@ class ContractWorkflowServiceTest {
     assertThat(result.content()).isEmpty();
     verify(occurrences).pagePaidByCustomer(customerId, pageable);
     verify(occurrences, never()).pagePaidByInspector(any(), any());
+  }
+
+  @Test
+  void customerHistoryDistinguishesOverdueBalancesWithoutChangingPaymentStatus() {
+    var pending =
+        new ServiceRequestOccurrence(
+            UUID.randomUUID(), 1, Instant.now(), Instant.now().plusSeconds(3600));
+    pending.snapshotFinance(new BigDecimal("11000000"), null);
+    pending.acceptReport();
+    ReflectionTestUtils.setField(
+        pending.getPayment(), "paymentDueAt", DemoClock.now().minusSeconds(3600));
+    when(occurrences.findPendingOrDueByCustomer(orgId)).thenReturn(List.of(pending));
+    when(occurrences.pagePaidByCustomer(
+            orgId, org.springframework.data.domain.PageRequest.of(0, 20)))
+        .thenReturn(org.springframework.data.domain.Page.empty());
+
+    var overdue = service.customerFinanceHistory(customerId, 0, 20).pendingItems().getFirst();
+    assertThat(overdue.status()).isEqualTo("PAYMENT_DUE");
+    assertThat(overdue.paymentOverdue()).isTrue();
+
+    ReflectionTestUtils.setField(
+        pending.getPayment(), "paymentDueAt", DemoClock.now().plusSeconds(3600));
+    var current = service.customerFinanceHistory(customerId, 0, 20).pendingItems().getFirst();
+    assertThat(current.status()).isEqualTo("PAYMENT_DUE");
+    assertThat(current.paymentOverdue()).isFalse();
   }
 
   @Test
