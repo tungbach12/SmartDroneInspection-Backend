@@ -40,6 +40,7 @@ class PlatformOperationsSettingsServiceTest {
     assertThat(service.getApiRequestTimeoutSeconds()).isEqualTo(120);
     assertThat(service.getGeofenceProximityBufferMeters()).isEqualTo(50);
     assertThat(service.getPreFlightValidityHours()).isEqualTo(2);
+    assertThat(service.isBlockEarlyInspectionStart()).isFalse();
   }
 
   @Test
@@ -64,12 +65,13 @@ class PlatformOperationsSettingsServiceTest {
         .thenAnswer(inv -> inv.getArgument(0));
 
     PlatformOperationsSettingsResponse updated =
-        service.updateSettings(adminId, 48, 10, 240, 125, 4);
+        service.updateSettings(adminId, 48, 10, 240, 125, 4, true);
     assertThat(updated.assignmentAcceptanceTimeoutHours()).isEqualTo(48);
     assertThat(updated.serviceRequestLeadDays()).isEqualTo(10);
     assertThat(updated.apiRequestTimeoutSeconds()).isEqualTo(240);
     assertThat(updated.geofenceProximityBufferMeters()).isEqualTo(125);
     assertThat(updated.preFlightValidityHours()).isEqualTo(4);
+    assertThat(updated.blockEarlyInspectionStart()).isTrue();
     assertThat(updated.updatedByUserId()).isEqualTo(adminId);
   }
 
@@ -90,7 +92,8 @@ class PlatformOperationsSettingsServiceTest {
                     null,
                     null,
                     null)));
-    PlatformOperationsSettings existing = new PlatformOperationsSettings(24, 14, adminId);
+    PlatformOperationsSettings existing =
+        new PlatformOperationsSettings(24, 14, 120, 50, 2, true, adminId);
     when(repository.findFirstByOrderByUpdatedAtDesc()).thenReturn(Optional.of(existing));
     when(repository.saveAndFlush(any(PlatformOperationsSettings.class)))
         .thenAnswer(inv -> inv.getArgument(0));
@@ -98,6 +101,7 @@ class PlatformOperationsSettingsServiceTest {
     PlatformOperationsSettingsResponse updated = service.updateSettings(adminId, 36);
     assertThat(updated.assignmentAcceptanceTimeoutHours()).isEqualTo(36);
     assertThat(updated.serviceRequestLeadDays()).isEqualTo(14);
+    assertThat(updated.blockEarlyInspectionStart()).isTrue();
   }
 
   @Test

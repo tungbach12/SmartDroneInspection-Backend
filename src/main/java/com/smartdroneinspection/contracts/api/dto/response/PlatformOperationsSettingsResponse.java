@@ -11,6 +11,7 @@ public record PlatformOperationsSettingsResponse(
     int apiRequestTimeoutSeconds,
     int geofenceProximityBufferMeters,
     int preFlightValidityHours,
+    boolean blockEarlyInspectionStart,
     UUID updatedByUserId,
     Instant updatedAt) {
 
@@ -21,6 +22,7 @@ public record PlatformOperationsSettingsResponse(
         settings.getApiRequestTimeoutSeconds(),
         settings.getGeofenceProximityBufferMeters(),
         settings.getPreFlightValidityHours(),
+        settings.isBlockEarlyInspectionStart(),
         settings.getUpdatedByUserId(),
         settings.getUpdatedAt());
   }
@@ -32,6 +34,7 @@ public record PlatformOperationsSettingsResponse(
         PlatformOperationsPolicyPort.DEFAULT_API_REQUEST_TIMEOUT_SECONDS,
         PlatformOperationsPolicyPort.DEFAULT_GEOFENCE_PROXIMITY_BUFFER_METERS,
         PlatformOperationsPolicyPort.DEFAULT_PRE_FLIGHT_VALIDITY_HOURS,
+        PlatformOperationsPolicyPort.DEFAULT_BLOCK_EARLY_INSPECTION_START,
         null,
         null);
   }
