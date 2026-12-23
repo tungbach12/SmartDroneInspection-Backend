@@ -1,6 +1,7 @@
 package com.smartdroneinspection.contracts.api.dto.response;
 
 import com.smartdroneinspection.contracts.domain.ServiceRequestOccurrence;
+import com.smartdroneinspection.shared.DemoClock;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.Locale;
@@ -19,6 +20,7 @@ public record FinanceHistoryItemResponse(
     String currency,
     BigDecimal amount,
     String status,
+    boolean paymentOverdue,
     String paymentMethod,
     String reference,
     Instant confirmedAt) {
@@ -44,6 +46,7 @@ public record FinanceHistoryItemResponse(
         occurrence.getCurrency(),
         resolvedAmount,
         occurrence.getPaymentStatus().name(),
+        occurrence.isPaymentOverdue(DemoClock.now()),
         occurrence.getPaymentMethod(),
         occurrence.getPaymentReference(),
         occurrence.getPaymentConfirmedAt());
@@ -77,6 +80,7 @@ public record FinanceHistoryItemResponse(
         occurrence.getCurrency(),
         settled ? occurrence.getFinalPayoutAmount() : occurrence.getPayoutAdvanceAmount(),
         settled ? "PAID" : "ADVANCED",
+        false,
         resolvedMethod,
         resolvedReference,
         occurrence.getPayoutRecordedAt() != null
