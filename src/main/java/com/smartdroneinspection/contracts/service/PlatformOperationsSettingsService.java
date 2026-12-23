@@ -73,6 +73,15 @@ public class PlatformOperationsSettingsService implements PlatformOperationsPoli
         .orElse(DEFAULT_PRE_FLIGHT_VALIDITY_HOURS);
   }
 
+  @Override
+  @Transactional(readOnly = true)
+  public boolean isBlockEarlyInspectionStart() {
+    return repository
+        .findFirstByOrderByUpdatedAtDesc()
+        .map(PlatformOperationsSettings::isBlockEarlyInspectionStart)
+        .orElse(DEFAULT_BLOCK_EARLY_INSPECTION_START);
+  }
+
   @Transactional(readOnly = true)
   public PlatformOperationsSettingsResponse getSettings(UUID actorId) {
     requireAdmin(actorId);
@@ -132,6 +141,25 @@ public class PlatformOperationsSettingsService implements PlatformOperationsPoli
       Integer apiRequestTimeoutSeconds,
       Integer geofenceProximityBufferMeters,
       Integer preFlightValidityHours) {
+    return updateSettings(
+        actorId,
+        assignmentAcceptanceTimeoutHours,
+        serviceRequestLeadDays,
+        apiRequestTimeoutSeconds,
+        geofenceProximityBufferMeters,
+        preFlightValidityHours,
+        null);
+  }
+
+  @Transactional
+  public PlatformOperationsSettingsResponse updateSettings(
+      UUID actorId,
+      int assignmentAcceptanceTimeoutHours,
+      Integer serviceRequestLeadDays,
+      Integer apiRequestTimeoutSeconds,
+      Integer geofenceProximityBufferMeters,
+      Integer preFlightValidityHours,
+      Boolean blockEarlyInspectionStart) {
     requireAdmin(actorId);
     PlatformOperationsSettings settings = repository.findFirstByOrderByUpdatedAtDesc().orElse(null);
     int resolvedLeadDays =
@@ -158,6 +186,12 @@ public class PlatformOperationsSettingsService implements PlatformOperationsPoli
             : settings != null
                 ? settings.getPreFlightValidityHours()
                 : DEFAULT_PRE_FLIGHT_VALIDITY_HOURS;
+    boolean resolvedBlockEarlyStart =
+        blockEarlyInspectionStart != null
+            ? blockEarlyInspectionStart
+            : settings != null
+                ? settings.isBlockEarlyInspectionStart()
+                : DEFAULT_BLOCK_EARLY_INSPECTION_START;
     if (settings == null) {
       settings =
           new PlatformOperationsSettings(
@@ -166,6 +200,7 @@ public class PlatformOperationsSettingsService implements PlatformOperationsPoli
               resolvedTimeoutSeconds,
               resolvedBufferMeters,
               resolvedPreFlightHours,
+              resolvedBlockEarlyStart,
               actorId);
     } else {
       settings.updateSettings(
@@ -174,6 +209,7 @@ public class PlatformOperationsSettingsService implements PlatformOperationsPoli
           resolvedTimeoutSeconds,
           resolvedBufferMeters,
           resolvedPreFlightHours,
+          resolvedBlockEarlyStart,
           actorId);
     }
     return PlatformOperationsSettingsResponse.from(repository.saveAndFlush(settings));

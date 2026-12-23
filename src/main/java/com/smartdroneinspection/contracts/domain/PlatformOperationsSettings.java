@@ -47,6 +47,10 @@ public class PlatformOperationsSettings {
   private int preFlightValidityHours =
       PlatformOperationsPolicyPort.DEFAULT_PRE_FLIGHT_VALIDITY_HOURS;
 
+  @Column(name = "block_early_inspection_start", nullable = false)
+  private boolean blockEarlyInspectionStart =
+      PlatformOperationsPolicyPort.DEFAULT_BLOCK_EARLY_INSPECTION_START;
+
   @Column(name = "updated_by_user_id")
   private UUID updatedByUserId;
 
@@ -106,12 +110,31 @@ public class PlatformOperationsSettings {
       int geofenceProximityBufferMeters,
       int preFlightValidityHours,
       UUID updatedByUserId) {
+    this(
+        assignmentAcceptanceTimeoutHours,
+        serviceRequestLeadDays,
+        apiRequestTimeoutSeconds,
+        geofenceProximityBufferMeters,
+        preFlightValidityHours,
+        PlatformOperationsPolicyPort.DEFAULT_BLOCK_EARLY_INSPECTION_START,
+        updatedByUserId);
+  }
+
+  public PlatformOperationsSettings(
+      int assignmentAcceptanceTimeoutHours,
+      int serviceRequestLeadDays,
+      int apiRequestTimeoutSeconds,
+      int geofenceProximityBufferMeters,
+      int preFlightValidityHours,
+      boolean blockEarlyInspectionStart,
+      UUID updatedByUserId) {
     updateSettings(
         assignmentAcceptanceTimeoutHours,
         serviceRequestLeadDays,
         apiRequestTimeoutSeconds,
         geofenceProximityBufferMeters,
         preFlightValidityHours,
+        blockEarlyInspectionStart,
         updatedByUserId);
   }
 
@@ -167,6 +190,24 @@ public class PlatformOperationsSettings {
       int geofenceProximityBufferMeters,
       int preFlightValidityHours,
       UUID updatedByUserId) {
+    updateSettings(
+        assignmentAcceptanceTimeoutHours,
+        serviceRequestLeadDays,
+        apiRequestTimeoutSeconds,
+        geofenceProximityBufferMeters,
+        preFlightValidityHours,
+        this.blockEarlyInspectionStart,
+        updatedByUserId);
+  }
+
+  public void updateSettings(
+      int assignmentAcceptanceTimeoutHours,
+      int serviceRequestLeadDays,
+      int apiRequestTimeoutSeconds,
+      int geofenceProximityBufferMeters,
+      int preFlightValidityHours,
+      boolean blockEarlyInspectionStart,
+      UUID updatedByUserId) {
     if (assignmentAcceptanceTimeoutHours < MIN_TIMEOUT_HOURS
         || assignmentAcceptanceTimeoutHours > MAX_TIMEOUT_HOURS) {
       throw new IllegalArgumentException(
@@ -217,6 +258,7 @@ public class PlatformOperationsSettings {
     this.apiRequestTimeoutSeconds = apiRequestTimeoutSeconds;
     this.geofenceProximityBufferMeters = geofenceProximityBufferMeters;
     this.preFlightValidityHours = preFlightValidityHours;
+    this.blockEarlyInspectionStart = blockEarlyInspectionStart;
     this.updatedByUserId = updatedByUserId;
     this.updatedAt = Instant.now();
   }
@@ -243,6 +285,10 @@ public class PlatformOperationsSettings {
 
   public int getPreFlightValidityHours() {
     return preFlightValidityHours;
+  }
+
+  public boolean isBlockEarlyInspectionStart() {
+    return blockEarlyInspectionStart;
   }
 
   public UUID getUpdatedByUserId() {

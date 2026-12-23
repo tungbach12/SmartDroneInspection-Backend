@@ -28,19 +28,35 @@ public class PlatformOperationsSettingsController {
   }
 
   public record ClientTimeoutResponse(
-      int apiRequestTimeoutSeconds, int geofenceProximityBufferMeters, int preFlightValidityHours) {
+      int apiRequestTimeoutSeconds,
+      int geofenceProximityBufferMeters,
+      int preFlightValidityHours,
+      boolean blockEarlyInspectionStart) {
     public ClientTimeoutResponse(int apiRequestTimeoutSeconds) {
       this(
           apiRequestTimeoutSeconds,
           PlatformOperationsPolicyPort.DEFAULT_GEOFENCE_PROXIMITY_BUFFER_METERS,
-          PlatformOperationsPolicyPort.DEFAULT_PRE_FLIGHT_VALIDITY_HOURS);
+          PlatformOperationsPolicyPort.DEFAULT_PRE_FLIGHT_VALIDITY_HOURS,
+          PlatformOperationsPolicyPort.DEFAULT_BLOCK_EARLY_INSPECTION_START);
     }
 
     public ClientTimeoutResponse(int apiRequestTimeoutSeconds, int geofenceProximityBufferMeters) {
       this(
           apiRequestTimeoutSeconds,
           geofenceProximityBufferMeters,
-          PlatformOperationsPolicyPort.DEFAULT_PRE_FLIGHT_VALIDITY_HOURS);
+          PlatformOperationsPolicyPort.DEFAULT_PRE_FLIGHT_VALIDITY_HOURS,
+          PlatformOperationsPolicyPort.DEFAULT_BLOCK_EARLY_INSPECTION_START);
+    }
+
+    public ClientTimeoutResponse(
+        int apiRequestTimeoutSeconds,
+        int geofenceProximityBufferMeters,
+        int preFlightValidityHours) {
+      this(
+          apiRequestTimeoutSeconds,
+          geofenceProximityBufferMeters,
+          preFlightValidityHours,
+          PlatformOperationsPolicyPort.DEFAULT_BLOCK_EARLY_INSPECTION_START);
     }
   }
 
@@ -51,7 +67,8 @@ public class PlatformOperationsSettingsController {
         new ClientTimeoutResponse(
             operationsSettings.getApiRequestTimeoutSeconds(),
             operationsSettings.getGeofenceProximityBufferMeters(),
-            operationsSettings.getPreFlightValidityHours()));
+            operationsSettings.getPreFlightValidityHours(),
+            operationsSettings.isBlockEarlyInspectionStart()));
   }
 
   @GetMapping
@@ -73,7 +90,8 @@ public class PlatformOperationsSettingsController {
             request.serviceRequestLeadDays(),
             request.apiRequestTimeoutSeconds(),
             request.geofenceProximityBufferMeters(),
-            request.preFlightValidityHours()));
+            request.preFlightValidityHours(),
+            request.blockEarlyInspectionStart()));
   }
 
   private static UUID actorId(Jwt jwt) {

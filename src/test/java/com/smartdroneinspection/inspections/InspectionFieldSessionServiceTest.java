@@ -465,6 +465,70 @@ class InspectionFieldSessionServiceTest {
   }
 
   @Test
+  void allowsEarlyStartByDefaultWhenPermitCoversNow() {
+    Instant now = Instant.now();
+    Instant futureStart = now.plus(2, ChronoUnit.DAYS);
+    jdbcTemplate.update(
+        "UPDATE inspections SET planned_start_at = ?, planned_end_at = ? WHERE id = ?",
+        Timestamp.from(futureStart),
+        Timestamp.from(futureStart.plus(2, ChronoUnit.HOURS)),
+        inspectionId);
+    jdbcTemplate.update(
+        "UPDATE inspection_flight_permits SET valid_from = ?, valid_to = ? WHERE inspection_id = ?",
+        Timestamp.from(now.minus(1, ChronoUnit.DAYS)),
+        Timestamp.from(futureStart.plus(4, ChronoUnit.HOURS)),
+        inspectionId);
+    jdbcTemplate.update(
+        "UPDATE platform_operations_settings SET block_early_inspection_start = false");
+    entityManager.clear();
+
+    FieldSession session =
+        service.start(inspectorId, inspectionId, "Confirmed bridge is accessible");
+
+    assertThat(session.getStatus()).isEqualTo("IN_PROGRESS");
+    assertThat(statusOfInspection()).isEqualTo("IN_PROGRESS");
+  }
+
+  @Test
+  void blocksEarlyStartWhenAdminPolicyIsEnabledAndStillAllowsStartNow() {
+    Instant now = Instant.now();
+    Instant futureStart = now.plus(2, ChronoUnit.DAYS);
+    jdbcTemplate.update(
+        "UPDATE inspections SET planned_start_at = ?, planned_end_at = ? WHERE id = ?",
+        Timestamp.from(futureStart),
+        Timestamp.from(futureStart.plus(2, ChronoUnit.HOURS)),
+        inspectionId);
+    jdbcTemplate.update(
+        "UPDATE inspection_flight_permits SET valid_from = ?, valid_to = ? WHERE inspection_id = ?",
+        Timestamp.from(now.minus(1, ChronoUnit.DAYS)),
+        Timestamp.from(futureStart.plus(4, ChronoUnit.HOURS)),
+        inspectionId);
+    int updated =
+        jdbcTemplate.update(
+            "UPDATE platform_operations_settings SET block_early_inspection_start = true");
+    if (updated == 0) {
+      jdbcTemplate.update(
+          "INSERT INTO platform_operations_settings (id, assignment_acceptance_timeout_hours, service_request_lead_days, api_request_timeout_seconds, geofence_proximity_buffer_meters, pre_flight_validity_hours, block_early_inspection_start, updated_at) "
+              + "VALUES (?, 24, 20, 120, 50, 2, true, ?)",
+          UUID.randomUUID(),
+          Timestamp.from(now));
+    }
+    entityManager.clear();
+
+    assertThatThrownBy(
+            () -> service.start(inspectorId, inspectionId, "Confirmed bridge is accessible"))
+        .isInstanceOf(BusinessException.class)
+        .satisfies(
+            error ->
+                assertThat(((BusinessException) error).code()).isEqualTo("SCHEDULE_NOT_STARTED"));
+
+    FieldSession session =
+        service.start(inspectorId, inspectionId, "Confirmed bridge is accessible", true);
+    assertThat(session.getStatus()).isEqualTo("IN_PROGRESS");
+    assertThat(statusOfInspection()).isEqualTo("IN_PROGRESS");
+  }
+
+  @Test
   void bringForwardPermitForActiveSessionShiftsFuturePermitStartIntoRange() {
     Instant futureStart = Instant.now().plus(5, ChronoUnit.DAYS);
     jdbcTemplate.update(

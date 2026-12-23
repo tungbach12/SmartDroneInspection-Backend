@@ -9,7 +9,8 @@ public record UpdatePlatformOperationsSettingsRequest(
     @Min(0) @Max(365) Integer serviceRequestLeadDays,
     @Min(10) @Max(600) Integer apiRequestTimeoutSeconds,
     @Min(10) @Max(5000) Integer geofenceProximityBufferMeters,
-    @Min(0) @Max(24) Integer preFlightValidityHours) {
+    @Min(0) @Max(24) Integer preFlightValidityHours,
+    Boolean blockEarlyInspectionStart) {
 
   public UpdatePlatformOperationsSettingsRequest(
       Integer assignmentAcceptanceTimeoutHours,
@@ -19,6 +20,7 @@ public record UpdatePlatformOperationsSettingsRequest(
         assignmentAcceptanceTimeoutHours,
         serviceRequestLeadDays,
         apiRequestTimeoutSeconds,
+        null,
         null,
         null);
   }
@@ -33,6 +35,22 @@ public record UpdatePlatformOperationsSettingsRequest(
         serviceRequestLeadDays,
         apiRequestTimeoutSeconds,
         geofenceProximityBufferMeters,
+        null,
+        null);
+  }
+
+  public UpdatePlatformOperationsSettingsRequest(
+      Integer assignmentAcceptanceTimeoutHours,
+      Integer serviceRequestLeadDays,
+      Integer apiRequestTimeoutSeconds,
+      Integer geofenceProximityBufferMeters,
+      Integer preFlightValidityHours) {
+    this(
+        assignmentAcceptanceTimeoutHours,
+        serviceRequestLeadDays,
+        apiRequestTimeoutSeconds,
+        geofenceProximityBufferMeters,
+        preFlightValidityHours,
         null);
   }
 }

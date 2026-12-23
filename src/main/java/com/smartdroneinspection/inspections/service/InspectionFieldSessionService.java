@@ -25,6 +25,7 @@ import com.smartdroneinspection.inspections.repository.InspectionRepository;
 import com.smartdroneinspection.inspections.repository.InspectorReliabilityEventRepository;
 import com.smartdroneinspection.shared.DemoClock;
 import com.smartdroneinspection.shared.api.PlatformAuditPort;
+import com.smartdroneinspection.shared.api.PlatformOperationsPolicyPort;
 import com.smartdroneinspection.shared.auth.Roles;
 import com.smartdroneinspection.shared.exception.BusinessException;
 import com.smartdroneinspection.users.UserAccess;
@@ -59,6 +60,7 @@ public class InspectionFieldSessionService {
   private final ObjectProvider<InspectionReportRepository> reportsProvider;
   private Optional<PlatformAuditPort> auditPort = Optional.empty();
   private ObjectProvider<InspectionDroneHubService> droneHubServiceProvider;
+  private ObjectProvider<PlatformOperationsPolicyPort> operationsPolicyProvider;
 
   @Autowired
   void setAuditPort(Optional<PlatformAuditPort> auditPort) {
@@ -69,6 +71,18 @@ public class InspectionFieldSessionService {
   void setDroneHubServiceProvider(
       ObjectProvider<InspectionDroneHubService> droneHubServiceProvider) {
     this.droneHubServiceProvider = droneHubServiceProvider;
+  }
+
+  @Autowired
+  void setOperationsPolicyProvider(
+      ObjectProvider<PlatformOperationsPolicyPort> operationsPolicyProvider) {
+    this.operationsPolicyProvider = operationsPolicyProvider;
+  }
+
+  private boolean isBlockEarlyInspectionStartEnabled() {
+    PlatformOperationsPolicyPort policy =
+        operationsPolicyProvider != null ? operationsPolicyProvider.getIfAvailable() : null;
+    return policy != null && policy.isBlockEarlyInspectionStart();
   }
 
   private static final String SESSION_SCOPE_DENIED = "SESSION_SCOPE_DENIED";
@@ -275,6 +289,12 @@ public class InspectionFieldSessionService {
         && (inspection.getPlannedEndAt() == null
             || inspection.getPlannedEndAt().isAfter(checkAt))) {
       inspection.bringForwardForImmediateStart(checkAt);
+    }
+    if (inspection.getPlannedStartAt() != null
+        && checkAt.isBefore(inspection.getPlannedStartAt())
+        && isBlockEarlyInspectionStartEnabled()) {
+      throw sessionFailure(
+          "SCHEDULE_NOT_STARTED", "Cannot start field work before the scheduled start time.");
     }
     Instant flightAt =
         inspection.getPlannedStartAt() != null ? inspection.getPlannedStartAt() : checkAt;
