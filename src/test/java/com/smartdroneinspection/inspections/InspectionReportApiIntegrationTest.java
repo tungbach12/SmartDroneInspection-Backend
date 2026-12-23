@@ -518,6 +518,84 @@ class InspectionReportApiIntegrationTest {
   }
 
   @Test
+  void removedManualFindingAppearsInRemovedListAndCanBeRestored() throws Exception {
+    UUID evidenceId = uploadEvidence();
+    acceptEvidence();
+
+    MvcResult created =
+        mockMvc
+            .perform(
+                post("/api/v1/inspections/{id}/findings", fixture.inspectionId())
+                    .with(principal(fixture.inspectorId(), "INSPECTOR"))
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(
+                        """
+                        {"evidenceId":"%s","defectLabel":"Surface spall","severity":"MEDIUM","technicalNotes":"Observed on north wall"}
+                        """
+                            .formatted(evidenceId)))
+            .andExpect(status().isOk())
+            .andReturn();
+    UUID findingId =
+        UUID.fromString(
+            objectMapper
+                .readTree(created.getResponse().getContentAsString())
+                .path("data")
+                .path("id")
+                .asText());
+
+    mockMvc
+        .perform(
+            delete(
+                    "/api/v1/inspections/{id}/findings/{findingId}",
+                    fixture.inspectionId(),
+                    findingId)
+                .with(principal(fixture.inspectorId(), "INSPECTOR")))
+        .andExpect(status().isOk());
+
+    mockMvc
+        .perform(
+            get("/api/v1/inspections/{id}/findings", fixture.inspectionId())
+                .with(principal(fixture.inspectorId(), "INSPECTOR")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.length()").value(0));
+
+    mockMvc
+        .perform(
+            get("/api/v1/inspections/{id}/findings/removed", fixture.inspectionId())
+                .with(principal(fixture.inspectorId(), "INSPECTOR")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.length()").value(1))
+        .andExpect(jsonPath("$.data[0].id").value(findingId.toString()))
+        .andExpect(jsonPath("$.data[0].isDeleted").value(true));
+
+    mockMvc
+        .perform(
+            post(
+                    "/api/v1/inspections/{id}/findings/{findingId}/restore",
+                    fixture.inspectionId(),
+                    findingId)
+                .with(principal(fixture.inspectorId(), "INSPECTOR")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.id").value(findingId.toString()))
+        .andExpect(jsonPath("$.data.isDeleted").value(false));
+
+    mockMvc
+        .perform(
+            get("/api/v1/inspections/{id}/findings/removed", fixture.inspectionId())
+                .with(principal(fixture.inspectorId(), "INSPECTOR")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.length()").value(0));
+
+    mockMvc
+        .perform(
+            get("/api/v1/inspections/{id}/findings", fixture.inspectionId())
+                .with(principal(fixture.inspectorId(), "INSPECTOR")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.length()").value(1))
+        .andExpect(jsonPath("$.data[0].id").value(findingId.toString()));
+  }
+
+  @Test
   void cleanInspectionRequiresExplicitNoFindingsAcknowledgment() throws Exception {
     uploadEvidence();
     acceptEvidence();

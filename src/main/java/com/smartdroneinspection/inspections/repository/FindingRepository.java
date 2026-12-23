@@ -30,8 +30,10 @@ public interface FindingRepository extends JpaRepository<Finding, UUID> {
    * explicitly rather than relying on a finder that would filter them out.
    */
   @Query(
-      "select f from Finding f where f.inspectionId = :inspectionId and f.isDeleted = true "
-          + "order by f.createdAt desc")
+      value =
+          "SELECT * FROM findings WHERE inspection_id = :inspectionId AND is_deleted = true "
+              + "ORDER BY created_at DESC",
+      nativeQuery = true)
   List<Finding> findRemovedByInspectionId(@Param("inspectionId") UUID inspectionId);
 
   /** The highest numerical suffix of finding codes for this inspection, including removed rows. */
