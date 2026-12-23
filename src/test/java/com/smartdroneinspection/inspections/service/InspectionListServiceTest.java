@@ -140,6 +140,7 @@ class InspectionListServiceTest {
             eq(false),
             eq("ALL"),
             eq("PRIORITY"),
+            eq("MANAGER"),
             any(Instant.class),
             any(Pageable.class)))
         .thenReturn(new PageImpl<>(List.of(insp1, insp2, insp3)));
@@ -168,19 +169,27 @@ class InspectionListServiceTest {
         .thenReturn(
             Optional.of(new UserAccess.ActiveUser(managerId, Set.of(Roles.MANAGER), "Manager")));
     when(inspections.findPageFiltered(
-            any(), any(), anyBoolean(), any(), any(), any(Instant.class), any(Pageable.class)))
+            any(),
+            any(),
+            anyBoolean(),
+            any(),
+            any(),
+            any(),
+            any(Instant.class),
+            any(Pageable.class)))
         .thenReturn(new PageImpl<>(List.of()));
 
     InspectionListService service = new InspectionListService(inspections, reports, userAccess);
 
-    service.list(managerId, 2, 10, null, "amount_desc");
+    service.list(managerId, 2, 10, "needs_action", "amount_desc");
     verify(inspections)
         .findPageFiltered(
             isNull(),
             isNull(),
             eq(false),
-            eq("ALL"),
+            eq("NEEDS_ACTION"),
             eq("AMOUNT_DESC"),
+            eq("MANAGER"),
             any(Instant.class),
             eq(org.springframework.data.domain.PageRequest.of(1, 10, Sort.unsorted())));
 
@@ -192,6 +201,7 @@ class InspectionListServiceTest {
             eq(true),
             eq("ALL"),
             eq("SCHEDULE_ASC"),
+            eq("MANAGER"),
             any(Instant.class),
             eq(org.springframework.data.domain.PageRequest.of(0, 10, Sort.unsorted())));
 

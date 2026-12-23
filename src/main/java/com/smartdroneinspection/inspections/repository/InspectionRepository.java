@@ -145,6 +145,15 @@ public interface InspectionRepository
           FROM inspections i
           LEFT JOIN service_request_occurrences sro ON sro.inspection_id = i.id
           LEFT JOIN service_invoices si ON si.occurrence_id = sro.id
+          LEFT JOIN service_payments sp ON sp.occurrence_id = sro.id
+          LEFT JOIN inspector_payouts ip ON ip.occurrence_id = sro.id
+          LEFT JOIN LATERAL (
+            SELECT r.status
+            FROM inspection_reports r
+            WHERE r.inspection_id = i.id
+            ORDER BY r.version_no DESC
+            LIMIT 1
+          ) latest_report ON TRUE
           CROSS JOIN LATERAL (
             SELECT
               EXISTS (
@@ -159,7 +168,16 @@ public interface InspectionRepository
                   )
               ) AS latest_aborted,
               (i.status IN ('SCHEDULED', 'FIELD_COMPLETED')
-                AND i.assignment_status = 'DECLINED') AS is_declined
+                AND i.assignment_status = 'DECLINED') AS is_declined,
+              (i.status IN ('SCHEDULED', 'FIELD_COMPLETED')
+                AND i.assignment_status = 'PENDING_ACCEPTANCE') AS is_pending_acceptance,
+              (i.status <> 'CANCELLED'
+                AND (i.status = 'UNDER_REVIEW' OR COALESCE(latest_report.status, '') = 'SUBMITTED')) AS is_report_submitted,
+              (i.status <> 'CANCELLED'
+                AND i.status <> 'COMPLETED'
+                AND COALESCE(latest_report.status, '') = 'RETURNED') AS is_report_returned,
+              (i.status <> 'CANCELLED'
+                AND (i.status = 'COMPLETED' OR COALESCE(latest_report.status, '') = 'PUBLISHED')) AS is_published_or_completed
           ) flags
           CROSS JOIN LATERAL (
             SELECT
@@ -169,18 +187,107 @@ public interface InspectionRepository
                   OR (i.planned_end_at IS NOT NULL AND i.planned_end_at < :now))
                 AND NOT flags.latest_aborted) AS is_overdue,
               (i.status IN ('SCHEDULED', 'FIELD_COMPLETED')
-                AND flags.latest_aborted) AS is_session_aborted
+                AND flags.latest_aborted) AS is_session_aborted,
+              (i.status <> 'CANCELLED'
+                AND (COALESCE(latest_report.status, '') = 'APPROVED'
+                  OR (flags.is_published_or_completed
+                    AND UPPER(COALESCE(sp.payment_status, '')) = 'PAID'
+                    AND ip.occurrence_id IS NOT NULL
+                    AND UPPER(COALESCE(ip.payout_status, '')) NOT IN ('PAID', 'SETTLED')))) AS is_payout_due,
+              (i.status <> 'CANCELLED'
+                AND flags.is_published_or_completed
+                AND sp.occurrence_id IS NOT NULL
+                AND UPPER(COALESCE(sp.payment_status, '')) <> 'PAID') AS is_customer_settlement_open,
+              (i.status <> 'CANCELLED'
+                AND COALESCE(latest_report.status, '') = 'PUBLISHED'
+                AND (
+                  (si.report_accepted_at IS NULL
+                    AND (sp.occurrence_id IS NULL OR UPPER(COALESCE(sp.payment_status, '')) <> 'PAID'))
+                  OR UPPER(COALESCE(sp.payment_status, '')) = 'PAYMENT_DUE'
+                )) AS is_customer_action_due
           ) urgency
           CROSS JOIN LATERAL (
-            SELECT CASE
-              WHEN urgency.is_overdue OR flags.is_declined OR urgency.is_session_aborted THEN 1
-              WHEN i.status = 'IN_PROGRESS' THEN 2
-              WHEN i.status = 'SCHEDULED' THEN 3
-              WHEN i.status IN ('FIELD_COMPLETED', 'UNDER_REVIEW') THEN 4
-              WHEN i.status = 'COMPLETED' THEN 5
-              WHEN i.status = 'CANCELLED' THEN 6
-              ELSE 7
-            END AS priority_tier
+            SELECT
+              CASE
+                WHEN CAST(:priorityRole AS varchar) = 'MANAGER' THEN
+                  CASE
+                    WHEN i.status = 'CANCELLED' THEN 9
+                    WHEN urgency.is_overdue OR flags.is_declined OR urgency.is_session_aborted THEN 1
+                    WHEN flags.is_report_submitted THEN 2
+                    WHEN i.status = 'IN_PROGRESS' THEN 3
+                    WHEN urgency.is_payout_due THEN 4
+                    WHEN i.status = 'SCHEDULED' THEN 5
+                    WHEN urgency.is_customer_settlement_open THEN 6
+                    WHEN i.status = 'FIELD_COMPLETED' THEN 7
+                    WHEN i.status = 'COMPLETED' THEN 8
+                    ELSE 9
+                  END
+                WHEN CAST(:priorityRole AS varchar) = 'INSPECTOR' THEN
+                  CASE
+                    WHEN i.status = 'CANCELLED' THEN 10
+                    WHEN urgency.is_overdue OR urgency.is_session_aborted OR flags.is_pending_acceptance THEN 1
+                    WHEN i.status = 'IN_PROGRESS' THEN 2
+                    WHEN flags.is_report_returned THEN 3
+                    WHEN i.status = 'FIELD_COMPLETED' AND NOT flags.is_declined AND NOT flags.is_report_submitted THEN 4
+                    WHEN i.status = 'SCHEDULED' AND NOT flags.is_declined THEN 5
+                    WHEN flags.is_report_submitted THEN 6
+                    WHEN urgency.is_payout_due OR urgency.is_customer_settlement_open THEN 7
+                    WHEN flags.is_declined THEN 8
+                    WHEN i.status = 'COMPLETED' THEN 9
+                    ELSE 10
+                  END
+                WHEN CAST(:priorityRole AS varchar) = 'CUSTOMER' THEN
+                  CASE
+                    WHEN i.status = 'CANCELLED' THEN 8
+                    WHEN urgency.is_customer_action_due THEN 1
+                    WHEN urgency.is_overdue OR flags.is_declined OR urgency.is_session_aborted THEN 2
+                    WHEN i.status = 'IN_PROGRESS' THEN 3
+                    WHEN flags.is_report_submitted THEN 4
+                    WHEN i.status = 'FIELD_COMPLETED' THEN 5
+                    WHEN i.status = 'SCHEDULED' THEN 6
+                    WHEN i.status = 'COMPLETED' THEN 7
+                    ELSE 8
+                  END
+                ELSE
+                  CASE
+                    WHEN i.status = 'CANCELLED' THEN 7
+                    WHEN urgency.is_overdue OR flags.is_declined OR urgency.is_session_aborted THEN 1
+                    WHEN flags.is_report_submitted THEN 2
+                    WHEN i.status = 'IN_PROGRESS' THEN 3
+                    WHEN i.status = 'SCHEDULED' THEN 4
+                    WHEN i.status = 'FIELD_COMPLETED' THEN 5
+                    WHEN i.status = 'COMPLETED' THEN 6
+                    ELSE 7
+                  END
+              END AS priority_tier,
+              CASE
+                WHEN i.status = 'CANCELLED' THEN 'UPDATED_DESC'
+                WHEN CAST(:priorityRole AS varchar) = 'MANAGER' AND (
+                  urgency.is_overdue OR flags.is_declined OR urgency.is_session_aborted
+                  OR (NOT flags.is_report_submitted AND i.status IN ('IN_PROGRESS', 'SCHEDULED'))
+                ) THEN 'START_ASC'
+                WHEN CAST(:priorityRole AS varchar) = 'INSPECTOR' AND (
+                  urgency.is_overdue OR urgency.is_session_aborted OR flags.is_pending_acceptance
+                  OR (NOT flags.is_declined AND NOT flags.is_report_returned AND NOT flags.is_report_submitted
+                    AND i.status IN ('IN_PROGRESS', 'SCHEDULED'))
+                ) THEN 'START_ASC'
+                WHEN CAST(:priorityRole AS varchar) = 'CUSTOMER' AND (
+                  NOT urgency.is_customer_action_due AND (
+                    urgency.is_overdue OR flags.is_declined OR urgency.is_session_aborted
+                    OR (NOT flags.is_report_submitted AND i.status IN ('IN_PROGRESS', 'SCHEDULED'))
+                  )
+                ) THEN 'START_ASC'
+                WHEN CAST(:priorityRole AS varchar) NOT IN ('MANAGER', 'INSPECTOR', 'CUSTOMER') AND (
+                  urgency.is_overdue OR flags.is_declined OR urgency.is_session_aborted
+                  OR (NOT flags.is_report_submitted AND i.status IN ('IN_PROGRESS', 'SCHEDULED'))
+                ) THEN 'START_ASC'
+                WHEN i.status = 'COMPLETED'
+                  AND NOT urgency.is_payout_due
+                  AND NOT urgency.is_customer_settlement_open
+                  AND NOT (CAST(:priorityRole AS varchar) = 'CUSTOMER' AND urgency.is_customer_action_due)
+                THEN 'START_DESC'
+                ELSE 'UPDATED_DESC'
+              END AS sort_group
           ) tier
           WHERE (CAST(:ownerCustomerId AS uuid) IS NULL OR i.owner_customer_id = CAST(:ownerCustomerId AS uuid))
             AND (CAST(:inspectorId AS uuid) IS NULL OR i.inspector_id = CAST(:inspectorId AS uuid))
@@ -201,17 +308,31 @@ public interface InspectionRepository
                 )
               ))
               OR (CAST(:statusFilter AS varchar) = 'REASSIGNMENT_REQUIRED' AND flags.is_declined)
-              OR (CAST(:statusFilter AS varchar) = 'PENDING_ACCEPTANCE'
-                AND i.status IN ('SCHEDULED', 'FIELD_COMPLETED')
-                AND i.assignment_status = 'PENDING_ACCEPTANCE')
+              OR (CAST(:statusFilter AS varchar) = 'PENDING_ACCEPTANCE' AND flags.is_pending_acceptance)
               OR (CAST(:statusFilter AS varchar) = 'SESSION_ABORTED' AND urgency.is_session_aborted)
               OR (CAST(:statusFilter AS varchar) = 'OVERDUE' AND urgency.is_overdue)
+              OR (CAST(:statusFilter AS varchar) = 'NEEDS_ACTION' AND (
+                (CAST(:priorityRole AS varchar) = 'MANAGER' AND (
+                  urgency.is_overdue OR flags.is_declined OR urgency.is_session_aborted
+                  OR flags.is_report_submitted OR urgency.is_payout_due
+                ))
+                OR (CAST(:priorityRole AS varchar) = 'INSPECTOR' AND (
+                  urgency.is_overdue OR urgency.is_session_aborted OR flags.is_pending_acceptance
+                  OR flags.is_report_returned
+                  OR (i.status = 'FIELD_COMPLETED' AND NOT flags.is_declined AND NOT flags.is_report_submitted)
+                ))
+                OR (CAST(:priorityRole AS varchar) = 'CUSTOMER' AND urgency.is_customer_action_due)
+                OR (CAST(:priorityRole AS varchar) NOT IN ('MANAGER', 'INSPECTOR', 'CUSTOMER') AND (
+                  urgency.is_overdue OR flags.is_declined OR urgency.is_session_aborted
+                  OR flags.is_report_submitted
+                ))
+              ))
             )
           ORDER BY
             CASE WHEN CAST(:sortOrder AS varchar) = 'PRIORITY' THEN tier.priority_tier END ASC,
-            CASE WHEN CAST(:sortOrder AS varchar) = 'PRIORITY' AND tier.priority_tier IN (1, 2, 3) THEN i.planned_start_at END ASC NULLS LAST,
-            CASE WHEN CAST(:sortOrder AS varchar) = 'PRIORITY' AND tier.priority_tier IN (4, 6) THEN i.updated_at END DESC NULLS LAST,
-            CASE WHEN CAST(:sortOrder AS varchar) = 'PRIORITY' AND tier.priority_tier = 5 THEN i.planned_start_at END DESC NULLS LAST,
+            CASE WHEN CAST(:sortOrder AS varchar) = 'PRIORITY' AND tier.sort_group = 'START_ASC' THEN i.planned_start_at END ASC NULLS LAST,
+            CASE WHEN CAST(:sortOrder AS varchar) = 'PRIORITY' AND tier.sort_group = 'START_DESC' THEN i.planned_start_at END DESC NULLS LAST,
+            CASE WHEN CAST(:sortOrder AS varchar) = 'PRIORITY' AND tier.sort_group = 'UPDATED_DESC' THEN i.updated_at END DESC NULLS LAST,
             CASE WHEN CAST(:sortOrder AS varchar) = 'SCHEDULE_ASC' THEN i.planned_start_at END ASC NULLS LAST,
             CASE WHEN CAST(:sortOrder AS varchar) = 'SCHEDULE_DESC' THEN i.planned_start_at END DESC NULLS LAST,
             CASE WHEN CAST(:sortOrder AS varchar) = 'AMOUNT_DESC' THEN si.total_price END DESC NULLS LAST,
@@ -222,6 +343,17 @@ public interface InspectionRepository
           """
           SELECT COUNT(*)
           FROM inspections i
+          LEFT JOIN service_request_occurrences sro ON sro.inspection_id = i.id
+          LEFT JOIN service_invoices si ON si.occurrence_id = sro.id
+          LEFT JOIN service_payments sp ON sp.occurrence_id = sro.id
+          LEFT JOIN inspector_payouts ip ON ip.occurrence_id = sro.id
+          LEFT JOIN LATERAL (
+            SELECT r.status
+            FROM inspection_reports r
+            WHERE r.inspection_id = i.id
+            ORDER BY r.version_no DESC
+            LIMIT 1
+          ) latest_report ON TRUE
           CROSS JOIN LATERAL (
             SELECT
               EXISTS (
@@ -236,7 +368,16 @@ public interface InspectionRepository
                   )
               ) AS latest_aborted,
               (i.status IN ('SCHEDULED', 'FIELD_COMPLETED')
-                AND i.assignment_status = 'DECLINED') AS is_declined
+                AND i.assignment_status = 'DECLINED') AS is_declined,
+              (i.status IN ('SCHEDULED', 'FIELD_COMPLETED')
+                AND i.assignment_status = 'PENDING_ACCEPTANCE') AS is_pending_acceptance,
+              (i.status <> 'CANCELLED'
+                AND (i.status = 'UNDER_REVIEW' OR COALESCE(latest_report.status, '') = 'SUBMITTED')) AS is_report_submitted,
+              (i.status <> 'CANCELLED'
+                AND i.status <> 'COMPLETED'
+                AND COALESCE(latest_report.status, '') = 'RETURNED') AS is_report_returned,
+              (i.status <> 'CANCELLED'
+                AND (i.status = 'COMPLETED' OR COALESCE(latest_report.status, '') = 'PUBLISHED')) AS is_published_or_completed
           ) flags
           CROSS JOIN LATERAL (
             SELECT
@@ -246,7 +387,20 @@ public interface InspectionRepository
                   OR (i.planned_end_at IS NOT NULL AND i.planned_end_at < :now))
                 AND NOT flags.latest_aborted) AS is_overdue,
               (i.status IN ('SCHEDULED', 'FIELD_COMPLETED')
-                AND flags.latest_aborted) AS is_session_aborted
+                AND flags.latest_aborted) AS is_session_aborted,
+              (i.status <> 'CANCELLED'
+                AND (COALESCE(latest_report.status, '') = 'APPROVED'
+                  OR (flags.is_published_or_completed
+                    AND UPPER(COALESCE(sp.payment_status, '')) = 'PAID'
+                    AND ip.occurrence_id IS NOT NULL
+                    AND UPPER(COALESCE(ip.payout_status, '')) NOT IN ('PAID', 'SETTLED')))) AS is_payout_due,
+              (i.status <> 'CANCELLED'
+                AND COALESCE(latest_report.status, '') = 'PUBLISHED'
+                AND (
+                  (si.report_accepted_at IS NULL
+                    AND (sp.occurrence_id IS NULL OR UPPER(COALESCE(sp.payment_status, '')) <> 'PAID'))
+                  OR UPPER(COALESCE(sp.payment_status, '')) = 'PAYMENT_DUE'
+                )) AS is_customer_action_due
           ) urgency
           WHERE (CAST(:ownerCustomerId AS uuid) IS NULL OR i.owner_customer_id = CAST(:ownerCustomerId AS uuid))
             AND (CAST(:inspectorId AS uuid) IS NULL OR i.inspector_id = CAST(:inspectorId AS uuid))
@@ -267,11 +421,25 @@ public interface InspectionRepository
                 )
               ))
               OR (CAST(:statusFilter AS varchar) = 'REASSIGNMENT_REQUIRED' AND flags.is_declined)
-              OR (CAST(:statusFilter AS varchar) = 'PENDING_ACCEPTANCE'
-                AND i.status IN ('SCHEDULED', 'FIELD_COMPLETED')
-                AND i.assignment_status = 'PENDING_ACCEPTANCE')
+              OR (CAST(:statusFilter AS varchar) = 'PENDING_ACCEPTANCE' AND flags.is_pending_acceptance)
               OR (CAST(:statusFilter AS varchar) = 'SESSION_ABORTED' AND urgency.is_session_aborted)
               OR (CAST(:statusFilter AS varchar) = 'OVERDUE' AND urgency.is_overdue)
+              OR (CAST(:statusFilter AS varchar) = 'NEEDS_ACTION' AND (
+                (CAST(:priorityRole AS varchar) = 'MANAGER' AND (
+                  urgency.is_overdue OR flags.is_declined OR urgency.is_session_aborted
+                  OR flags.is_report_submitted OR urgency.is_payout_due
+                ))
+                OR (CAST(:priorityRole AS varchar) = 'INSPECTOR' AND (
+                  urgency.is_overdue OR urgency.is_session_aborted OR flags.is_pending_acceptance
+                  OR flags.is_report_returned
+                  OR (i.status = 'FIELD_COMPLETED' AND NOT flags.is_declined AND NOT flags.is_report_submitted)
+                ))
+                OR (CAST(:priorityRole AS varchar) = 'CUSTOMER' AND urgency.is_customer_action_due)
+                OR (CAST(:priorityRole AS varchar) NOT IN ('MANAGER', 'INSPECTOR', 'CUSTOMER') AND (
+                  urgency.is_overdue OR flags.is_declined OR urgency.is_session_aborted
+                  OR flags.is_report_submitted
+                ))
+              ))
             )
           """,
       nativeQuery = true)
@@ -281,6 +449,7 @@ public interface InspectionRepository
       @Param("withReport") boolean withReport,
       @Param("statusFilter") String statusFilter,
       @Param("sortOrder") String sortOrder,
+      @Param("priorityRole") String priorityRole,
       @Param("now") java.time.Instant now,
       Pageable pageable);
 

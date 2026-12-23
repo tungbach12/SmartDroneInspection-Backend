@@ -128,6 +128,7 @@ public class InspectionListService {
             false,
             filter.name(),
             sort.name(),
+            scope.priorityRole(),
             DemoClock.now(),
             pageRequest(page, pageSize));
     logCrossTenantRead(scope, actorId, result, "inspection");
@@ -155,6 +156,7 @@ public class InspectionListService {
             true,
             StatusFilter.ALL.name(),
             sort.name(),
+            scope.priorityRole(),
             DemoClock.now(),
             pageRequest(page, pageSize));
     logCrossTenantRead(scope, actorId, result, "report");
@@ -416,8 +418,11 @@ public class InspectionListService {
                         "ACCOUNT_INACTIVE",
                         "Authentication is required."));
 
-    if (actor.hasRole(Roles.ADMIN) || actor.hasRole(Roles.MANAGER)) {
-      return new Scope.PlatformAdmin();
+    if (actor.hasRole(Roles.MANAGER)) {
+      return new Scope.PlatformAdmin(Roles.MANAGER);
+    }
+    if (actor.hasRole(Roles.ADMIN)) {
+      return new Scope.PlatformAdmin(Roles.ADMIN);
     }
     UUID ownerCustomerId = actor.ownerCustomerId();
     if (actor.hasRole("CUSTOMER")) {
@@ -478,6 +483,7 @@ public class InspectionListService {
 
   private enum StatusFilter {
     ALL,
+    NEEDS_ACTION,
     OVERDUE,
     REASSIGNMENT_REQUIRED,
     PENDING_ACCEPTANCE,
@@ -510,7 +516,9 @@ public class InspectionListService {
 
     UUID inspectorIdFilter();
 
-    record PlatformAdmin() implements Scope {
+    String priorityRole();
+
+    record PlatformAdmin(String priorityRole) implements Scope {
       @Override
       public UUID ownerCustomerIdFilter() {
         return null;
@@ -532,6 +540,11 @@ public class InspectionListService {
       public UUID inspectorIdFilter() {
         return null;
       }
+
+      @Override
+      public String priorityRole() {
+        return "CUSTOMER";
+      }
     }
 
     record Inspector(UUID inspectorId) implements Scope {
@@ -543,6 +556,11 @@ public class InspectionListService {
       @Override
       public UUID inspectorIdFilter() {
         return inspectorId;
+      }
+
+      @Override
+      public String priorityRole() {
+        return "INSPECTOR";
       }
     }
   }

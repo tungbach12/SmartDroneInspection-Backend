@@ -470,29 +470,61 @@ class InspectionListApiIntegrationTest {
             now);
 
     // Attach invoice prices to verify AMOUNT_DESC across pages (NULL prices last)
-    attachInvoicePrice(
+    // completedOlder has a PUBLISHED unaccepted report + PENDING payment -> CUSTOMER action due
+    InspectionReport publishedUnaccepted = createReport(completedOlder.getId(), isolatedInspector);
+    jdbcTemplate.update(
+        "UPDATE inspection_reports SET status = 'PUBLISHED', published_at = CURRENT_TIMESTAMP WHERE id = ?",
+        publishedUnaccepted.getId());
+    attachCommercialState(
         isolatedCustomer,
         isolatedAsset,
         isolatedInspector,
         droneId,
         completedOlder.getId(),
-        9_000_000);
-    attachInvoicePrice(
+        9_000_000,
+        "PENDING",
+        "PENDING",
+        false);
+    attachCommercialState(
         isolatedCustomer,
         isolatedAsset,
         isolatedInspector,
         droneId,
         scheduledLater.getId(),
-        15_000_000);
-    attachInvoicePrice(
+        15_000_000,
+        "PENDING",
+        "PENDING",
+        false);
+    attachCommercialState(
         isolatedCustomer,
         isolatedAsset,
         isolatedInspector,
         droneId,
         cancelledRow.getId(),
-        12_000_000);
+        12_000_000,
+        "PENDING",
+        "PENDING",
+        false);
 
-    // Default (omitted sort) == PRIORITY
+    // completedNewer is fully accepted & PAID + payout PAID -> Settled
+    InspectionReport publishedSettled = createReport(completedNewer.getId(), isolatedInspector);
+    jdbcTemplate.update(
+        "UPDATE inspection_reports SET status = 'PUBLISHED', published_at = CURRENT_TIMESTAMP WHERE id = ?",
+        publishedSettled.getId());
+    attachCommercialState(
+        isolatedCustomer,
+        isolatedAsset,
+        isolatedInspector,
+        droneId,
+        completedNewer.getId(),
+        7_000_000,
+        "PAID",
+        "PAID",
+        true);
+
+    // CUSTOMER Option B PRIORITY order:
+    // 1. Report ready / Payment due -> 2. Urgent -> 3. IN_PROGRESS -> 4. UNDER_REVIEW
+    // 5. FIELD_COMPLETED -> 6. SCHEDULED -> 7. Settled -> 8. CANCELLED
     var defaultResult =
         mockMvc
             .perform(
@@ -506,18 +538,88 @@ class InspectionListApiIntegrationTest {
             defaultResult.getResponse().getContentAsString(), "$.data.items[*].id");
     assertThat(priorityIds)
         .containsExactly(
+            completedOlder.getId().toString(),
             declinedEarly.getId().toString(),
             fieldAborted.getId().toString(),
             overdueLate.getId().toString(),
             inProgressEarly.getId().toString(),
             inProgressLate.getId().toString(),
-            scheduledPending.getId().toString(),
-            scheduledLater.getId().toString(),
             underReviewNewer.getId().toString(),
             fieldCompletedOlder.getId().toString(),
+            scheduledPending.getId().toString(),
+            scheduledLater.getId().toString(),
             completedNewer.getId().toString(),
-            completedOlder.getId().toString(),
             cancelledRow.getId().toString());
+
+    // CUSTOMER NEEDS_ACTION isolates only the unaccepted published report
+    var customerNeedsAction =
+        mockMvc
+            .perform(
+                get("/api/v1/inspections")
+                    .param("status", "NEEDS_ACTION")
+                    .with(principal(isolatedCustomer, "CUSTOMER")))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.totalCount").value(1))
+            .andReturn();
+    java.util.List<String> customerActionIds =
+        com.jayway.jsonpath.JsonPath.read(
+            customerNeedsAction.getResponse().getContentAsString(), "$.data.items[*].id");
+    assertThat(customerActionIds).containsExactly(completedOlder.getId().toString());
+
+    // INSPECTOR Option B PRIORITY order:
+    // 1. Urgent / PENDING_ACCEPTANCE -> 2. IN_PROGRESS -> 3. RETURNED -> 4. FIELD_COMPLETED
+    // 5. SCHEDULED -> 6. UNDER_REVIEW -> 7. Unsettled published -> 8. DECLINED -> 9. Settled -> 10.
+    // CANCELLED
+    InspectionReport returnedReport = createReport(fieldCompletedOlder.getId(), isolatedInspector);
+    jdbcTemplate.update(
+        "UPDATE inspection_reports SET status = 'RETURNED', return_reason = 'Clarify image' WHERE id = ?",
+        returnedReport.getId());
+    var inspectorResult =
+        mockMvc
+            .perform(
+                get("/api/v1/inspections")
+                    .param("pageSize", "20")
+                    .with(principal(isolatedInspector, "INSPECTOR")))
+            .andExpect(status().isOk())
+            .andReturn();
+    java.util.List<String> inspectorIds =
+        com.jayway.jsonpath.JsonPath.read(
+            inspectorResult.getResponse().getContentAsString(), "$.data.items[*].id");
+    assertThat(inspectorIds)
+        .containsExactly(
+            fieldAborted.getId().toString(),
+            overdueLate.getId().toString(),
+            scheduledPending.getId().toString(),
+            inProgressEarly.getId().toString(),
+            inProgressLate.getId().toString(),
+            fieldCompletedOlder.getId().toString(),
+            scheduledLater.getId().toString(),
+            underReviewNewer.getId().toString(),
+            completedOlder.getId().toString(),
+            declinedEarly.getId().toString(),
+            completedNewer.getId().toString(),
+            cancelledRow.getId().toString());
+
+    // INSPECTOR NEEDS_ACTION returns urgent/pending + returned (excludes IN_PROGRESS, SCHEDULED,
+    // UNDER_REVIEW, DECLINED)
+    var inspectorNeedsAction =
+        mockMvc
+            .perform(
+                get("/api/v1/inspections")
+                    .param("status", "NEEDS_ACTION")
+                    .with(principal(isolatedInspector, "INSPECTOR")))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.totalCount").value(4))
+            .andReturn();
+    java.util.List<String> inspectorActionIds =
+        com.jayway.jsonpath.JsonPath.read(
+            inspectorNeedsAction.getResponse().getContentAsString(), "$.data.items[*].id");
+    assertThat(inspectorActionIds)
+        .containsExactly(
+            fieldAborted.getId().toString(),
+            overdueLate.getId().toString(),
+            scheduledPending.getId().toString(),
+            fieldCompletedOlder.getId().toString());
 
     // SCHEDULE_DESC across page boundary
     mockMvc
@@ -553,8 +655,6 @@ class InspectionListApiIntegrationTest {
         .andExpect(jsonPath("$.data.items[0].id").value(completedOlder.getId().toString()));
 
     // with-reports endpoint honors sort parameter
-    createReport(completedOlder.getId(), isolatedInspector);
-    createReport(completedNewer.getId(), isolatedInspector);
     mockMvc
         .perform(
             get("/api/v1/inspections/with-reports")
@@ -572,6 +672,87 @@ class InspectionListApiIntegrationTest {
                 .with(principal(isolatedCustomer, "CUSTOMER")))
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.code").value("INVALID_SORT_ORDER"));
+
+    // MANAGER Option B PRIORITY order + NEEDS_ACTION (isolated via payoutEligible fixture)
+    UUID managerId = createPlatformManager();
+    Inspection payoutEligible =
+        saveInspectionWithTimes(
+            isolatedCustomer,
+            isolatedAsset,
+            isolatedInspector,
+            InspectionStatus.COMPLETED,
+            now.minus(8, ChronoUnit.DAYS),
+            now.minus(8, ChronoUnit.DAYS).plus(2, ChronoUnit.HOURS),
+            now.minus(2, ChronoUnit.MINUTES));
+    InspectionReport payoutReport = createReport(payoutEligible.getId(), isolatedInspector);
+    jdbcTemplate.update(
+        "UPDATE inspection_reports SET status = 'PUBLISHED', published_at = CURRENT_TIMESTAMP WHERE id = ?",
+        payoutReport.getId());
+    attachCommercialState(
+        isolatedCustomer,
+        isolatedAsset,
+        isolatedInspector,
+        droneId,
+        payoutEligible.getId(),
+        11_000_000,
+        "PAID",
+        "ELIGIBLE",
+        true);
+
+    var managerResult =
+        mockMvc
+            .perform(
+                get("/api/v1/inspections")
+                    .param("pageSize", "100")
+                    .with(principal(managerId, "MANAGER")))
+            .andExpect(status().isOk())
+            .andReturn();
+    java.util.List<String> managerIds =
+        com.jayway.jsonpath.JsonPath.read(
+            managerResult.getResponse().getContentAsString(), "$.data.items[*].id");
+    assertThat(managerIds.indexOf(declinedEarly.getId().toString()))
+        .isLessThan(managerIds.indexOf(underReviewNewer.getId().toString()));
+    assertThat(managerIds.indexOf(underReviewNewer.getId().toString()))
+        .isLessThan(managerIds.indexOf(inProgressEarly.getId().toString()));
+    assertThat(managerIds.indexOf(inProgressLate.getId().toString()))
+        .isLessThan(managerIds.indexOf(payoutEligible.getId().toString()));
+    assertThat(managerIds.indexOf(payoutEligible.getId().toString()))
+        .isLessThan(managerIds.indexOf(scheduledPending.getId().toString()));
+    assertThat(managerIds.indexOf(scheduledLater.getId().toString()))
+        .isLessThan(managerIds.indexOf(completedOlder.getId().toString()));
+    assertThat(managerIds.indexOf(completedOlder.getId().toString()))
+        .isLessThan(managerIds.indexOf(fieldCompletedOlder.getId().toString()));
+    assertThat(managerIds.indexOf(fieldCompletedOlder.getId().toString()))
+        .isLessThan(managerIds.indexOf(completedNewer.getId().toString()));
+    assertThat(managerIds.indexOf(completedNewer.getId().toString()))
+        .isLessThan(managerIds.indexOf(cancelledRow.getId().toString()));
+
+    var managerNeedsAction =
+        mockMvc
+            .perform(
+                get("/api/v1/inspections")
+                    .param("status", "NEEDS_ACTION")
+                    .param("pageSize", "100")
+                    .with(principal(managerId, "MANAGER")))
+            .andExpect(status().isOk())
+            .andReturn();
+    java.util.List<String> managerActionIds =
+        com.jayway.jsonpath.JsonPath.read(
+            managerNeedsAction.getResponse().getContentAsString(), "$.data.items[*].id");
+    assertThat(managerActionIds)
+        .contains(
+            declinedEarly.getId().toString(),
+            fieldAborted.getId().toString(),
+            overdueLate.getId().toString(),
+            underReviewNewer.getId().toString(),
+            payoutEligible.getId().toString())
+        .doesNotContain(
+            inProgressEarly.getId().toString(),
+            scheduledLater.getId().toString(),
+            completedOlder.getId().toString(),
+            fieldCompletedOlder.getId().toString(),
+            completedNewer.getId().toString(),
+            cancelledRow.getId().toString());
   }
 
   private UUID createIsolatedCustomer() {
@@ -624,13 +805,16 @@ class InspectionListApiIntegrationTest {
         inspectionId);
   }
 
-  private void attachInvoicePrice(
+  private void attachCommercialState(
       UUID customerId,
       UUID assetId,
       UUID inspectorId,
       UUID droneId,
       UUID inspectionId,
-      long totalPrice) {
+      long totalPrice,
+      String paymentStatus,
+      String payoutStatus,
+      boolean reportAccepted) {
     UUID requestId = UUID.randomUUID();
     UUID occurrenceId = UUID.randomUUID();
     jdbcTemplate.update(
@@ -662,20 +846,35 @@ class InspectionListApiIntegrationTest {
         inspectionId);
     jdbcTemplate.update(
         """
-        INSERT INTO service_invoices (occurrence_id, total_price, created_at, updated_at, row_version)
-        VALUES (?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0)
+        INSERT INTO service_invoices (
+          occurrence_id, total_price, report_accepted_at, created_at, updated_at, row_version
+        )
+        VALUES (?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0)
         """,
         occurrenceId,
-        totalPrice);
+        totalPrice,
+        reportAccepted ? java.sql.Timestamp.from(Instant.now()) : null);
     jdbcTemplate.update(
         """
         INSERT INTO service_payments (
           occurrence_id, payment_status, refunded_amount, refund_status,
           created_at, updated_at, row_version
         )
-        VALUES (?, 'PENDING', 0, 'NONE', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0)
+        VALUES (?, ?, 0, 'NONE', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0)
         """,
-        occurrenceId);
+        occurrenceId,
+        paymentStatus);
+    jdbcTemplate.update(
+        """
+        INSERT INTO inspector_payouts (
+          occurrence_id, inspector_id, payout_status, payout_held_for_refund,
+          created_at, updated_at, row_version
+        )
+        VALUES (?, ?, ?, FALSE, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0)
+        """,
+        occurrenceId,
+        inspectorId,
+        payoutStatus);
   }
 
   /**
