@@ -1058,6 +1058,23 @@ class ContractWorkflowServiceTest {
   }
 
   @Test
+  void onlyAdminsCanReadThePlatformInvoiceList() {
+    assertThatThrownBy(() -> service.adminInvoices(customerId))
+        .isInstanceOf(BusinessException.class);
+    assertThatThrownBy(() -> service.adminInvoices(managerId))
+        .isInstanceOf(BusinessException.class);
+    verifyNoInteractions(occurrences);
+
+    UUID adminId = UUID.randomUUID();
+    when(users.findActiveUser(adminId))
+        .thenReturn(
+            Optional.of(
+                new UserAccess.ActiveUser(adminId, Set.of(Roles.ADMIN), null, "Platform Admin")));
+    assertThat(service.adminInvoices(adminId)).isEmpty();
+    verify(occurrences).findAdminInvoices();
+  }
+
+  @Test
   void managerFinanceHistoryDetailReturnsManagerBreakdown() {
     UUID occurrenceId = UUID.randomUUID();
     ServiceRequestOccurrence paidOccurrence =

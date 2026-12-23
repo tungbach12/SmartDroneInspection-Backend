@@ -17,6 +17,7 @@ import com.smartdroneinspection.contracts.api.dto.request.ReconcileRefundAllocat
 import com.smartdroneinspection.contracts.api.dto.request.RecordInspectorPayoutAdvanceRequest;
 import com.smartdroneinspection.contracts.api.dto.request.RecordInspectorReceivableRecoveryRequest;
 import com.smartdroneinspection.contracts.api.dto.request.RecordOccurrencePayoutRequest;
+import com.smartdroneinspection.contracts.api.dto.response.AdminInvoiceResponse;
 import com.smartdroneinspection.contracts.api.dto.response.CashLedgerResponse;
 import com.smartdroneinspection.contracts.api.dto.response.CollectionResponse;
 import com.smartdroneinspection.contracts.api.dto.response.ContractDepositHistoryItemResponse;
@@ -3340,6 +3341,12 @@ public class ContractWorkflowService
                   .ifPresent(url -> customerAvatarUrls.put(id, url)));
     }
     return new FinanceSource(allRecords, mappedContent, contractDeposits, customerAvatarUrls);
+  }
+
+  @Transactional(readOnly = true)
+  public List<AdminInvoiceResponse> adminInvoices(UUID actorId) {
+    if (!requireActor(actorId, null).hasRole(Roles.ADMIN)) throw forbidden();
+    return occurrences.findAdminInvoices();
   }
 
   /** Manager or Admin read-only financial breakdown detail for a single occurrence. */

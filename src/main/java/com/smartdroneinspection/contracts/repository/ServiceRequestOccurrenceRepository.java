@@ -1,5 +1,6 @@
 package com.smartdroneinspection.contracts.repository;
 
+import com.smartdroneinspection.contracts.api.dto.response.AdminInvoiceResponse;
 import com.smartdroneinspection.contracts.domain.ServiceRequestOccurrence;
 import jakarta.persistence.LockModeType;
 import java.util.List;
@@ -12,6 +13,17 @@ import org.springframework.data.repository.query.Param;
 
 public interface ServiceRequestOccurrenceRepository
     extends JpaRepository<ServiceRequestOccurrence, UUID> {
+
+  @Query(
+      """
+      select new com.smartdroneinspection.contracts.api.dto.response.AdminInvoiceResponse(
+        o.requestId, o.id, o.occurrenceIndex, o.inspectionId, o.status, i.totalPrice,
+        o.depositAllocatedAmount, i.reportAcceptedAt, p.paymentStatus, p.paymentMethod,
+        p.paymentConfirmedAt, p.refundedAmount)
+      from ServiceRequestOccurrence o join o.invoice i left join o.payment p
+      order by o.requestId, o.occurrenceIndex
+      """)
+  List<AdminInvoiceResponse> findAdminInvoices();
 
   List<ServiceRequestOccurrence> findByRequestIdOrderByOccurrenceIndexAsc(UUID requestId);
 

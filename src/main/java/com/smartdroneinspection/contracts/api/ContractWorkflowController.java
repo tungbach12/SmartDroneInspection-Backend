@@ -16,6 +16,7 @@ import com.smartdroneinspection.contracts.api.dto.request.RecordInspectorPayoutA
 import com.smartdroneinspection.contracts.api.dto.request.RecordInspectorReceivableRecoveryRequest;
 import com.smartdroneinspection.contracts.api.dto.request.RecordOccurrencePayoutRequest;
 import com.smartdroneinspection.contracts.api.dto.request.UpdateServiceRequestInspectionItemsRequest;
+import com.smartdroneinspection.contracts.api.dto.response.AdminInvoiceResponse;
 import com.smartdroneinspection.contracts.api.dto.response.CollectionResponse;
 import com.smartdroneinspection.contracts.api.dto.response.ContractDepositPolicyResponse;
 import com.smartdroneinspection.contracts.api.dto.response.FinanceHistoryPageResponse;
@@ -611,6 +612,11 @@ public class ContractWorkflowController {
 
   private static boolean isBlank(String value) {
     return value == null || value.isBlank();
+  }
+
+  @GetMapping("/finance-history/admin/invoices")
+  public ApiResponse<List<AdminInvoiceResponse>> adminInvoices(@AuthenticationPrincipal Jwt jwt) {
+    return ApiResponse.success(workflow.adminInvoices(actorId(jwt)));
   }
 
   @GetMapping("/finance-history/manager/{occurrenceId}")
