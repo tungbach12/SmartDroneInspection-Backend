@@ -371,7 +371,10 @@ public class ServiceRequestOccurrence {
     if (payout.getPayoutStatus() == OccurrencePayoutStatus.PAID) {
       if (hasPostPayoutPlan
           && (normalizedInspectorReduction.compareTo(intendedReceivable) != 0
-              || normalizedAllocationAbsorbed.compareTo(intendedAbsorbed) != 0)) {
+              || normalizedAllocationAbsorbed
+                      .add(normalizedAllocationCommission)
+                      .compareTo(intendedAbsorbed)
+                  != 0)) {
         throw new IllegalArgumentException(
             "Completed allocation differs from the initiated receivable/platform plan");
       }
@@ -635,6 +638,10 @@ public class ServiceRequestOccurrence {
       sum = sum.add(amount);
     }
     return sum;
+  }
+
+  public void holdForReview() {
+    payout.holdForReview();
   }
 
   public boolean isPayoutHeldForRefund() {

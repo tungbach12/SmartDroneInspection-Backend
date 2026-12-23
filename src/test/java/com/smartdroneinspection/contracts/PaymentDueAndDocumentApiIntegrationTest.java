@@ -67,6 +67,7 @@ import tools.jackson.databind.ObjectMapper;
 @SpringBootTest(
     properties = {
       "app.payment.mock-enabled=true",
+      "app.refunds.enabled=true",
       "app.payment.sepay.enabled=true",
       "app.payment.sepay.api-key=test-sepay-api-key",
       "app.payment.sepay.account-number=07723264801",
@@ -106,6 +107,13 @@ class PaymentDueAndDocumentApiIntegrationTest {
 
     jdbcTemplate.execute("DELETE FROM notifications");
     jdbcTemplate.execute("DELETE FROM inspection_finance_settings");
+    jdbcTemplate.execute("DELETE FROM inspector_receivable_recoveries");
+    jdbcTemplate.execute("DELETE FROM inspector_receivables");
+    jdbcTemplate.execute("DELETE FROM refund_documents");
+    jdbcTemplate.execute("DELETE FROM refund_allocations");
+    jdbcTemplate.execute("DELETE FROM deposit_refunds");
+    jdbcTemplate.execute("DELETE FROM refund_requests");
+    jdbcTemplate.execute("DELETE FROM service_refunds");
     jdbcTemplate.execute("DELETE FROM service_request_occurrences");
     jdbcTemplate.execute("DELETE FROM service_requests");
     jdbcTemplate.execute("DELETE FROM service_request_quotes");
@@ -582,6 +590,113 @@ class PaymentDueAndDocumentApiIntegrationTest {
             "Payment receipt", "Total paid", "8.000.000 VND", "2.000.000 VND", "6.000.000 VND");
   }
 
+  @Autowired com.smartdroneinspection.contracts.service.RefundReviewService reviews;
+
+  @Test
+  void refundReviewLifecycle() throws Exception {
+    configureFinance();
+    UUID r = createRequestWithAcceptedRevisedQuote(11000000);
+    UUID o = occurrences.findByRequestIdOrderByOccurrenceIndexAsc(r).getFirst().getId();
+    UUID inspection = assignAndSeedPublishedReport(r, o);
+    acceptReport(r, o);
+    confirmSettlement(r, o, 7700000).andExpect(status().isOk());
+    mockMvc
+        .perform(
+            get("/api/v1/customer/billing/summary").with(principal(customerUserId, "CUSTOMER")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.totalPaid").value(11000000));
+    mockMvc
+        .perform(
+            post("/api/v1/contracts/requests/" + r + "/refund-requests")
+                .with(principal(customerUserId, "CUSTOMER"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        Map.of(
+                            "key",
+                            UUID.randomUUID(),
+                            "occurrenceId",
+                            o,
+                            "amount",
+                            1.5,
+                            "category",
+                            "OTHER",
+                            "reason",
+                            "Invalid fractional amount"))))
+        .andExpect(status().isBadRequest());
+    var previous = reviews.summary(customerUserId);
+    assertThat(previous.totalPaid()).isEqualTo(11000000);
+    var input =
+        new com.smartdroneinspection.contracts.service.RefundReviewService.Submit(
+            UUID.randomUUID(), o, 5000000, "QUALITY", "Test", null);
+    var id = reviews.submit(customerUserId, r, input);
+    assertThat(reviews.submit(customerUserId, r, input)).isEqualTo(id);
+    assertThat(reviews.detail(managerUserId, id)).containsEntry("status", "SUBMITTED");
+    reviews.decide(
+        managerUserId,
+        id,
+        new com.smartdroneinspection.contracts.service.RefundReviewService.Decision(
+            "APPROVE", 3000000, 1000000, 100000, "Partial", "Private", null, null, null));
+    assertThat(reviews.detail(customerUserId, id)).doesNotContainKey("internal_note");
+    assertThat(reviews.summary(customerUserId).refunded()).isZero();
+    assertThat(occurrences.findById(o).orElseThrow().isPayoutHeldForRefund()).isTrue();
+    var receipt =
+        new com.smartdroneinspection.contracts.service.RefundReviewService.FileInput(
+            "receipt.pdf", "application/pdf", "JVBERg==");
+    reviews.decide(
+        managerUserId,
+        id,
+        new com.smartdroneinspection.contracts.service.RefundReviewService.Decision(
+            "COMPLETE", 0, 0, 0, null, null, "MF4-test", Instant.now(), receipt));
+    assertThat(readPaymentDocument(inspection, customerUserId, "CUSTOMER"))
+        .contains("Refunded", "3.000.000 VND", "Net paid", "8.000.000 VND");
+    mockMvc
+        .perform(get("/api/v1/refund-requests/" + id).with(principal(inspectorUserId, "INSPECTOR")))
+        .andExpect(status().isForbidden());
+    mockMvc
+        .perform(get("/api/v1/refund-requests/" + id).with(principal(customerUserId, "CUSTOMER")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.status").value("COMPLETED"))
+        .andExpect(jsonPath("$.data.internal_note").doesNotExist());
+    assertThat(reviews.impacts(inspectorUserId)).hasSize(1);
+    assertThat(reviews.reconciliation(managerUserId)).containsKey("net");
+    assertThat(reviews.summary(customerUserId).net()).isEqualTo(8000000);
+    assertThat(reviews.summary(customerUserId).totalDue()).isEqualTo(previous.totalDue());
+    assertThat(occurrences.findById(o).orElseThrow().isPayoutHeldForRefund()).isFalse();
+    assertThat(reviews.eligibility(customerUserId, r).getLast().available()).isEqualTo(8000000);
+    var second =
+        new com.smartdroneinspection.contracts.service.RefundReviewService.Submit(
+            UUID.randomUUID(), o, 500000, "OTHER", "Again", null);
+    var next = reviews.submit(customerUserId, r, second);
+    org.assertj.core.api.Assertions.assertThatThrownBy(
+            () -> reviews.detail(foreignCustomerUserId, next))
+        .isInstanceOf(com.smartdroneinspection.shared.exception.BusinessException.class);
+    reviews.decide(
+        managerUserId,
+        next,
+        new com.smartdroneinspection.contracts.service.RefundReviewService.Decision(
+            "REJECT", 0, 0, 0, "Rejected", null, null, null, null));
+    assertThat(reviews.eligibility(customerUserId, r).getLast().available()).isEqualTo(8000000);
+    recordPayout(r, o).andExpect(status().isOk());
+    var third =
+        reviews.submit(
+            customerUserId,
+            r,
+            new com.smartdroneinspection.contracts.service.RefundReviewService.Submit(
+                UUID.randomUUID(), o, 500000, "OTHER", "Post payout", null));
+    reviews.decide(
+        managerUserId,
+        third,
+        new com.smartdroneinspection.contracts.service.RefundReviewService.Decision(
+            "APPROVE", 500000, 200000, 50000, null, null, null, null, null));
+    reviews.decide(
+        managerUserId,
+        third,
+        new com.smartdroneinspection.contracts.service.RefundReviewService.Decision(
+            "COMPLETE", 0, 0, 0, null, null, "MF4-post", Instant.now(), receipt));
+    assertThat(reviews.summary(customerUserId).net()).isEqualTo(7500000);
+  }
+
   private ResultActions assertSettlementAmounts(
       UUID inspectionId, UUID userId, String role, String paymentStatus) throws Exception {
     return mockMvc
@@ -759,13 +874,42 @@ class PaymentDueAndDocumentApiIntegrationTest {
             .content(objectMapper.writeValueAsString(Map.of("quoteRowVersion", version))));
   }
 
-  private UUID assignAndSeedPublishedReport(UUID requestId, UUID occurrenceId) throws Exception {
-    Instant start =
-        occurrences.findById(occurrenceId).orElseThrow().getPlannedStartAt() != null
-            ? occurrences.findById(occurrenceId).orElseThrow().getPlannedStartAt()
-            : Instant.now().plus(20, ChronoUnit.DAYS);
-    Instant end = start.plus(2, ChronoUnit.HOURS);
+  @Test
+  void depositReviewLifecycle() throws Exception {
+    configureFinance();
+    UUID r = createRequestWithAcceptedRevisedQuote(11000000);
+    UUID o = occurrences.findByRequestIdOrderByOccurrenceIndexAsc(r).getFirst().getId();
+    var before = reviews.summary(customerUserId);
+    assertThat(before.totalDue()).isEqualTo(3300000);
+    assertThat(before.future()).isEqualTo(7700000);
+    var start = occurrences.findById(o).orElseThrow().getPlannedStartAt();
+    prepareDeposit(r, o, start, start.plus(2, ChronoUnit.HOURS));
+    jdbcTemplate.update(
+        "update service_requests set status='CANCELLED',refund_cancelled_at=now() where id=?", r);
+    assertThat(reviews.summary(customerUserId).totalDue()).isZero();
+    var input =
+        new com.smartdroneinspection.contracts.service.RefundReviewService.Submit(
+            UUID.randomUUID(), null, 1000000, "CANCEL", "Test", null);
+    var id = reviews.submit(customerUserId, r, input);
+    reviews.decide(
+        managerUserId,
+        id,
+        new com.smartdroneinspection.contracts.service.RefundReviewService.Decision(
+            "APPROVE", 1000000, 0, 0, null, null, null, null, null));
+    var receipt =
+        new com.smartdroneinspection.contracts.service.RefundReviewService.FileInput(
+            "receipt.pdf", "application/pdf", "JVBERg==");
+    reviews.decide(
+        managerUserId,
+        id,
+        new com.smartdroneinspection.contracts.service.RefundReviewService.Decision(
+            "COMPLETE", 0, 0, 0, null, null, "MF4-deposit-test", Instant.now(), receipt));
+    assertThat(reviews.summary(customerUserId).net()).isEqualTo(2300000);
+    assertThat(reviews.eligibility(customerUserId, r).getFirst().available()).isEqualTo(2300000);
+  }
 
+  private void prepareDeposit(UUID requestId, UUID occurrenceId, Instant start, Instant end)
+      throws Exception {
     byte[] docxBytes = new byte[] {0x50, 0x4B, 0x03, 0x04, 0x14, 0x00, 0x06, 0x00};
     mockMvc
         .perform(
@@ -796,7 +940,16 @@ class PaymentDueAndDocumentApiIntegrationTest {
             post("/api/v1/contracts/requests/{requestId}/deposit/sepay/mock-pay", requestId)
                 .with(principal(customerUserId, "CUSTOMER")))
         .andExpect(status().isOk());
+  }
 
+  private UUID assignAndSeedPublishedReport(UUID requestId, UUID occurrenceId) throws Exception {
+    Instant start =
+        occurrences.findById(occurrenceId).orElseThrow().getPlannedStartAt() != null
+            ? occurrences.findById(occurrenceId).orElseThrow().getPlannedStartAt()
+            : Instant.now().plus(20, ChronoUnit.DAYS);
+    Instant end = start.plus(2, ChronoUnit.HOURS);
+
+    prepareDeposit(requestId, occurrenceId, start, end);
     String assignResp =
         assignOccurrence(requestId, occurrenceId, start, end)
             .andExpect(status().isOk())

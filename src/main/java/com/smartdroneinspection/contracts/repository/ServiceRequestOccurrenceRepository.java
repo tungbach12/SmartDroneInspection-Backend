@@ -26,6 +26,8 @@ public interface ServiceRequestOccurrenceRepository
           + "join ServiceRequest request on request.id = occurrence.requestId "
           + "join occurrence.payment payment "
           + "where request.ownerCustomerId = :ownerId "
+          + "and request.status <> com.smartdroneinspection.contracts.domain.ServiceRequest.ServiceRequestStatus.CANCELLED "
+          + "and occurrence.status <> com.smartdroneinspection.contracts.domain.ServiceRequestOccurrence.OccurrenceStatus.CANCELLED "
           + "and payment.paymentStatus = com.smartdroneinspection.contracts.domain.ServiceRequestOccurrence.OccurrencePaymentStatus.PAYMENT_DUE "
           + "order by coalesce(payment.paymentDueAt, occurrence.plannedEndAt, occurrence.createdAt) asc, occurrence.id desc")
   List<ServiceRequestOccurrence> findPendingOrDueByCustomer(@Param("ownerId") UUID ownerId);

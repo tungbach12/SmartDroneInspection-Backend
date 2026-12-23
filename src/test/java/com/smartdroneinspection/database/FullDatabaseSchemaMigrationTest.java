@@ -72,6 +72,11 @@ class FullDatabaseSchemaMigrationTest {
             "flight_airspace_violations",
             "inspector_payouts",
             "service_refunds",
+            "refund_requests",
+            "refund_allocations",
+            "refund_policy_versions",
+            "refund_documents",
+            "deposit_refunds",
             "inspector_receivables",
             "inspector_receivable_recoveries",
             "inspection_finance_settings",
@@ -91,7 +96,7 @@ class FullDatabaseSchemaMigrationTest {
             "event_publication",
             "flyway_schema_history");
 
-    assertThat(expected).hasSize(61);
+    assertThat(expected).hasSize(66);
     assertThat(actual).containsExactlyInAnyOrderElementsOf(expected);
     assertThat(actual)
         .doesNotContain(
@@ -177,7 +182,7 @@ class FullDatabaseSchemaMigrationTest {
             "71", "72", "73", "74", "75", "76", "77", "78", "79", "80", "81", "82", "83", "84",
             "85", "86", "87", "88", "89", "90", "91", "92", "93", "94", "95", "96", "97", "98",
             "99", "100", "101", "102", "103", "104", "105", "106", "107", "108", "109", "110",
-            "111", "112", "113", "114", "115", "116", "117", "118");
+            "111", "112", "113", "114", "115", "116", "117", "118", "119");
     assertColumns("contract_template_versions", "deleted_at", "deleted_by_user_id");
     assertColumns("platform_operations_settings", "pre_flight_validity_hours");
     assertColumns("service_request_quote_items", "asset_id", "min_photos", "min_videos");

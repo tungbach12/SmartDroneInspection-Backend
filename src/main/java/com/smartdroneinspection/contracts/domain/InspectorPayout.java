@@ -98,6 +98,17 @@ public class InspectorPayout {
     }
   }
 
+  void holdForReview() {
+    if (payoutStatus != OccurrencePayoutStatus.PAID) {
+      if (payoutOrderCode != null) throw new IllegalStateException("Payout already in progress");
+      heldForRefund = true;
+    }
+  }
+
+  private void checkHold() {
+    if (heldForRefund) throw new IllegalStateException("Pending refund transfer");
+  }
+
   void releaseRefundHold() {
     if (payoutStatus == OccurrencePayoutStatus.PAID) return;
     heldForRefund = false;
@@ -179,6 +190,7 @@ public class InspectorPayout {
   }
 
   void recordPayout(String reference, UUID managerId, java.math.BigDecimal originalNetAmount) {
+    checkHold();
     if (managerId == null) {
       throw new IllegalArgumentException("Payout recorder is required");
     }
@@ -198,6 +210,7 @@ public class InspectorPayout {
   }
 
   void assignPayoutOrderCode(long orderCode) {
+    checkHold();
     if (orderCode <= 0) {
       throw new IllegalArgumentException("Payout order code must be positive");
     }
@@ -207,6 +220,7 @@ public class InspectorPayout {
 
   void confirmSepayWebhookPayout(
       String reference, UUID attributedManagerId, java.math.BigDecimal originalNetAmount) {
+    checkHold();
     if (payoutStatus == OccurrencePayoutStatus.PAID) {
       if (reference.trim().equals(payoutReference)) {
         return;
