@@ -25,11 +25,11 @@ import org.springframework.web.multipart.MultipartFile;
 public class DroneEvidenceUploadService {
 
   private static final Set<String> DEFAULT_TYPES =
-      Set.of("REGISTRATION", "OWNERSHIP", "INSPECTION", "DRONE_IMAGE");
+      Set.of("REGISTRATION", "OWNERSHIP", "INSPECTION", "TECH_SPECS", "DRONE_IMAGE");
   private static final Pattern TYPE_PATTERN = Pattern.compile("^[A-Za-z0-9_]{1,64}$");
   private static final Pattern OBJECT_KEY =
       Pattern.compile(
-          "drone-registration-applications/([0-9a-fA-F-]{36})/evidence/([A-Za-z0-9_]{1,64})/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\.(pdf|png|jpg|webp))");
+          "drone-registration-applications/([0-9a-fA-F-]{36})/evidence/([A-Za-z0-9_]{1,64})/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\.(pdf|png|jpg|webp|docx))");
 
   private final Optional<EvidenceObjectStore> objectStore;
   private final UserAccess userAccess;
@@ -58,7 +58,10 @@ public class DroneEvidenceUploadService {
           "VALIDATION_FAILED",
           "Unknown or unconfigured evidence type: " + type);
     }
-    ValidatedUpload upload = EvidenceUploadValidator.validate(file);
+    ValidatedUpload upload =
+        "TECH_SPECS".equals(normalizedType)
+            ? EvidenceUploadValidator.validateExtractionDocument(file)
+            : EvidenceUploadValidator.validate(file);
     String objectKey =
         "drone-registration-applications/"
             + inspectorId
@@ -107,7 +110,11 @@ public class DroneEvidenceUploadService {
   }
 
   public static boolean isEvidenceKey(String objectKey) {
-    return objectKey != null && OBJECT_KEY.matcher(objectKey).matches();
+    if (objectKey == null) {
+      return false;
+    }
+    Matcher matcher = OBJECT_KEY.matcher(objectKey);
+    return matcher.matches() && isAllowedExtensionForType(matcher.group(2), matcher.group(4));
   }
 
   public static boolean isOwnedKey(UUID inspectorId, String type, String objectKey) {
@@ -117,7 +124,12 @@ public class DroneEvidenceUploadService {
     Matcher matcher = OBJECT_KEY.matcher(objectKey);
     return matcher.matches()
         && inspectorId.toString().equalsIgnoreCase(matcher.group(1))
-        && type.equalsIgnoreCase(matcher.group(2));
+        && type.equalsIgnoreCase(matcher.group(2))
+        && isAllowedExtensionForType(matcher.group(2), matcher.group(4));
+  }
+
+  private static boolean isAllowedExtensionForType(String type, String extension) {
+    return !"docx".equalsIgnoreCase(extension) || "TECH_SPECS".equalsIgnoreCase(type);
   }
 
   private void requireInspector(UUID inspectorId) {

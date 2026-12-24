@@ -295,6 +295,26 @@ class DroneRegistrationApplicationServiceEvidenceTest {
     assertAuthCode(() -> service.pending(inactive), "REVIEWER_REQUIRED");
   }
 
+  @Test
+  void reviewerCanOpenTechSpecsDocxEvidence() throws Exception {
+    DroneRegistrationApplication application = application();
+    String docxKey =
+        "drone-registration-applications/"
+            + INSPECTOR_ID
+            + "/evidence/TECH_SPECS/"
+            + UUID.randomUUID()
+            + ".docx";
+    application.getDocumentFiles().put("TECH_SPECS", docxKey);
+    when(applications.findById(APPLICATION_ID)).thenReturn(Optional.of(application));
+    when(objectStore.open(docxKey)).thenReturn(new ByteArrayInputStream(new byte[] {0x50, 0x4b}));
+
+    var content = service.openEvidence(ADMIN_ID, APPLICATION_ID, "TECH_SPECS");
+
+    assertThat(content.contentType())
+        .isEqualTo("application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+    assertThat(content.stream().readAllBytes()).containsExactly(0x50, 0x4b);
+  }
+
   private static DroneRegistrationApplication application() {
     DroneRegistrationApplication application =
         new DroneRegistrationApplication(

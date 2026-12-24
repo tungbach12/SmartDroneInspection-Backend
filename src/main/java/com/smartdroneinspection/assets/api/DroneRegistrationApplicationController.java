@@ -10,6 +10,7 @@ import com.smartdroneinspection.assets.service.DroneEvidenceUploadService;
 import com.smartdroneinspection.assets.service.DroneRegistrationApplicationService;
 import com.smartdroneinspection.shared.api.ApiResponse;
 import com.smartdroneinspection.shared.auth.Roles;
+import com.smartdroneinspection.shared.storage.EvidenceUploadValidator;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import java.util.List;
@@ -64,9 +65,13 @@ public class DroneRegistrationApplicationController {
       @PathVariable UUID applicationId,
       @PathVariable String type) {
     var content = applications.openEvidence(subject(jwt), applicationId, type);
+    var disposition =
+        EvidenceUploadValidator.DOCX_CONTENT_TYPE.equals(content.contentType())
+            ? ContentDisposition.attachment().filename("technical-specs.docx").build()
+            : ContentDisposition.inline().build();
     return ResponseEntity.ok()
         .contentType(MediaType.parseMediaType(content.contentType()))
-        .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.inline().build().toString())
+        .header(HttpHeaders.CONTENT_DISPOSITION, disposition.toString())
         .header(HttpHeaders.CACHE_CONTROL, "no-store")
         .body(new InputStreamResource(content.stream()));
   }
