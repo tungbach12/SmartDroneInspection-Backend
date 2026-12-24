@@ -8,6 +8,8 @@ import org.springframework.web.multipart.MultipartFile;
 /** Validates supported evidence formats from their declared media type and file signature. */
 public final class EvidenceUploadValidator {
 
+  public static final String DOCX_CONTENT_TYPE =
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
   private static final long MAX_SIZE_BYTES = 10L * 1024 * 1024;
   private static final byte[] PDF_SIGNATURE =
       "%PDF-".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
@@ -113,10 +115,7 @@ public final class EvidenceUploadValidator {
             || declaredType.isEmpty()
             || declaredType.equals("application/octet-stream")
             || declaredType.equals("application/zip"))) {
-      return new ValidatedUpload(
-          "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-          ".docx",
-          content);
+      return new ValidatedUpload(DOCX_CONTENT_TYPE, ".docx", content);
     }
     try {
       return validate(file);
@@ -137,6 +136,7 @@ public final class EvidenceUploadValidator {
       case "png" -> "image/png";
       case "jpg" -> "image/jpeg";
       case "webp" -> "image/webp";
+      case "docx" -> DOCX_CONTENT_TYPE;
       default -> throw new IllegalArgumentException("Unsupported evidence extension");
     };
   }

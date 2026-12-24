@@ -63,8 +63,18 @@ class DroneRegistrationApplicationControllerTest {
     var droneResponse = controller.droneImage(jwt, UUID.randomUUID(), 0);
 
     assertThat(applicationResponse.getHeaders().getCacheControl()).isEqualTo("no-store");
+    assertThat(applicationResponse.getHeaders().getContentDisposition().isInline()).isTrue();
     assertThat(applicationResponse.getBody()).isNotNull();
     assertThat(droneResponse.getBody()).isNotNull();
+
+    String docxType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+    when(applications.openEvidence(eq(INSPECTOR_ID), any(), eq("TECH_SPECS")))
+        .thenReturn(new EvidenceContent(docxType, new ByteArrayInputStream(new byte[] {3})));
+    var docxResponse = controller.evidence(jwt, UUID.randomUUID(), "TECH_SPECS");
+    assertThat(docxResponse.getHeaders().getContentType().toString()).isEqualTo(docxType);
+    assertThat(docxResponse.getHeaders().getContentDisposition().isAttachment()).isTrue();
+    assertThat(docxResponse.getHeaders().getContentDisposition().getFilename())
+        .isEqualTo("technical-specs.docx");
   }
 
   @Test

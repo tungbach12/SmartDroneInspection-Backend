@@ -161,6 +161,64 @@ class DroneEvidenceUploadServiceTest {
     assertThatThrownBy(() -> service.open(customerId, key)).isInstanceOf(AuthException.class);
   }
 
+  @Test
+  void allowsDocxForTechSpecsOnlyAndRejectsDocxForOtherEvidenceTypes() throws Exception {
+    EvidenceObjectStore store = org.mockito.Mockito.mock(EvidenceObjectStore.class);
+    UserAccess users = org.mockito.Mockito.mock(UserAccess.class);
+    UUID inspectorId = UUID.randomUUID();
+    when(users.findActiveUser(inspectorId)).thenReturn(Optional.of(activeInspector(inspectorId)));
+    var service =
+        new DroneEvidenceUploadService(
+            Optional.of(store),
+            users,
+            org.mockito.Mockito.mock(DroneDocumentConfigRepository.class));
+    byte[] docxBytes = minimalDocx();
+    MockMultipartFile docx =
+        new MockMultipartFile(
+            "file",
+            "specs.docx",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            docxBytes);
+
+    var response = service.upload(inspectorId, "TECH_SPECS", docx);
+
+    assertThat(response.fileKey())
+        .matches(
+            "drone-registration-applications/"
+                + inspectorId
+                + "/evidence/TECH_SPECS/[0-9a-f-]{36}\\.docx");
+    assertThat(DroneEvidenceUploadService.isEvidenceKey(response.fileKey())).isTrue();
+    assertThat(DroneEvidenceUploadService.isOwnedKey(inspectorId, "TECH_SPECS", response.fileKey()))
+        .isTrue();
+
+    String foreignDocxKey =
+        "drone-registration-applications/"
+            + inspectorId
+            + "/evidence/REGISTRATION/00000000-0000-0000-0000-000000000002.docx";
+    assertThat(DroneEvidenceUploadService.isEvidenceKey(foreignDocxKey)).isFalse();
+    assertThat(DroneEvidenceUploadService.isOwnedKey(inspectorId, "REGISTRATION", foreignDocxKey))
+        .isFalse();
+
+    assertThatThrownBy(() -> service.upload(inspectorId, "REGISTRATION", docx))
+        .isInstanceOfSatisfying(
+            BusinessException.class,
+            ex -> assertThat(ex.code()).isEqualTo("UNSUPPORTED_MEDIA_TYPE"));
+    assertThatThrownBy(() -> service.upload(inspectorId, "DRONE_IMAGE", docx))
+        .isInstanceOfSatisfying(
+            BusinessException.class,
+            ex -> assertThat(ex.code()).isEqualTo("UNSUPPORTED_MEDIA_TYPE"));
+  }
+
+  private static byte[] minimalDocx() throws Exception {
+    java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+    try (java.util.zip.ZipOutputStream zip = new java.util.zip.ZipOutputStream(out)) {
+      zip.putNextEntry(new java.util.zip.ZipEntry("word/document.xml"));
+      zip.write("<w:document/>".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+      zip.closeEntry();
+    }
+    return out.toByteArray();
+  }
+
   private static UserAccess.ActiveUser activeInspector(UUID inspectorId) {
     return new UserAccess.ActiveUser(
         inspectorId,
